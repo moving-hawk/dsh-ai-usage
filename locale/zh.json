@@ -53,9 +53,9 @@
     "cacheWrite": "缓存写入",
     "cacheHit": "缓存命中",
     "uncachedInput": "未缓存输入",
-    "pricingUpdated": "价格表更新于 {time}",
+    "pricingUpdated": "价格 {time}",
     "pricingNotFetched": "价格表尚未加载",
-    "pricingModels": "模型数：{count}",
+    "pricingModels": "{count} 模型",
     "pill": {
       "tokens": "{tokens} tok · {rate}",
       "cost": "{cost} · {requests} 次",
@@ -79,8 +79,6 @@
     "moreSources": "点击查看全部"
   },
   "table": {
-    "title": "明细",
-    "rowCount": "共 {count} 行",
     "model": "模型",
     "requests": "请求数",
     "inputTokens": "输入 Token",
@@ -88,15 +86,18 @@
     "cacheReadTokens": "缓存读取 Token",
     "cacheTokens": "缓存 Token（读 / 写）",
     "cost": "金额",
+    "total": "总计",
     "short": {
       "requests": "请求",
       "input": "输入",
       "output": "输出",
       "cache": "读 / 写",
       "cacheRead": "缓存读",
-      "cost": "金额"
+      "cost": "金额",
+      "total": "总计"
     },
     "unitPricingAria": "标准 API 单价（$/1M）：{prices}",
+    "unitPricingLine": "{prices} /M",
     "empty": "当前筛选条件下暂无用量数据。",
     "statusValue": {
       "matched": "已匹配",

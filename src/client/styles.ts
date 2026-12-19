@@ -8,8 +8,10 @@
  */
 
 import { CHART_CSS } from './chart-styles.ts'
+import { TOOLTIP_BOTTOM_RESERVE, TOOLTIP_EDGE_MARGIN } from './chart-sources.ts'
 
 const MONO_FONT = 'var(--dsw-font-mono, var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace))'
+const TOOLTIP_MAX_HEIGHT = `calc(100% - ${TOOLTIP_EDGE_MARGIN + TOOLTIP_BOTTOM_RESERVE}px)`
 
 export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-page {
@@ -48,7 +50,7 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 16px;
+  padding-top: 28px;
   margin-bottom: 12px;
   overflow: visible;
 }
@@ -65,9 +67,9 @@ export const USAGE_PAGE_CSS = `
   flex: none;
   margin: 0;
   color: var(--dsw-alias-label-primary);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 24px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
   white-space: nowrap;
 }
 
@@ -77,7 +79,7 @@ export const USAGE_PAGE_CSS = `
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px 8px;
+  gap: 8px 16px;
   min-width: 0;
 }
 
@@ -190,7 +192,7 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-selectPanel {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   left: 0;
   z-index: 60;
   box-sizing: border-box;
@@ -199,11 +201,13 @@ export const USAGE_PAGE_CSS = `
   max-height: 320px;
   padding: 4px;
   overflow-y: auto;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
-  background: var(--dsw-alias-bg-layer-2, #2b2d31);
+  border: 0;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2, #2b2d31));
   color: var(--dsw-alias-label-primary);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.08);
+  backdrop-filter: var(--dsw-menu-backdrop-filter);
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.08));
 }
 
 .dsh-ai-usage-selectPanel[hidden] {
@@ -217,15 +221,15 @@ export const USAGE_PAGE_CSS = `
   gap: 10px;
   box-sizing: border-box;
   width: 100%;
-  min-height: 28px;
-  padding: 0 8px;
+  min-height: 34px;
+  padding: 6px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md);
   background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 20px;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
@@ -320,7 +324,15 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-refreshButton {
-  gap: 5px;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0.5px solid transparent;
+  border-radius: var(--dsw-radius-md);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsh-button-outline-color, var(--dsw-alias-border-l3));
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .dsh-ai-usage-refreshIcon {
@@ -396,18 +408,20 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-popover {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   right: 0;
   z-index: 30;
   box-sizing: border-box;
   min-width: 190px;
   max-width: min(260px, calc(100vw - 32px));
   padding: 10px 12px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-lg, 12px);
-  background: var(--dsw-alias-bg-layer-2);
+  border: 0;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2));
   color: var(--dsw-alias-label-primary);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16), 0 1px 2px rgba(0, 0, 0, 0.08);
+  backdrop-filter: var(--dsw-menu-backdrop-filter);
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.16), 0 1px 2px rgba(0, 0, 0, 0.08));
   font-size: 12px;
   line-height: 18px;
 }
@@ -490,17 +504,17 @@ export const USAGE_PAGE_CSS = `
   box-sizing: border-box;
   width: max-content;
   max-width: 240px;
-  padding: 5px 10px;
+  padding: 3px 7px;
   border: none;
-  border-radius: 8px;
-  background: var(--dsh-tooltip-bg, #3f4248);
-  color: #ffffff;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
-  font-size: 11px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-tooltip-bg, var(--dsh-tooltip-bg, #3f4248));
+  color: var(--dsw-alias-tooltip-label, #ffffff);
+  box-shadow: none;
+  font-size: 13px;
   font-weight: 400;
-  line-height: 16px;
+  line-height: 20px;
   text-align: left;
-  white-space: normal;
+  white-space: pre-line;
   overflow-wrap: anywhere;
   pointer-events: none;
   transform: translateX(-50%);
@@ -621,7 +635,7 @@ export const USAGE_PAGE_CSS = `
   min-width: 0;
   overflow: hidden;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-lg);
+  border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-settings-card-fill);
 }
 
@@ -641,24 +655,12 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-barChartHead {
-  justify-content: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   min-height: 34px;
   padding: 8px 12px 4px;
-}
-
-.dsh-ai-usage-panelTitle {
-  margin: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.dsh-ai-usage-panelMeta {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
 }
 
 .dsh-ai-usage-barChartContainer {
@@ -732,7 +734,7 @@ export const USAGE_PAGE_CSS = `
   z-index: 2;
   box-sizing: border-box;
   min-width: 0;
-  max-height: calc(100% - 16px);
+  max-height: ${TOOLTIP_MAX_HEIGHT};
   padding: 8px 10px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
@@ -769,7 +771,6 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-tableWrap {
   overflow-x: auto;
-  border-top: 0.5px solid var(--dsw-alias-border-l4);
 }
 
 .dsh-ai-usage-table {
@@ -855,11 +856,11 @@ export const USAGE_PAGE_CSS = `
   overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-tdCost {
+.dsh-ai-usage-tdTotal {
   text-align: right;
 }
 
-.dsh-ai-usage-costValue {
+.dsh-ai-usage-cellMain {
   display: block;
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
@@ -867,7 +868,7 @@ export const USAGE_PAGE_CSS = `
   white-space: nowrap;
 }
 
-.dsh-ai-usage-unitPrice {
+.dsh-ai-usage-cellSub {
   display: block;
   margin-top: 1px;
   color: var(--dsw-alias-label-tertiary);
@@ -876,37 +877,38 @@ export const USAGE_PAGE_CSS = `
   line-height: 14px;
   font-variant-numeric: tabular-nums;
   text-align: right;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-chip {
   display: inline-flex;
   flex: none;
   align-items: center;
-  height: 28px;
+  height: 24px;
   padding: 0 10px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
   white-space: nowrap;
   cursor: pointer;
 }
 
 @media (hover: hover) {
   .dsh-ai-usage-chip:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-    color: var(--dsw-alias-label-secondary);
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
   }
 }
 
 .dsh-ai-usage-chip.dsh-ai-usage-chipActive {
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-soft);
 }
 
 .dsh-ai-usage-chip:focus-visible {
@@ -915,10 +917,14 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-filterTabs {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .dsh-ai-usage-empty {
@@ -930,7 +936,7 @@ export const USAGE_PAGE_CSS = `
 
 @media (max-width: 767px) {
   .dsh-ai-usage-content {
-    padding-inline: 16px;
+    padding-inline: 20px;
   }
 
   .dsh-ai-usage-toolbar {

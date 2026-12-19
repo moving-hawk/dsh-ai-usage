@@ -1,11 +1,13 @@
 /**
  * Compact breakdown table: one merged model column (model and muted provider,
- * with a small status dot on the far left), right-aligned tabular numbers, and
- * the standard API unit price under the estimated total in the cost column.
+ * with a small status dot on the far left), right-aligned tabular numbers where
+ * every token column stacks its USD cost share underneath, and a final total
+ * column. The standard API unit price lives in the status dot's hint bubble so
+ * it stays available without taking table width.
  */
 import type { PricingStatus, UsageBreakdownRow } from '../../shared/types.ts'
-import { formatBreakdownCost } from '../cost-coverage.ts'
-import { formatCompactCount, formatTokens, formatUnitPricing } from '../format.ts'
+import { formatBreakdownCost, isUnknownPricingStatus } from '../cost-coverage.ts'
+import { formatCompactCount, formatTokens, formatUnitPricing, formatUsd } from '../format.ts'
 import type { Translate } from '../locales.ts'
 import { sortBreakdownRows } from '../table-order.ts'
 import { HintBubble } from './HintBubble.tsx'
@@ -64,6 +66,24 @@ function isHiddenUnknownRow(row: UsageBreakdownRow): boolean {
     && row.costUsd === 0
 }
 
+function rowCostPart(
+  row: UsageBreakdownRow,
+  part: 'input' | 'output' | 'cacheRead',
+): string {
+  if (row.costParts === undefined || isUnknownPricingStatus(row.pricingStatus)) return '—'
+  if (part === 'cacheRead') return formatUsd(row.costParts.cacheRead + row.costParts.cacheWrite)
+  return formatUsd(row.costParts[part])
+}
+
+function metricCell(main: string, sub: string) {
+  return (
+    <>
+      <span className="dsh-ai-usage-cellMain">{main}</span>
+      <span className="dsh-ai-usage-cellSub">{sub}</span>
+    </>
+  )
+}
+
 export function BreakdownTable({ rows, t }: BreakdownTableProps) {
   // The Host emits an `unknown / unknown` zero-usage placeholder row for a
   // range with nothing to attribute; keep non-zero unknown rows and drop only
@@ -73,10 +93,6 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
   const hasCacheWrite = orderedRows.some(row => row.cacheWriteTokens > 0)
   return (
     <section className="dsh-ai-usage-panel dsh-ai-usage-tablePanel">
-      <div className="dsh-ai-usage-panelHead">
-        <h2 className="dsh-ai-usage-panelTitle">{t('table.title')}</h2>
-        <span className="dsh-ai-usage-panelMeta">{t('table.rowCount', { count: orderedRows.length })}</span>
-      </div>
       {orderedRows.length === 0
         ? <div className="dsh-ai-usage-empty">{t('table.empty')}</div>
         : (
@@ -91,7 +107,7 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                     {hasCacheWrite
                       ? colHeader({ short: t('table.short.cache'), full: t('table.cacheTokens'), numeric: true })
                       : colHeader({ short: t('table.short.cacheRead'), full: t('table.cacheReadTokens'), numeric: true })}
-                    {colHeader({ short: t('table.short.cost'), full: t('table.cost'), numeric: true })}
+                    {colHeader({ short: t('table.short.total'), full: t('table.total'), numeric: true })}
                   </tr>
                 </thead>
                 <tbody>
@@ -99,12 +115,17 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                     const statusText = t(STATUS_KEYS[row.pricingStatus])
                     const hintId = `dsh-ai-usage-status-${index}`
                     const unitPricing = row.unitPricing
+                    const statusHint = unitPricing === undefined
+                      ? statusText
+                      : `${statusText}\n${t('table.unitPricingLine', {
+                          prices: formatUnitPricing(unitPricing),
+                        })}`
                     return (
                       <tr key={`${row.provider}\u0000${row.model}`}>
                         <td className="dsh-ai-usage-tdModel">
                           <span className="dsh-ai-usage-modelCell">
                             {HintBubble({
-                              label: statusText,
+                              label: statusHint,
                               id: hintId,
                               className: 'dsh-ai-usage-statusHint',
                               children: (
@@ -125,27 +146,22 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                           </span>
                         </td>
                         <td className="dsh-ai-usage-num">{formatCompactCount(row.requests)}</td>
-                        <td className="dsh-ai-usage-num">{formatTokens(row.inputTokens)}</td>
-                        <td className="dsh-ai-usage-num">{formatTokens(row.outputTokens)}</td>
                         <td className="dsh-ai-usage-num">
-                          {hasCacheWrite
-                            ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}`
-                            : formatTokens(row.cacheReadTokens)}
+                          {metricCell(formatTokens(row.inputTokens), rowCostPart(row, 'input'))}
                         </td>
-                        <td className="dsh-ai-usage-num dsh-ai-usage-tdCost">
-                          <span className="dsh-ai-usage-costValue">{formatBreakdownCost(row)}</span>
-                          {unitPricing === undefined
-                            ? null
-                            : (
-                                <span
-                                  className="dsh-ai-usage-unitPrice"
-                                  aria-label={t('table.unitPricingAria', {
-                                    prices: formatUnitPricing(unitPricing),
-                                  })}
-                                >
-                                  {formatUnitPricing(unitPricing)}
-                                </span>
-                              )}
+                        <td className="dsh-ai-usage-num">
+                          {metricCell(formatTokens(row.outputTokens), rowCostPart(row, 'output'))}
+                        </td>
+                        <td className="dsh-ai-usage-num">
+                          {metricCell(
+                            hasCacheWrite
+                              ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}`
+                              : formatTokens(row.cacheReadTokens),
+                            rowCostPart(row, 'cacheRead'),
+                          )}
+                        </td>
+                        <td className="dsh-ai-usage-num dsh-ai-usage-tdTotal">
+                          {metricCell(formatTokens(row.totalTokens), formatBreakdownCost(row))}
                         </td>
                       </tr>
                     )

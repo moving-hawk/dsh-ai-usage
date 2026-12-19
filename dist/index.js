@@ -6903,6 +6903,12 @@ function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
 				model: bucket.model,
 				...emptyCounts(),
 				costUsd: 0,
+				costParts: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0
+				},
 				matchType: match.matchType,
 				pricingStatus,
 				isReferencePrice: match.isReferencePrice,
@@ -6913,6 +6919,10 @@ function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
 		}
 		addCounts(row, bucket);
 		row.costUsd += costUsd;
+		row.costParts.input += costParts.input;
+		row.costParts.output += costParts.output;
+		row.costParts.cacheRead += costParts.cacheRead;
+		row.costParts.cacheWrite += costParts.cacheWrite;
 		addCounts(summaryCounts, bucket);
 		summaryCost += costUsd;
 		summaryCostParts.input += costParts.input;

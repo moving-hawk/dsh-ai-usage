@@ -144,3 +144,16 @@ export function formatDateTimeLocal(ms: number): string {
   if (Number.isNaN(date.getTime())) return '—'
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
 }
+
+/**
+ * Format an epoch millisecond value in the browser's local timezone as
+ * `MM-DD HH:mm`, for compact pricing-update hints.
+ * @param ms - epoch milliseconds.
+ * @returns local month-day and time label.
+ */
+export function formatShortDateTimeLocal(ms: number): string {
+  if (!Number.isFinite(ms)) return '—'
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return '—'
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}

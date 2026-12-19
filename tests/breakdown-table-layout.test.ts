@@ -14,8 +14,6 @@ import {
 const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 
 const MESSAGES: Record<string, string> = {
-  'table.title': 'Breakdown',
-  'table.rowCount': 'Rows: {count}',
   'table.model': 'Model',
   'table.requests': 'Requests',
   'table.inputTokens': 'Input tokens',
@@ -23,6 +21,7 @@ const MESSAGES: Record<string, string> = {
   'table.cacheReadTokens': 'Cache read tokens',
   'table.cacheTokens': 'Cache tokens (read / write)',
   'table.cost': 'Cost',
+  'table.total': 'Total',
   'table.empty': 'No usage matches the current filters.',
   'table.short.requests': 'Requests',
   'table.short.input': 'Input',
@@ -30,7 +29,9 @@ const MESSAGES: Record<string, string> = {
   'table.short.cache': 'Read / Write',
   'table.short.cacheRead': 'Cache read',
   'table.short.cost': 'Cost',
+  'table.short.total': 'Total',
   'table.unitPricingAria': 'Standard API price per 1M tokens: {prices}',
+  'table.unitPricingLine': '{prices} /M',
   'table.statusValue.matched': 'Matched',
   'table.statusValue.reference': 'Reference price',
   'table.statusValue.free': 'Free',
@@ -80,7 +81,22 @@ function byClass(node: unknown, className: string): JsxElement[] {
   })
 }
 
-test('breakdown headers slim to six columns, no native title, and Cache read only without cache writes', () => {
+function cellStack(cell: JsxElement): { main: string; sub: string } {
+  return {
+    main: collectText(byClass(cell, 'dsh-ai-usage-cellMain')[0]!),
+    sub: collectText(byClass(cell, 'dsh-ai-usage-cellSub')[0]!),
+  }
+}
+
+function bodyRows(tree: unknown): JsxElement[] {
+  return findAllElements(tree, element => element.type === 'tr').slice(1)
+}
+
+function bodyCells(row: JsxElement): JsxElement[] {
+  return findAllElements(row, element => element.type === 'td')
+}
+
+test('breakdown has no title bar, slims to six columns, and starts directly at the table header', () => {
   const tree = renderTable([
     row({
       pricingStatus: 'matched',
@@ -93,12 +109,20 @@ test('breakdown headers slim to six columns, no native title, and Cache read onl
   assert.equal(headers.length, 6)
   assert.deepEqual(
     headers.map(header => collectText(header)),
-    ['Model', 'Requests', 'Input', 'Output', 'Cache read', 'Cost'],
+    ['Model', 'Requests', 'Input', 'Output', 'Cache read', 'Total'],
   )
   assert.deepEqual(
     headers.map(header => header.props['aria-label']),
-    ['Model', 'Requests', 'Input tokens', 'Output tokens', 'Cache read tokens', 'Cost'],
+    ['Model', 'Requests', 'Input tokens', 'Output tokens', 'Cache read tokens', 'Total'],
   )
+  assert.equal(byClass(tree, 'dsh-ai-usage-panelHead').length, 0, 'the 明细 / 共 N 行 title bar is gone')
+  assert.equal(byClass(tree, 'dsh-ai-usage-panelTitle').length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-panelMeta').length, 0)
+  assert.equal(findAllElements(tree, element => element.type === 'h2').length, 0)
+  const panel = byClass(tree, 'dsh-ai-usage-tablePanel')[0]!
+  assert.equal(byClass(panel, 'dsh-ai-usage-tableWrap').length, 1,
+    'the table container is the panel’s first and only content')
+  assert.equal(byClass(panel, 'dsh-ai-usage-empty').length, 0)
   assert.deepEqual(
     findAllElements(tree, element => element.props.title !== undefined),
     [],
@@ -108,9 +132,11 @@ test('breakdown headers slim to six columns, no native title, and Cache read onl
   const cells = findAllElements(tree, element => element.type === 'td')
   assert.equal(cells.length, 6)
   assert.equal(collectText(cells[1]!), '1')
-  assert.equal(collectText(cells[2]!), '100')
-  assert.equal(collectText(cells[3]!), '50')
-  assert.equal(collectText(cells[4]!), '200')
+  // Old Host rows without costParts keep the token line and dash the cost line.
+  assert.deepEqual(cellStack(cells[2]!), { main: '100', sub: '—' })
+  assert.deepEqual(cellStack(cells[3]!), { main: '50', sub: '—' })
+  assert.deepEqual(cellStack(cells[4]!), { main: '200', sub: '—' })
+  assert.deepEqual(cellStack(cells[5]!), { main: '350', sub: '$5.00' })
 })
 
 test('merged model column shows model over muted provider and maps status dots to green/yellow/red', () => {
@@ -154,19 +180,25 @@ test('merged model column shows model over muted provider and maps status dots t
   )
 })
 
-test('cost cell shows the total with standard API unit prices below; cache write price only when independent', () => {
+test('token columns stack their cost share above a single total column, and unit prices move into the status bubble', () => {
   const tree = renderTable([
     row({
       provider: 'openai',
       model: 'gpt-4o',
+      cacheReadTokens: 200,
+      cacheWriteTokens: 50,
       costUsd: 5,
+      costParts: { input: 1, output: 2, cacheRead: 1.5, cacheWrite: 0.5 },
       totalTokens: 500,
       unitPricing: { input: 2.5, output: 10, cacheRead: 0.25 },
     }),
     row({
       provider: 'anthropic',
       model: 'claude-3',
+      cacheReadTokens: 100,
+      cacheWriteTokens: 100,
       costUsd: 4,
+      costParts: { input: 0.5, output: 1.5, cacheRead: 1, cacheWrite: 1 },
       totalTokens: 400,
       pricingStatus: 'reference',
       unitPricing: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
@@ -175,6 +207,7 @@ test('cost cell shows the total with standard API unit prices below; cache write
       provider: 'zhipu',
       model: 'glm-4',
       costUsd: 3,
+      costParts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       totalTokens: 300,
       pricingStatus: 'free',
       unitPricing: { input: 1.5, output: 6 },
@@ -183,6 +216,7 @@ test('cost cell shows the total with standard API unit prices below; cache write
       provider: 'deepseek',
       model: 'deepseek-chat',
       costUsd: 2,
+      costParts: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
       totalTokens: 200,
       unitPricing: { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2 },
     }),
@@ -190,28 +224,57 @@ test('cost cell shows the total with standard API unit prices below; cache write
       provider: 'unknown',
       model: 'unpriced',
       costUsd: 0,
+      costParts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       totalTokens: 100,
       pricingStatus: 'unmatched',
     }),
   ])
-  const costCells = byClass(tree, 'dsh-ai-usage-tdCost')
+  const totalCells = byClass(tree, 'dsh-ai-usage-tdTotal')
   assert.deepEqual(
-    costCells.map(cell => collectText(byClass(cell, 'dsh-ai-usage-costValue')[0]!)),
+    totalCells.map(cell => cellStack(cell).main),
+    ['500', '400', '300', '200', '100'],
+  )
+  assert.deepEqual(
+    totalCells.map(cell => cellStack(cell).sub),
     ['$5.00', '$4.00', '$3.00', '$2.00', '—'],
   )
-  const unitPrices = byClass(tree, 'dsh-ai-usage-unitPrice')
+  const rows = bodyRows(tree)
   assert.deepEqual(
-    unitPrices.map(node => collectText(node)),
-    [
-      '$2.5 / $10 / $0.25',
-      '$3 / $15 / $0.3 / $3.75',
-      '$1.5 / $6 / $1.5',
-      '$2 / $8 / $0.2',
-    ],
+    rows.map(cellRow => cellStack(bodyCells(cellRow)[2]!).sub),
+    ['$1.00', '$0.50', '$0.00', '$1.00', '—'],
+    'input cost sits under the input tokens',
   )
-  assert.equal(unitPrices[0]!.props['aria-label'], 'Standard API price per 1M tokens: $2.5 / $10 / $0.25')
-  // An unmatched row has no unitPricing and must not show a fabricated $0 secondary line.
-  assert.equal(byClass(costCells[4]!, 'dsh-ai-usage-unitPrice').length, 0)
+  assert.deepEqual(
+    rows.map(cellRow => cellStack(bodyCells(cellRow)[3]!).sub),
+    ['$2.00', '$1.50', '$0.00', '$1.00', '—'],
+    'output cost sits under the output tokens',
+  )
+  assert.deepEqual(
+    rows.map(cellRow => cellStack(bodyCells(cellRow)[4]!).main),
+    ['200 / 50', '100 / 100', '200 / 0', '200 / 0', '200 / 0'],
+  )
+  assert.deepEqual(
+    rows.map(cellRow => cellStack(bodyCells(cellRow)[4]!).sub),
+    ['$2.00', '$2.00', '$0.00', '$0.00', '—'],
+    'cache cost includes cache-write cost when the read/write column is shown',
+  )
+  assert.equal(byClass(tree, 'dsh-ai-usage-unitPrice').length, 0,
+    'unit prices no longer take a line in the total column')
+  assert.equal(byClass(tree, 'dsh-ai-usage-costValue').length, 0)
+  const bubbles = findAllElements(tree, element => element.props.role === 'tooltip')
+  assert.deepEqual(
+    bubbles.map(bubble => collectText(bubble)),
+    [
+      'Matched\n$2.5 / $10 / $0.25 /M',
+      'Reference price\n$3 / $15 / $0.3 / $3.75 /M',
+      'Free\n$1.5 / $6 / $1.5 /M',
+      'Matched\n$2 / $8 / $0.2 /M',
+      'Unmatched',
+    ],
+    'the row status bubble carries the standard API unit price on a second line',
+  )
+  // An unmatched row has no unitPricing and must not show a fabricated second line.
+  assert.doesNotMatch(collectText(bubbles[4]!), /\n|\$/)
 })
 
 test('cache write column appears only when at least one row has non-zero cache write tokens', () => {
@@ -219,7 +282,10 @@ test('cache write column appears only when at least one row has non-zero cache w
     row({ cacheReadTokens: 200, cacheWriteTokens: 0 }),
   ])
   assert.equal(collectText(findAllElements(zeroWrites, element => element.type === 'th')[4]!), 'Cache read')
-  assert.equal(collectText(findAllElements(zeroWrites, element => element.type === 'td')[4]!), '200')
+  assert.deepEqual(
+    cellStack(findAllElements(zeroWrites, element => element.type === 'td')[4]!),
+    { main: '200', sub: '—' },
+  )
 
   const withWrite = renderTable([
     row({ cacheReadTokens: 200, cacheWriteTokens: 50 }),
@@ -229,11 +295,17 @@ test('cache write column appears only when at least one row has non-zero cache w
   assert.equal(collectText(headers[4]!), 'Read / Write')
   assert.equal(headers[4]!.props['aria-label'], 'Cache tokens (read / write)')
   const rows = findAllElements(withWrite, element => element.type === 'tr').slice(1)
-  assert.equal(collectText(findAllElements(rows[0]!, element => element.type === 'td')[4]!), '200 / 50')
-  assert.equal(collectText(findAllElements(rows[1]!, element => element.type === 'td')[4]!), '10 / 0')
+  assert.deepEqual(
+    cellStack(findAllElements(rows[0]!, element => element.type === 'td')[4]!),
+    { main: '200 / 50', sub: '—' },
+  )
+  assert.deepEqual(
+    cellStack(findAllElements(rows[1]!, element => element.type === 'td')[4]!),
+    { main: '10 / 0', sub: '—' },
+  )
 })
 
-test('hides only the empty unknown/unknown placeholder row and counts displayed rows after filtering', () => {
+test('hides only the empty unknown/unknown placeholder row without any row-count header', () => {
   const tree = renderTable([
     row({ provider: 'unknown', model: 'unknown', totalTokens: 0, costUsd: 0, requests: 0, pricingStatus: 'unmatched' }),
     row({ provider: 'unknown', model: 'unknown', totalTokens: 120, costUsd: 0, pricingStatus: 'unmatched' }),
@@ -243,10 +315,7 @@ test('hides only the empty unknown/unknown placeholder row and counts displayed 
   ])
   const modelCells = byClass(tree, 'dsh-ai-usage-tdModel')
   assert.equal(modelCells.length, 4, 'only the fully empty unknown/unknown row is hidden')
-  assert.deepEqual(
-    byClass(tree, 'dsh-ai-usage-panelMeta').map(node => collectText(node)),
-    ['Rows: 4'],
-  )
+  assert.equal(byClass(tree, 'dsh-ai-usage-panelHead').length, 0)
   const tableRows = findAllElements(tree, element => element.type === 'tr').slice(1)
   assert.equal(tableRows.length, 4)
   const names = tableRows.map(tr => collectText(byClass(tr, 'dsh-ai-usage-modelName')[0]!))
@@ -257,15 +326,13 @@ test('hides only the empty unknown/unknown placeholder row and counts displayed 
   assert.match(collectText(tree), /\$0\.40/)
 })
 
-test('all placeholder rows render the empty state with a zero row count', () => {
+test('all placeholder rows render the empty state without a title bar', () => {
   const tree = renderTable([
     row({ provider: 'unknown', model: 'unknown', totalTokens: 0, costUsd: 0, requests: 0, pricingStatus: 'unmatched' }),
   ])
   assert.equal(byClass(tree, 'dsh-ai-usage-tdModel').length, 0)
-  assert.deepEqual(
-    byClass(tree, 'dsh-ai-usage-panelMeta').map(node => collectText(node)),
-    ['Rows: 0'],
-  )
+  assert.equal(byClass(tree, 'dsh-ai-usage-panelHead').length, 0)
+  assert.equal(findAllElements(tree, element => element.type === 'table').length, 0)
   const empty = byClass(tree, 'dsh-ai-usage-empty')[0]
   assert.ok(empty)
   assert.equal(collectText(empty!), 'No usage matches the current filters.')

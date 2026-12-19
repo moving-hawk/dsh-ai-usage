@@ -71,7 +71,12 @@ export interface ChartSourceGroup {
   memberCount: number
 }
 
-/** One legend entry; `other` is present only when more than the top sources exist. */
+/**
+ * One legend entry; `other` is present only when more than the top sources
+ * exist. A source entry's `provider` is set only when duplicate short model
+ * names need it to disambiguate, so the UI can render it as muted secondary
+ * text instead of baking it into the model label.
+ */
 export interface ChartLegendEntry {
   key: string
   kind: 'source' | 'other'
@@ -241,17 +246,24 @@ function assignColorSlots(topKeys: readonly string[]): Map<string, number> {
   return slots
 }
 
-function legendLabels(entries: ReadonlyArray<{ key: string; provider: string; model: string }>): Map<string, string> {
+function legendLabels(entries: ReadonlyArray<{ key: string; provider: string; model: string }>): Map<string, {
+  label: string
+  provider?: string
+}> {
   const shortCounts = new Map<string, number>()
   for (const entry of entries) {
     const short = shortModelName(entry.model)
     shortCounts.set(short, (shortCounts.get(short) ?? 0) + 1)
   }
-  const labels = new Map<string, string>()
+  const labels = new Map<string, { label: string; provider?: string }>()
   for (const entry of entries) {
     const short = shortModelName(entry.model) || entry.model
-    // Same short model name across providers: qualify with the provider.
-    labels.set(entry.key, (shortCounts.get(short) ?? 0) > 1 ? `${entry.provider}/${short}` : short)
+    // Same short model name across providers: keep the short model label and
+    // expose the provider separately so the legend can mute it instead of
+    // gluing a slash-qualified string onto the model name.
+    labels.set(entry.key, (shortCounts.get(short) ?? 0) > 1
+      ? { label: short, provider: entry.provider }
+      : { label: short })
   }
   return labels
 }
@@ -381,12 +393,13 @@ export function buildChartSourcePlan(
 
   const legend: ChartLegendEntry[] = topAggregates.map(entry => {
     const slot = colorByKey.get(entry.key)
+    const labeled = labels.get(entry.key) ?? { label: shortModelName(entry.model) }
     return {
       key: entry.key,
       kind: 'source',
-      provider: entry.provider,
+      provider: labeled.provider,
       model: entry.model,
-      label: labels.get(entry.key) ?? shortModelName(entry.model),
+      label: labeled.label,
       value: entry.value,
       colorSlot: slot === undefined ? 'other' : slot as SourceColorSlot,
     }
@@ -428,6 +441,13 @@ export function sourceCostLabel(row: {
 
 /** Minimum gap between a tooltip and the chart's top/bottom edges. */
 export const TOOLTIP_EDGE_MARGIN_VERTICAL = 8
+
+/**
+ * Height reserved under the tooltip card for the X-axis baseline and its time
+ * labels. A tooltip's bottom edge stops above this band so it never covers
+ * labels such as `05:00` or `08:00`.
+ */
+export const TOOLTIP_BOTTOM_RESERVE = 36
 
 /** Estimated tooltip height for padding, title, and the two summary rows. */
 const TOOLTIP_FIXED_HEIGHT = 90
@@ -625,20 +645,28 @@ export interface TooltipTopInput {
   margin?: number
   /** Preferred offset above the bar top; defaults to 6px. */
   offset?: number
+  /** Bottom band kept clear of the card; defaults to `TOOLTIP_BOTTOM_RESERVE`. */
+  bottomReserve?: number
 }
 
 /**
  * Place the tooltip vertically near the top / upper-middle of the active bar
- * and clamp it inside the frame's safe vertical band.
+ * and clamp it inside the frame's safe vertical band. The card's bottom edge
+ * always stays above the X-axis baseline and its time labels (the bottom
+ * reserve), and short bars pull the card down until it rests just above that
+ * baseline instead of covering the axis.
  * @param input - bar top, card height, frame height, and optional overrides.
  * @returns top edge in CSS pixels.
  */
 export function tooltipTopForBar(input: TooltipTopInput): number {
   const margin = input.margin ?? TOOLTIP_EDGE_MARGIN
   const offset = input.offset ?? 6
+  const bottomReserve = Math.max(0, input.bottomReserve ?? TOOLTIP_BOTTOM_RESERVE)
   const preferred = input.barTop - offset
-  const maxTop = Math.max(margin, input.frameHeight - margin - input.cardHeight)
-  const top = Math.min(Math.max(preferred, margin), maxTop)
+  const bottomLimit = input.frameHeight - bottomReserve
+  const maxTop = Math.max(0, bottomLimit - Math.max(0, input.cardHeight))
+  const minTop = Math.min(margin, maxTop)
+  const top = Math.min(Math.max(preferred, minTop), maxTop)
   return Math.round(top * 100) / 100
 }
 

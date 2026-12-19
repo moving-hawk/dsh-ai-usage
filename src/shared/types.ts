@@ -193,6 +193,13 @@ export interface UsageBreakdownRow extends TokenCounts {
   model: string
   totalTokens: number
   costUsd: number
+  /**
+   * USD cost split into input/output/cacheRead/cacheWrite parts for this row;
+   * the four parts sum to `costUsd` and all rows sum to `summary.costParts`.
+   * Unknown pricing contributes all zeros. New query results always include
+   * this field.
+   */
+  costParts?: UsageCostParts
   matchType: MatchType
   pricingStatus: PricingStatus
   isReferencePrice: boolean

@@ -6,15 +6,21 @@
  * without being glaring in either light or dark themes.
  */
 
+import { TOOLTIP_BOTTOM_RESERVE, TOOLTIP_EDGE_MARGIN } from './chart-sources.ts'
+
 const MONO_FONT = 'var(--dsw-font-mono, var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace))'
+const TOOLTIP_MAX_HEIGHT = `calc(100% - ${TOOLTIP_EDGE_MARGIN + TOOLTIP_BOTTOM_RESERVE}px)`
 
 export const CHART_CSS = `
 .dsh-ai-usage-chartLegend {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px 10px;
-  margin: 0 0 6px;
+  min-width: 0;
+  margin: 0;
   padding: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
@@ -31,15 +37,32 @@ export const CHART_CSS = `
 
 .dsh-ai-usage-chartLegendSwatch {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   background-color: var(--dsh-ai-usage-source-color);
 }
 
 .dsh-ai-usage-chartLegendLabel {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.dsh-ai-usage-chartLegendModel {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.dsh-ai-usage-chartLegendProvider {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 14px;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-source0 {
@@ -94,7 +117,7 @@ export const CHART_CSS = `
 .dsh-ai-usage-tooltip {
   box-sizing: border-box;
   min-width: 0;
-  max-height: calc(100% - 16px);
+  max-height: ${TOOLTIP_MAX_HEIGHT};
   overflow: hidden;
 }
 

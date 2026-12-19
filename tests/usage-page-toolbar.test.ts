@@ -10,6 +10,7 @@ import {
   findAllElements,
   findElement,
 } from './support/tsx-harness.ts'
+import { formatShortDateTimeLocal } from '../src/client/format.ts'
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 
@@ -22,9 +23,9 @@ const MESSAGES: Record<string, string> = {
   'action.refreshing': 'Refreshing…',
   'action.refreshed': 'Refreshed',
   'action.retry': 'Retry',
-  'summary.pricingUpdated': 'Pricing updated {time}',
+  'summary.pricingUpdated': 'Prices {time}',
   'summary.pricingNotFetched': 'Pricing catalog not loaded',
-  'summary.pricingModels': 'Models: {count}',
+  'summary.pricingModels': '{count} models',
 }
 
 function t(key: string, params: Record<string, unknown> = {}): string {
@@ -192,8 +193,14 @@ test('header splits into a title/refresh row and a filter/summary row with a hin
   assert.ok(layout, 'chart and table sit in one layout container')
   assert.ok(findElement(layout!, 'UsageBarChart'))
   assert.ok(findElement(layout!, 'BreakdownTable'))
-  assert.ok(findAllElements(tree, element => element.props.role === 'tooltip')
-    .some(element => /^Pricing updated .* · Models: 3$/.test(collectText(element))))
+  const pricingBubble = findAllElements(tree, element => element.props.role === 'tooltip')
+    .find(element => collectText(element).startsWith('Prices '))
+  assert.ok(pricingBubble, 'the refresh button carries the compact pricing bubble')
+  assert.equal(
+    collectText(pricingBubble!),
+    `Prices ${formatShortDateTimeLocal(Date.UTC(2025, 0, 1))}\n3 models`,
+  )
+  assert.doesNotMatch(collectText(pricingBubble!), /·|Pricing updated|Models:/)
   page.hooks.dispose()
 })
 
@@ -327,8 +334,13 @@ test('refresh still updates pricing metadata with invalid custom dates without i
   tree = page.render()
   assert.equal(page.calls.length, 2, 'no usage query while the custom range is invalid')
   assert.equal(collectText(refreshButtonOf(tree)), 'Refreshed')
-  assert.ok(findAllElements(tree, element => element.props.role === 'tooltip')
-    .some(element => collectText(element).includes('Models: 5')))
+  const refreshedBubble = findAllElements(tree, element => element.props.role === 'tooltip')
+    .find(element => collectText(element).startsWith('Prices '))
+  assert.ok(refreshedBubble)
+  assert.equal(
+    collectText(refreshedBubble!),
+    `Prices ${formatShortDateTimeLocal(Date.UTC(2025, 0, 2))}\n5 models`,
+  )
   page.hooks.dispose()
 })
 

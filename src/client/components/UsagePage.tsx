@@ -6,7 +6,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { ChartMetric } from '../chart-scale.ts'
 import { computeCostCoverage } from '../cost-coverage.ts'
-import { formatDateTimeLocal } from '../format.ts'
+import { formatCompactCount, formatShortDateTimeLocal } from '../format.ts'
 import type { RpcConnection } from '../rpc.ts'
 import { queryUsage, refreshPricing } from '../rpc.ts'
 import type { Translate } from '../locales.ts'
@@ -167,11 +167,11 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const pricingMeta = selectPricingMeta(state)
   const pricingText = pricingMeta.fetchedAt === null
     ? t('summary.pricingNotFetched')
-    : t('summary.pricingUpdated', { time: formatDateTimeLocal(pricingMeta.fetchedAt) })
+    : t('summary.pricingUpdated', { time: formatShortDateTimeLocal(pricingMeta.fetchedAt) })
   const pricingDetail = pricingMeta.modelCount > 0
-    ? t('summary.pricingModels', { count: pricingMeta.modelCount })
+    ? t('summary.pricingModels', { count: formatCompactCount(pricingMeta.modelCount) })
     : null
-  const pricingInfo = pricingDetail === null ? pricingText : `${pricingText} · ${pricingDetail}`
+  const pricingInfo = pricingDetail === null ? pricingText : `${pricingText}\n${pricingDetail}`
   const pricingError = state.pricingError
   const refreshLabel = refreshing
     ? t('action.refreshing')

@@ -150,3 +150,84 @@ test('series sources keep their existing shape without unitPricing', () => {
   assert.ok(source !== undefined)
   assert.equal('unitPricing' in source, false)
 })
+
+function assertClose(actual: number, expected: number): void {
+  assert.ok(Math.abs(actual - expected) < 1e-9, `expected ${expected}, got ${actual}`)
+}
+
+test('breakdown rows carry costParts that reconcile with costUsd and the summary', () => {
+  const result = queryWith([
+    // Two buckets of the same provider/model must accumulate into one row.
+    {
+      provider: 'openai',
+      model: 'gpt-4o',
+      inputTokens: 1_000_000,
+      outputTokens: 500_000,
+      cacheReadTokens: 400_000,
+      cacheWriteTokens: 100_000,
+      reasoningTokens: 100_000,
+    },
+    { provider: 'openai', model: 'gpt-4o', inputTokens: 500_000, outputTokens: 250_000 },
+    {
+      provider: 'my-gateway',
+      model: 'claude-sonnet-4',
+      inputTokens: 200_000,
+      outputTokens: 100_000,
+      cacheReadTokens: 100_000,
+      cacheWriteTokens: 50_000,
+    },
+    { provider: 'freeco', model: 'free-model', inputTokens: 100 },
+    { provider: 'priced-unknown', model: 'unknown-price-model', inputTokens: 300 },
+    { provider: 'mystery', model: 'no-such-model', inputTokens: 900 },
+  ])
+
+  const openai = result.breakdown.find(item => item.provider === 'openai')
+  assert.ok(openai !== undefined)
+  assert.ok(openai.costParts !== undefined)
+  assert.deepEqual(Object.keys(openai.costParts).sort(), ['cacheRead', 'cacheWrite', 'input', 'output'])
+  assertClose(openai.costParts.input, 3)
+  assertClose(openai.costParts.output, 7.5)
+  assertClose(openai.costParts.cacheRead, 0.8)
+  assertClose(openai.costParts.cacheWrite, 0.2)
+  assertClose(openai.costUsd, 11.5)
+
+  const gateway = result.breakdown.find(item => item.provider === 'my-gateway')
+  assert.ok(gateway !== undefined)
+  assert.ok(gateway.costParts !== undefined)
+  assertClose(gateway.costParts.input, 0.6)
+  assertClose(gateway.costParts.output, 1.5)
+  assertClose(gateway.costParts.cacheRead, 0.03)
+  assertClose(gateway.costParts.cacheWrite, 0.1875)
+  assertClose(gateway.costUsd, 2.3175)
+
+  // Free rows keep zero parts; unknown pricing also yields zero parts.
+  for (const provider of ['freeco', 'priced-unknown', 'mystery']) {
+    const row = result.breakdown.find(item => item.provider === provider)
+    assert.ok(row !== undefined)
+    assert.deepEqual(row.costParts, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
+    assert.equal(row.costUsd, 0)
+  }
+
+  // Each row's parts sum to its costUsd, and all rows sum to the summary.
+  const totalParts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  for (const row of result.breakdown) {
+    assert.ok(row.costParts !== undefined)
+    const parts = row.costParts
+    assertClose(parts.input + parts.output + parts.cacheRead + parts.cacheWrite, row.costUsd)
+    totalParts.input += parts.input
+    totalParts.output += parts.output
+    totalParts.cacheRead += parts.cacheRead
+    totalParts.cacheWrite += parts.cacheWrite
+  }
+  const summaryParts = result.summary.costParts
+  assert.ok(summaryParts !== undefined)
+  assertClose(totalParts.input, summaryParts.input)
+  assertClose(totalParts.output, summaryParts.output)
+  assertClose(totalParts.cacheRead, summaryParts.cacheRead)
+  assertClose(totalParts.cacheWrite, summaryParts.cacheWrite)
+  assertClose(summaryParts.input, 3.6)
+  assertClose(summaryParts.output, 9)
+  assertClose(summaryParts.cacheRead, 0.83)
+  assertClose(summaryParts.cacheWrite, 0.3875)
+  assertClose(summaryParts.input + summaryParts.output + summaryParts.cacheRead + summaryParts.cacheWrite, result.summary.costUsd)
+})

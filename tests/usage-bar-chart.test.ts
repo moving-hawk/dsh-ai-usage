@@ -746,7 +746,8 @@ test('tooltip edges are clamped to the chart width and long source content hides
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   // First bar sits in the left half: the card is placed beside it on the right.
   assert.equal(tooltip.props.style.left, '126px')
-  assert.equal(tooltip.props.style.top, '118px')
+  assert.equal(tooltip.props.style.top, '102px')
+  assert.equal(tooltip.props.style.maxHeight, '122px')
   assert.equal(tooltip.props.style.width, '280px')
   assert.equal(tooltip.props.style.maxWidth, '280px')
   assert.equal(tooltip.props.style.minWidth, 0)
@@ -758,6 +759,7 @@ test('tooltip edges are clamped to the chart width and long source content hides
   // The rightmost bar is in the right half: the card flips to its left side.
   assert.equal(tooltip.props.style.left, '362px')
   assert.equal(tooltip.props.style.top, '20.8px')
+  assert.equal(tooltip.props.style.maxHeight, '203.2px')
   assert.equal(tooltip.props.style.width, '280px')
   assert.equal(tooltip.props.style.maxWidth, '280px')
   assert.equal(tooltip.props.style.boxSizing, 'border-box')
@@ -767,8 +769,66 @@ test('tooltip edges are clamped to the chart width and long source content hides
   assert.match(CHART_CSS, /\.dsh-ai-usage-sourceDetailsList\s*\{[^}]*overflow-y:\s*auto/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*box-sizing:\s*border-box/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*min-width:\s*0/)
-  assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*max-height:\s*calc\(100% - 16px\)/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*max-height:\s*calc\(100% - 44px\)/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*overflow:\s*hidden/)
   assert.doesNotMatch(CHART_CSS, /text-overflow:\s*ellipsis/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-sourceModel\s*\{[^}]*overflow-wrap:\s*anywhere/)
+})
+
+test('short-bar tooltips rest above the X-axis baseline and never cover time labels', () => {
+  const { render } = setup([
+    makePoint(0, 1000, 1),
+    makePoint(1, 1, 1),
+  ])
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+  tree = render()
+  const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  const top = parseFloat(String(tooltip.props.style.top))
+  const maxHeight = parseFloat(String(tooltip.props.style.maxHeight))
+  assert.equal(top, 134)
+  assert.equal(maxHeight, 90)
+  assert.equal(top + maxHeight, 224, 'the card bottom stops above the 36px axis band')
+  assert.ok(top + maxHeight < 232, 'the card bottom stays above the plot baseline')
+  const xLabels = findAllElements(tree, element => element.type === 'text' && element.props.y === 252)
+  assert.ok(xLabels.length > 0)
+  assert.ok(top + maxHeight <= 252 - 8, 'time labels keep their clearance')
+})
+
+test('metric switch and legend share one header row, with muted providers only for duplicate short names', () => {
+  const { render } = setup([
+    makeSourcePoint(0, [
+      makeSource('openai', 'vendor/gpt-4o', 50, 1),
+      makeSource('azure', 'other/gpt-4o', 40, 1),
+    ]),
+  ])
+  const tree = render()
+  const head = byClass(tree, 'dsh-ai-usage-barChartHead')[0]!
+  assert.ok(head)
+  const tabs = byClass(head, 'dsh-ai-usage-filterTabs')
+  assert.equal(tabs.length, 1)
+  assert.deepEqual(
+    byClass(tabs[0]!, 'dsh-ai-usage-chip').map(button => collectText(button)),
+    ['Token', 'Cost'],
+  )
+  const legend = byClass(head, 'dsh-ai-usage-chartLegend')[0]
+  assert.ok(legend, 'the legend sits in the same header row as the metric switch')
+  const container = byClass(tree, 'dsh-ai-usage-barChartContainer')[0]!
+  assert.equal(byClass(container, 'dsh-ai-usage-chartLegend').length, 0,
+    'the legend no longer takes a separate line above the plot')
+  const items = byClass(legend!, 'dsh-ai-usage-chartLegendItem')
+  assert.deepEqual(
+    items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendModel')[0]!)),
+    ['gpt-4o', 'gpt-4o'],
+  )
+  assert.deepEqual(
+    items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendProvider')[0]!)),
+    ['openai', 'azure'],
+  )
+  for (const item of items) assert.doesNotMatch(collectText(item), /\//)
+
+  const unique = setup([makeSourcePoint(0, [makeSource('openai', 'gpt-4o', 50, 1)])])
+  const uniqueTree = unique.render()
+  assert.equal(byClass(uniqueTree, 'dsh-ai-usage-chartLegendProvider').length, 0,
+    'a unique short model name does not repeat its provider')
 })

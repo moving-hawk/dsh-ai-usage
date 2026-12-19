@@ -13,6 +13,7 @@ import {
   sourceKey,
   tooltipLayout,
   tooltipTopForBar,
+  TOOLTIP_BOTTOM_RESERVE,
   type ChartPoint,
   type ChartSource,
 } from '../src/client/chart-sources.ts'
@@ -134,17 +135,24 @@ test('top sources and folded other are computed per range, not per bucket', () =
   assert.equal(plan.buckets[2]!.groups.reduce((sum, group) => sum + group.value, 0), 80)
 })
 
-test('same short model names across providers are qualified in the legend', () => {
+test('same short model names across providers keep the short label and expose the provider separately', () => {
   const openai = makeSource('openai', 'acme/gpt-4o', 50, 1)
   const azure = makeSource('azure', 'other/gpt-4o', 40, 1)
   const unique = makeSource('anthropic', 'vendor/claude', 30, 1)
   const plan = buildChartSourcePlan([makePoint(0, [openai, azure, unique])], 'tokens', 'Other')
   const labels = plan.legend.map(entry => entry.label)
   assert.equal(labels.length, 3)
-  assert.equal(new Set(labels).size, 3)
-  assert.ok(labels.includes('openai/gpt-4o'))
-  assert.ok(labels.includes('azure/gpt-4o'))
-  assert.ok(labels.includes('claude'))
+  assert.deepEqual(labels, ['gpt-4o', 'gpt-4o', 'claude'])
+  assert.deepEqual(
+    plan.legend.map(entry => entry.provider),
+    ['openai', 'azure', undefined],
+    'only duplicate short model names carry a provider for muted disambiguation',
+  )
+  assert.deepEqual(
+    plan.legend.map(entry => entry.model),
+    ['acme/gpt-4o', 'other/gpt-4o', 'vendor/claude'],
+  )
+  for (const label of labels) assert.equal(label.includes('/'), false)
 })
 
 test('source color slots are distinct, stable across buckets, and unchanged by metric when the top set is unchanged', () => {
@@ -420,12 +428,19 @@ test('placeSideTooltip puts the card beside the bar on the open half and clamps 
   assert.ok(tiny.left >= 8 || tiny.left + tiny.width <= 62)
 })
 
-test('tooltipTopForBar follows the bar top and clamps the card inside the safe vertical band', () => {
+test('tooltipTopForBar follows the bar top and keeps the card bottom above the X-axis reserve', () => {
+  assert.ok(TOOLTIP_BOTTOM_RESERVE >= 36, 'the axis band and time labels keep at least 36px clear')
   assert.equal(tooltipTopForBar({ barTop: 16, cardHeight: 122, frameHeight: 260 }), 10)
-  // A short bar near the baseline pulls the card up so it still fits in the frame.
-  assert.equal(tooltipTopForBar({ barTop: 230, cardHeight: 122, frameHeight: 260 }), 130)
-  // Oversized cards are pinned to the top margin.
-  assert.equal(tooltipTopForBar({ barTop: 100, cardHeight: 300, frameHeight: 260 }), 8)
+  // A short bar near the baseline rests just above the axis instead of covering it.
+  const shortBarTop = tooltipTopForBar({ barTop: 230, cardHeight: 122, frameHeight: 260 })
+  assert.equal(shortBarTop, 102)
+  assert.equal(shortBarTop + 122, 224, 'card bottom stays above the 232px baseline')
+  assert.ok(shortBarTop + 122 <= 252 - 8, 'time labels at y=252 stay uncovered')
+  // Oversized cards start at the top edge; the caller caps their rendered height
+  // to the same bottom limit so the axis band stays clear.
+  const oversizedTop = tooltipTopForBar({ barTop: 100, cardHeight: 300, frameHeight: 260 })
+  assert.equal(oversizedTop, 0)
+  assert.ok(oversizedTop + Math.min(300, 260 - TOOLTIP_BOTTOM_RESERVE - oversizedTop) <= 224)
 })
 
 test('estimateTooltipHeight reserves the hint row only when sources overflow the budget', () => {

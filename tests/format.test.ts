@@ -5,6 +5,7 @@ import {
   formatDateTimeLocal,
   formatInteger,
   formatPercent,
+  formatShortDateTimeLocal,
   formatTokens,
   formatUnitPrice,
   formatUnitPricing,
@@ -66,6 +67,13 @@ test('formatDateTimeLocal renders local YYYY-MM-DD HH:mm', () => {
   const value = new Date(2025, 0, 2, 3, 4, 5).getTime()
   assert.equal(formatDateTimeLocal(value), '2025-01-02 03:04')
   assert.equal(formatDateTimeLocal(Number.NaN), '—')
+})
+
+test('formatShortDateTimeLocal renders local MM-DD HH:mm for compact pricing hints', () => {
+  const value = new Date(2025, 0, 2, 3, 4, 5).getTime()
+  assert.equal(formatShortDateTimeLocal(value), '01-02 03:04')
+  assert.equal(formatShortDateTimeLocal(Number.NaN), '—')
+  assert.equal(formatShortDateTimeLocal(Number.POSITIVE_INFINITY), '—')
 })
 
 test('formatUnitPrice trims trailing zeros and formats zero/invalid safely', () => {

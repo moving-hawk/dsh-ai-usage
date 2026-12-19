@@ -53,9 +53,9 @@
     "cacheWrite": "Cache write",
     "cacheHit": "Cache hit",
     "uncachedInput": "Uncached input",
-    "pricingUpdated": "Pricing updated {time}",
+    "pricingUpdated": "Prices {time}",
     "pricingNotFetched": "Pricing catalog not loaded",
-    "pricingModels": "Models: {count}",
+    "pricingModels": "{count} models",
     "pill": {
       "tokens": "{tokens} tok · {rate}",
       "cost": "{cost} · {requests} req",
@@ -79,8 +79,6 @@
     "moreSources": "Click to see all"
   },
   "table": {
-    "title": "Breakdown",
-    "rowCount": "Rows: {count}",
     "model": "Model",
     "requests": "Requests",
     "inputTokens": "Input tokens",
@@ -88,15 +86,18 @@
     "cacheReadTokens": "Cache read tokens",
     "cacheTokens": "Cache tokens (read / write)",
     "cost": "Cost",
+    "total": "Total",
     "short": {
       "requests": "Requests",
       "input": "Input",
       "output": "Output",
       "cache": "Read / Write",
       "cacheRead": "Cache read",
-      "cost": "Cost"
+      "cost": "Cost",
+      "total": "Total"
     },
     "unitPricingAria": "Standard API price per 1M tokens: {prices}",
+    "unitPricingLine": "{prices} /M",
     "empty": "No usage matches the current filters.",
     "statusValue": {
       "matched": "Matched",

@@ -56,6 +56,8 @@ test('locale key sets stay aligned and obsolete summary/table/action copy is rem
     'table.provider',
     'table.status',
     'table.short.status',
+    'table.title',
+    'table.rowCount',
     'chart.emptyCost',
     'chart.allFree',
   ]) {
@@ -85,6 +87,19 @@ test('Chinese copy uses 金额 for every cost label and unified cache wording', 
   assert.equal(zh['table.short.cache'], '读 / 写')
   assert.equal(en['table.short.cacheRead'], 'Cache read')
   assert.equal(en['table.short.cache'], 'Read / Write')
+})
+
+test('table total column, two-line pricing hint, and compact unit-price line use concise copy', () => {
+  for (const key of ['table.total', 'table.short.total']) {
+    assert.equal(zh[key], '总计', key)
+    assert.equal(en[key], 'Total', key)
+  }
+  assert.equal(zh['table.unitPricingLine'], '{prices} /M')
+  assert.equal(en['table.unitPricingLine'], '{prices} /M')
+  assert.equal(zh['summary.pricingUpdated'], '价格 {time}')
+  assert.equal(en['summary.pricingUpdated'], 'Prices {time}')
+  assert.equal(zh['summary.pricingModels'], '{count} 模型')
+  assert.equal(en['summary.pricingModels'], '{count} models')
 })
 
 test('dashboard copy has no known-only caveat or standalone currency labels outside numeric values', () => {
@@ -117,7 +132,10 @@ test('toolbar, pill, unit-price, and status-dot copy exists in both locales', ()
     'summary.pricingModels',
     'table.short.cacheRead',
     'table.cacheReadTokens',
+    'table.total',
+    'table.short.total',
     'table.unitPricingAria',
+    'table.unitPricingLine',
     'table.statusValue.matched',
     'table.statusValue.reference',
     'table.statusValue.free',

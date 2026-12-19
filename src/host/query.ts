@@ -71,6 +71,7 @@ interface BreakdownAccumulator extends TokenCounts {
   provider: string
   model: string
   costUsd: number
+  costParts: UsageCostParts
   matchType: UsageBreakdownRow['matchType']
   pricingStatus: UsageBreakdownRow['pricingStatus']
   isReferencePrice: boolean
@@ -273,6 +274,7 @@ export function queryUsage(
         model: bucket.model,
         ...emptyCounts(),
         costUsd: 0,
+        costParts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         matchType: match.matchType,
         pricingStatus,
         isReferencePrice: match.isReferencePrice,
@@ -283,6 +285,10 @@ export function queryUsage(
     }
     addCounts(row, bucket)
     row.costUsd += costUsd
+    row.costParts.input += costParts.input
+    row.costParts.output += costParts.output
+    row.costParts.cacheRead += costParts.cacheRead
+    row.costParts.cacheWrite += costParts.cacheWrite
 
     addCounts(summaryCounts, bucket)
     summaryCost += costUsd

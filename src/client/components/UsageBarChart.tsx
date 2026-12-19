@@ -17,7 +17,7 @@ import {
   placeSideTooltip,
   sourceCostLabel,
   tooltipTopForBar,
-  TOOLTIP_EDGE_MARGIN,
+  TOOLTIP_BOTTOM_RESERVE,
   type ChartSourceGroup,
   type SourceColorSlot,
 } from '../chart-sources.ts'
@@ -320,8 +320,6 @@ export function UsageBarChart({
             </button>
           ))}
         </div>
-      </div>
-      <div className="dsh-ai-usage-barChartContainer">
         {hasData && sourcePlan.legend.length > 0
           ? (
               <div
@@ -335,12 +333,19 @@ export function UsageBarChart({
                       className={`dsh-ai-usage-chartLegendSwatch ${sourceColorClass(entry.colorSlot)}`}
                       aria-hidden="true"
                     />
-                    <span className="dsh-ai-usage-chartLegendLabel">{entry.label}</span>
+                    <span className="dsh-ai-usage-chartLegendLabel">
+                      <span className="dsh-ai-usage-chartLegendModel">{entry.label}</span>
+                      {entry.provider === undefined
+                        ? null
+                        : <span className="dsh-ai-usage-chartLegendProvider">{entry.provider}</span>}
+                    </span>
                   </span>
                 ))}
               </div>
             )
           : null}
+      </div>
+      <div className="dsh-ai-usage-barChartContainer">
         <div ref={frameRef} className="dsh-ai-usage-barChartFrame">
           {!hasData
             ? <div className="dsh-ai-usage-barChartEmpty">{emptyMessage}</div>
@@ -491,7 +496,7 @@ export function UsageBarChart({
                             top: `${tooltipTop}px`,
                             width: `${sideTooltip.width}px`,
                             maxWidth: `${sideTooltip.width}px`,
-                            maxHeight: `${Math.max(0, frameHeight - TOOLTIP_EDGE_MARGIN - tooltipTop)}px`,
+                            maxHeight: `${Math.max(0, frameHeight - TOOLTIP_BOTTOM_RESERVE - tooltipTop)}px`,
                             minWidth: 0,
                             boxSizing: 'border-box',
                           }}
