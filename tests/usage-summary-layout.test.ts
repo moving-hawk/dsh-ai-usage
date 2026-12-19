@@ -379,7 +379,7 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.doesNotMatch(tooltipBlock, /transform:\s*translateX/)
 })
 
-test('chart and breakdown cards share one fixed height in single and dual columns and clip rounded content', () => {
+test('chart and breakdown cards are compact, equal height only in dual columns, and clip rounded content', () => {
   const ruleBlock = (selector: string): string => {
     const start = USAGE_PAGE_CSS.indexOf(`${selector} {`)
     assert.ok(start >= 0, `${selector} rule exists`)
@@ -400,15 +400,23 @@ test('chart and breakdown cards share one fixed height in single and dual column
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*overflow:\s*hidden/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-xl,\s*20px\)/)
+  // Single-column breakdown/catalog panels hug their rows up to a 360px scroll cap.
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*display:\s*flex/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*flex-direction:\s*column/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*height:\s*380px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*height:\s*auto/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*max-height:\s*360px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*min-height:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*overflow:\s*hidden/)
-  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tablePanel'), /max-height:/)
-  // The chart card shares the same fixed 380px height as the breakdown card.
-  assert.match(ruleBlock('.dsh-ai-usage-barChartPanel'), /(?:^|[^-])height:\s*380px/)
-  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-barChartPanel'), /min-height:\s*380px/)
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tablePanel'), /height:\s*380px/)
+  // The chart card is tightened to fit its actual content instead of leaving a large void.
+  assert.match(ruleBlock('.dsh-ai-usage-barChartPanel'), /(?:^|[^-])height:\s*330px/)
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-barChartPanel'), /min-height:\s*330px/)
+  // In dual columns the breakdown card matches the chart height exactly, while the
+  // full-width pricing catalog keeps its auto height/scroll cap.
+  assert.match(
+    USAGE_PAGE_CSS,
+    /@container \(min-width: 1080px\)\s*\{\s*\.dsh-ai-usage-tablePanel:not\(\.dsh-ai-usage-pricingPanel\)\s*\{[^}]*height:\s*330px/,
+  )
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*flex:\s*1;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*min-height:\s*0;/)
@@ -423,6 +431,14 @@ test('chart and breakdown cards share one fixed height in single and dual column
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*top:\s*0;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*z-index:\s*2;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-table thead th\s*\{[^}]*box-shadow:\s*inset 0 -1px 0 var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\);/,
+  )
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-table tbody tr:last-child td\s*\{[^}]*border-bottom:\s*1px solid var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\);/,
+  )
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*top:\s*50%;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*bottom:\s*auto;/)

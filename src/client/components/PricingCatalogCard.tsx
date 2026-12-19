@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { PricingCatalogItem, PricingListResult } from '../../shared/types.ts'
-import { formatCompactCount, formatUnitPrice } from '../format.ts'
+import { formatUnitPrice } from '../format.ts'
 import type { Translate } from '../locales.ts'
 import { listPricing, type RpcConnection } from '../rpc.ts'
 
@@ -114,7 +114,6 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
   }, [connection, debouncedQuery, refreshTick])
 
   const items: readonly PricingCatalogItem[] = result?.items ?? []
-  const total = result?.total ?? 0
   const hasQuery = debouncedQuery !== ''
   const emptyMessage = result === null
     ? (loading ? t('pricing.loading') : t('pricing.empty'))
@@ -124,7 +123,7 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
 
   return (
     <section
-      className="dsh-ai-usage-panel dsh-ai-usage-tablePanel"
+      className="dsh-ai-usage-panel dsh-ai-usage-tablePanel dsh-ai-usage-pricingPanel"
       aria-label={t('pricing.title')}
     >
       {items.length === 0
@@ -165,15 +164,6 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
             </div>
           )}
       <div className="dsh-ai-usage-tableSearch">
-        <span
-          className="dsh-ai-usage-modelProvider dsh-ai-usage-tableSearchCount"
-          style={{ marginRight: 'auto' }}
-        >
-          {t('pricing.count', {
-            shown: formatCompactCount(items.length),
-            total: formatCompactCount(total),
-          })}
-        </span>
         <div className="dsh-ai-usage-tableSearchField">
           {SearchIcon()}
           <input

@@ -31,7 +31,6 @@ const MESSAGES: Record<string, string> = {
   'pricing.output': 'Output',
   'pricing.cacheRead': 'Cache read',
   'pricing.cacheWrite': 'Cache write',
-  'pricing.count': 'models.dev · {shown} / {total}',
   'pricing.filterPlaceholder': 'Search model or provider…',
   'pricing.clearFilter': 'Clear search',
   'pricing.empty': 'No prices for models used so far.',
@@ -139,7 +138,7 @@ function searchInput(tree: unknown): JsxElement {
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
-test('renders the pricing catalog table with model/provider rows, price columns, and footer count', async () => {
+test('renders the pricing catalog table with model/provider rows, price columns, and a bare footer search', async () => {
   const card = setupCard()
   let tree = card.render()
   assert.equal(card.calls.length, 1)
@@ -153,6 +152,7 @@ test('renders the pricing catalog table with model/provider rows, price columns,
   const section = byClass(tree, 'dsh-ai-usage-tablePanel')[0]
   assert.ok(section)
   assert.ok(byClass(section!, 'dsh-ai-usage-panel').length === 1)
+  assert.ok(byClass(section!, 'dsh-ai-usage-pricingPanel').length === 1)
   const headers = findAllElements(tree, element => element.type === 'th').map(header => collectText(header))
   assert.deepEqual(headers, [
     'Model',
@@ -168,8 +168,10 @@ test('renders the pricing catalog table with model/provider rows, price columns,
   assert.deepEqual(byClass(tree, 'dsh-ai-usage-modelProvider').map(node => collectText(node)), [
     'openai',
     'deepseek',
-    'models.dev · 2 / 10.3K',
   ])
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchCount').length, 0)
+  const footerSearch = byClass(tree, 'dsh-ai-usage-tableSearch')[0]!
+  assert.equal(findAllElements(footerSearch, element => element.type === 'span').length, 1)
   const rows = bodyRows(tree)
   assert.equal(rows.length, 2)
   assert.deepEqual(cellTexts(rows[0]!), ['gpt-4oopenai', '$2.5', '$10', '$1.25', '—'])
@@ -267,7 +269,7 @@ test('shows an empty state for an unsupported old Host and degrades listPricing 
   tree = card.render()
   assert.equal(findAllElements(tree, element => element.type === 'table').length, 0)
   assert.equal(collectText(byClass(tree, 'dsh-ai-usage-empty')[0]!), 'No prices for models used so far.')
-  assert.equal(collectText(byClass(tree, 'dsh-ai-usage-tableSearchCount')[0]!), 'models.dev · 0 / 0')
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchCount').length, 0)
   assert.equal(searchInput(tree).props.value, '')
   card.hooks.dispose()
 })
@@ -287,7 +289,11 @@ test('reloads the catalog when refreshTick changes and after the page refresh bu
   card.calls[1]!.resolve({ ok: true, value: result({ total: 10_400 }) })
   await card.flush()
   tree = card.render({ ...card.props, refreshTick: 1 })
-  assert.match(collectText(byClass(tree, 'dsh-ai-usage-tableSearchCount')[0]!), /10\.4K/)
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchCount').length, 0)
+  assert.deepEqual(byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node)), [
+    'gpt-4o',
+    'deepseek-chat',
+  ])
   card.hooks.dispose()
 
   // Integration: the page's top Refresh button hands a new tick to the card.

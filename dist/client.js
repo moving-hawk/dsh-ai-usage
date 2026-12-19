@@ -1324,10 +1324,9 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 		refreshTick
 	]);
 	const items = result?.items ?? [];
-	const total = result?.total ?? 0;
 	const emptyMessage = result === null ? loading ? t("pricing.loading") : t("pricing.empty") : debouncedQuery !== "" ? t("pricing.noMatch") : t("pricing.empty");
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel",
+		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel dsh-ai-usage-pricingPanel",
 		"aria-label": t("pricing.title"),
 		children: [items.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-empty dsh-ai-usage-tableEmpty",
@@ -1366,16 +1365,9 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 					priceCell(item.cacheWrite)
 				] }, `${item.provider}\u0000${item.model}`)) })]
 			})
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-tableSearch",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-modelProvider dsh-ai-usage-tableSearchCount",
-				style: { marginRight: "auto" },
-				children: t("pricing.count", {
-					shown: formatCompactCount(items.length),
-					total: formatCompactCount(total)
-				})
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "dsh-ai-usage-tableSearchField",
 				children: [
 					SearchIcon(),
@@ -1399,7 +1391,7 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 						children: "×"
 					})
 				]
-			})]
+			})
 		})]
 	});
 }
@@ -3995,7 +3987,8 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-tablePanel {
   display: flex;
   flex-direction: column;
-  height: 380px;
+  height: auto;
+  max-height: 360px;
   min-height: 0;
   overflow: hidden;
 }
@@ -4023,8 +4016,14 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-barChartPanel {
   display: flex;
   flex-direction: column;
-  height: 380px;
+  height: 330px;
   min-height: 0;
+}
+
+@container (min-width: 1080px) {
+  .dsh-ai-usage-tablePanel:not(.dsh-ai-usage-pricingPanel) {
+    height: 330px;
+  }
 }
 
 .dsh-ai-usage-barChartContainer {
@@ -4276,6 +4275,7 @@ const USAGE_PAGE_CSS = `
   top: 0;
   z-index: 2;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform));
+  box-shadow: inset 0 -1px 0 var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
 }
 
 .dsh-ai-usage-table th:first-child,
@@ -4297,6 +4297,10 @@ const USAGE_PAGE_CSS = `
   border-top: 0.5px solid var(--dsw-alias-border-l4);
   color: var(--dsw-alias-label-primary);
   vertical-align: middle;
+}
+
+.dsh-ai-usage-table tbody tr:last-child td {
+  border-bottom: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
 }
 
 @media (hover: hover) {
