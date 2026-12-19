@@ -18,8 +18,9 @@
 ├── docs/
 │   ├── DESIGN.md             # 核心架构、数据模型、匹配引擎与 RPC 契约
 │   ├── PLAN.md               # MVP 分阶段实施计划与验收清单
-│   ├── DETAIL.md             # DSH 插件详情页文档（无原始 HTML，≤ 1 MiB）
-│   └── preview.svg           # 插件预览图
+│   ├── detail.en.md          # DSH 插件英文详情页文档（无原始 HTML，≤ 1 MiB）
+│   ├── detail.zh.md          # DSH 插件中文详情页文档
+│   └── screenshot.jpg        # 实机仪表盘截图（README 与详情页图片）
 ├── locale/
 │   ├── en.json               # 英文文案（含 meta.title / meta.description / meta.detail）
 │   └── zh.json               # 中文文案

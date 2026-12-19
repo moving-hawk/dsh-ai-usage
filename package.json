@@ -3,12 +3,27 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Token usage and estimated API cost dashboard for DeepSeek Harness, by provider and model.",
+  "description": "DeepSeek Harness plugin that tracks token usage and estimates API cost by provider and model, with a stacked chart, breakdown table, and models.dev pricing catalog.",
   "repository": {
     "type": "git",
     "url": "https://github.com/moving-hawk/dsh-ai-usage.git"
   },
+  "homepage": "https://github.com/moving-hawk/dsh-ai-usage#readme",
+  "bugs": {
+    "url": "https://github.com/moving-hawk/dsh-ai-usage/issues"
+  },
+  "license": "MIT",
   "author": "moving-hawk (https://github.com/moving-hawk)",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "token-usage",
+    "usage-dashboard",
+    "api-cost",
+    "models-dev"
+  ],
   "engines": {
     "dsh": "^0.3.0-rc.4"
   },
