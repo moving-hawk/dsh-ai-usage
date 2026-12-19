@@ -6,7 +6,7 @@
 - 从 `https://models.dev/api.json` 获取模型与定价信息，并做本地裁剪缓存。
 - 通过 4 级字典/归一化/关键字匹配引擎，将 DSH 实际使用的 `(provider, model)` 映射到 `models.dev` 定价条目。
 - 基于 DSH 内置的 `TokenUsage` 事件流实时累加计量，**独立持久化账本，不受 Session 文件删除影响**。
-- 提供符合 DSH 官方 UI 规范的独立页面（`sidebar.panellist` + `main`），支持按小时/按天、自定义时间区间、Provider 与 Model 筛选，展示趋势折线图与总计明细。
+- 提供符合 DSH 官方 UI 规范的独立页面（`sidebar.panellist` + `main`），支持按小时/按天、自定义时间区间、Provider 与 Model 筛选，展示趋势柱状图与总计明细。
 
 ---
 
@@ -49,7 +49,7 @@ export interface SessionCursor {
 > **不删除策略**：当某 Session 文件被用户删除时，`buckets` 中的历史计数**永不扣减**；`cursors` 仅作为已处理游标留存，不影响账本。
 
 ### 2.3 裁剪后的定价缓存（`PricingCatalogCache`）
-`https://models.dev/api.json` 原始体积约 6.8 MB。Host 拉取后立即裁剪，只保留计费与匹配所需字段并存入 `ctx.storageDomain` 的 `global` 键 `pricingCatalog`：
+`https://models.dev/api.json` 原始体积约 6.8 MB。Host 拉取后立即裁剪，只保留计费与匹配所需字段。价格缓存使用独立 `ai_usage_pricing` 域，避免每笔计量重写整份价格表。升级时先保存新缓存，成功后再移除 `ai_usage` 的旧价格字段，不移除桶和游标。历史回放按键合并待写桶与游标。每批先持久化桶与游标的绝对值快照，再写桶及游标，成功后清除批次日志。重启先恢复未完成批次，再读取账本和回放事件，防止重复累加。关闭时停止接收刷新、等待在途请求并排空写队列，最后关闭存储域。
 
 ```ts
 export interface ModelCost {
@@ -67,7 +67,7 @@ export interface PricingModelEntry {
   name: string;
   family?: string;
   canonicalModelId?: string; // 如 "deepseek/deepseek-v4-pro-0813"
-  cost?: ModelCost;          // undefined 表示未知价格；cost.input === 0 表示明确免费
+  cost?: ModelCost;          // undefined 表示未知价格；输入零价不代表输出免费
 }
 
 export interface PricingCatalogCache {
@@ -108,7 +108,7 @@ export interface PricingCatalogCache {
 3. **L3 跨 Provider Canonical / 关键字打分匹配**：
    - 当 Provider 为自定义中转（如 `openai-compatible`、自建网关）或 L1/L2 未命中时，按归一化后的 `canonicalModelId` 或关键字/版本号 token（如 `claude`, `sonnet`, `4`, `6` / `deepseek`, `v4`, `pro` / `gpt`, `4o`, `mini`）跨 Provider 匹配第一方官方条目，标记 `isReferencePrice: true`。
 4. **L4 未命中降级**：
-   - 返回 `matchType: 'unmatched'`，费用记为 `0`，UI 明细表中标注未匹配状态。
+   - 返回 `matchType: 'unmatched'`。未匹配与无报价在内部聚合时贡献 0，但界面金额显示「—」。全无报价时费用图提示无报价；部分覆盖时总计和费用图标明仅含已知报价。有报价、有请求且费用为零时显示零元和基线，不据此推断模型免费。切换筛选条件应保留用户选择的图表指标。
 
 ### 4.2 费用计算公式（`calculator.ts`）
 所有 `cost` 单位为 **USD / 1M tokens**：
@@ -130,7 +130,7 @@ export interface PricingCatalogCache {
 
 Client 通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 调用 Host，仅允许 owner。传输成功不等于价格刷新成功；返回值 `ok: false` 时保留缓存并提示重试。
 
-查询先按 UTC 小时桶过滤，首尾所在小时均包含，再按客户端偏移归并。「近 24 小时」指当前 UTC 小时桶及之前 23 个桶（当前桶尚未结束），不使用本地时间取整。粒度只改变曲线分组，不改变总计和明细。非整小时时区无法拆分跨本地日界的 UTC 小时桶，以桶起点归日。页面仅展示与当前查询参数一致的结果，明细按 Provider、Model 依次升序排列。
+查询先按 UTC 小时桶过滤，首尾所在小时均包含，再按客户端偏移归并。「近 24 小时」指当前 UTC 小时桶及之前 23 个桶（当前桶尚未结束），不使用本地时间取整。粒度只改变柱状图分组，不改变总计和明细。非整小时时区无法拆分跨本地日界的 UTC 小时桶，以桶起点归日。页面仅展示与当前查询参数一致的结果，明细按 Provider、Model 依次升序排列。
 
 | Method | 入参 | 返回值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -146,10 +146,10 @@ Client 通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 调�
   - `sidebar.panellist`：`{ id: 'ai-usage', order: 20, label: () => t('nav.title') }`
   - `main`：`{ key: 'ai-usage' }`
 - **页面结构**（参考 `@deepseek-ai/dsh-client-ui-schedule` 与 `@deepseek-ai/dsh-client-ui-plugin-manager` 的留白、标题栏与卡片层级）：
-  1. **顶部栏**：页面标题 + 价格表状态/刷新按钮。
+  1. **顶部栏**：仅放标题、价格表入口和刷新数据按钮。价格更新时间、模型数和更新操作收进价格表详情。
   2. **筛选栏**：快捷时间区间（近 24 小时 / 近 7 天 / 近 30 天 / 自定义起止日期）+ 粒度切换（按小时 / 按天）+ Provider 下拉 + Model 下拉。
-  3. **总计卡片区**：总 Token（含输入/输出/缓存拆分）、总预估费用（USD）、请求次数、缓存命中率。
-  4. **趋势折线图**：原生 React + SVG，支持在「Token 消耗」与「预估费用 (USD)」双视角间切换，支持鼠标悬停 Tooltip 展示该时间点明细。
+  3. **摘要条**：总 Token、预估费用（USD）、请求次数、缓存命中率共用一个容器，窄屏两列。按需展开 Token 拆分与命中率计算明细。无报价和部分报价提示始终可见。
+  4. **柱状图**：以 Token / 费用切换代替单独的标题。原生 React + SVG，每小时或每天一根柱，统一从零基线起绘，零值留空。悬停、触摸或键盘聚焦时显示该时段明细。
   5. **Provider / Model 明细表**：展示每个 `(provider, model)` 的请求数、输入/输出/缓存 Token、预估费用、以及匹配状态徽标（已匹配 / 参考官方价 / 免费 / 无价格 / 未匹配）。
 - **主题与多语言**：
   - 全部样式加 `.dsh-ai-usage-*` 前缀，使用 `--dsw-*` CSS 变量适配浅色/深色主题。

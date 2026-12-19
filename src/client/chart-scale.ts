@@ -3,6 +3,7 @@
  * Cost axes need adaptive decimal places so small estimates keep distinct
  * labels, and token axes stay on whole-number ticks.
  */
+import type { CostCoverage } from './cost-coverage.ts'
 import { formatTokens } from './format.ts'
 
 export type ChartMetric = 'tokens' | 'cost'
@@ -61,4 +62,20 @@ export function formatChartAxisValue(value: number, metric: ChartMetric, step: n
   const raw = value.toFixed(decimals)
   const trimmed = raw.includes('.') ? raw.replace(/0+$/, '').replace(/\.$/, '') : raw
   return `$${trimmed}`
+}
+
+/**
+ * Whether the chart should plot a line rather than its empty state. Free rows
+ * are known quotes, so an all-zero cost with usage still plots a zero line;
+ * fully unknown cost ranges show the no-pricing state instead; no requests
+ * keep the empty state.
+ * @param metric - active chart perspective.
+ * @param seriesLength - number of series points in the range.
+ * @param coverage - cost-quote coverage of the breakdown.
+ * @returns true when the SVG chart should render.
+ */
+export function chartHasData(metric: ChartMetric, seriesLength: number, coverage: CostCoverage): boolean {
+  if (seriesLength === 0 || coverage === 'empty') return false
+  if (metric === 'tokens') return true
+  return coverage === 'full' || coverage === 'partial'
 }

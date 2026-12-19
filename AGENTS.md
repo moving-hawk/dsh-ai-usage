@@ -39,14 +39,14 @@
 │   └── client/               # Web Client UI 插件（React 19 + 原生 SVG）
 │       ├── index.ts          # Client 入口（注册 sidebar.panellist 与 main）
 │       ├── styles.ts         # 插件专属前缀 CSS（基于 --dsw-* 主题变量）
-│       └── components/       # 筛选栏、总计卡片、SVG 折线图、明细表
+│       └── components/       # 筛选栏、总计卡片、SVG 柱状图、明细表
 └── tests/                    # 单元测试（matcher / calculator / ledger / query）
 ```
 
 ### 模块边界原则
 - **`src/shared/`**：只放 TypeScript 类型与纯常量，禁止引入 Node API、Cordis 或 React。
 - **`src/host/`**：负责所有数据采集、持久化、外部网络请求（`models.dev`）、模型匹配与费用计算；不直接接触 DOM。
-- **`src/client/`**：只负责通过 `host.call(method, args)` 请求聚合结果与渲染 UI；禁止在 Client 侧遍历 Session 日志或直接请求外部价格源。
+- **`src/client/`**：通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 请求聚合结果与渲染 UI；禁止在 Client 侧遍历 Session 日志或直接请求外部价格源。
 
 ## 3. 核心业务不变量
 
@@ -59,7 +59,7 @@
    - `outputTokens` 包含 `reasoningTokens`（即 `reasoningTokens` 是 `outputTokens` 的子集）。
 3. **计费与价格语义**：
    - 账本只存原始 Token 计数，费用在查询期结合 `PricingCatalog` 与 `ModelMatcher` 实时计算。
-   - 严格区分 `cost === undefined`（未知价格，标记未匹配）与 `cost.input === 0`（明确免费）。
+   - 区分未匹配、已匹配但无报价与零价。输入单价为零不代表输出免费；金额是当前目录价估算，不是实际账单。
 
 ## 4. DSH 插件开发红线
 

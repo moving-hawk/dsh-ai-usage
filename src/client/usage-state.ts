@@ -11,6 +11,7 @@ import type {
   PricingRefreshResult,
   UsageFilterOptions,
   UsageGranularity,
+  UsagePricingMeta,
   UsageQueryParams,
   UsageQueryResult,
 } from '../shared/types.ts'
@@ -86,6 +87,12 @@ export interface UsageQueryState {
   latestSeq: number
   refreshingPricing: boolean
   pricingError: string | null
+  /** Latest known pricing metadata, kept independently of query snapshots. */
+  pricingMeta: UsagePricingMeta
+  /** Advances when a pricing refresh supplies authoritative metadata. */
+  pricingEpoch: number
+  /** Pricing epoch captured when the in-flight query started. */
+  queryPricingEpoch: number
 }
 
 export type UsageQueryAction =
@@ -99,7 +106,7 @@ export type UsageQueryAction =
     }
   | { type: 'query/failure'; key: string; seq: number; message: string }
   | { type: 'pricing/start' }
-  | { type: 'pricing/success' }
+  | { type: 'pricing/success'; meta: UsagePricingMeta }
   | { type: 'pricing/failure'; message: string }
 
 /** Empty filter options shown before the first successful query. */
@@ -116,7 +123,16 @@ export function createUsageQueryState(): UsageQueryState {
     latestSeq: 0,
     refreshingPricing: false,
     pricingError: null,
+    pricingMeta: { fetchedAt: null, modelCount: 0 },
+    pricingEpoch: 0,
+    queryPricingEpoch: 0,
   }
+}
+
+function newerPricingMeta(current: UsagePricingMeta, incoming: UsagePricingMeta): UsagePricingMeta {
+  if (incoming.fetchedAt === null) return current
+  if (current.fetchedAt === null) return incoming
+  return incoming.fetchedAt > current.fetchedAt ? incoming : current
 }
 
 /**
@@ -133,15 +149,28 @@ export function usageQueryReducer(state: UsageQueryState, action: UsageQueryActi
       return {
         ...state,
         latestSeq: action.seq,
+        queryPricingEpoch: state.pricingEpoch,
         status: { key: action.key, phase: 'loading', message: '' },
       }
-    case 'query/success':
+    case 'query/success': {
       if (action.seq !== state.latestSeq || action.key !== state.status.key) return state
+      const incomingMeta = action.result.pricingMeta
+      // A query started before a pricing refresh must never backfill the newer
+      // metadata; when the epochs match, only strictly newer Host metadata wins.
+      const pricingMeta = state.queryPricingEpoch === state.pricingEpoch
+        ? newerPricingMeta(state.pricingMeta, incomingMeta)
+        : state.pricingMeta
+      const result = pricingMeta.fetchedAt === incomingMeta.fetchedAt
+        && pricingMeta.modelCount === incomingMeta.modelCount
+        ? action.result
+        : { ...action.result, pricingMeta }
       return {
         ...state,
-        snapshot: { key: action.key, params: action.params, result: action.result },
+        snapshot: { key: action.key, params: action.params, result },
+        pricingMeta,
         status: { key: action.key, phase: 'ready', message: '' },
       }
+    }
     case 'query/failure':
       if (action.seq !== state.latestSeq || action.key !== state.status.key) return state
       return {
@@ -150,8 +179,22 @@ export function usageQueryReducer(state: UsageQueryState, action: UsageQueryActi
       }
     case 'pricing/start':
       return { ...state, refreshingPricing: true, pricingError: null }
-    case 'pricing/success':
-      return { ...state, refreshingPricing: false, pricingError: null }
+    case 'pricing/success': {
+      const snapshot = state.snapshot === null
+        ? null
+        : {
+            ...state.snapshot,
+            result: { ...state.snapshot.result, pricingMeta: action.meta },
+          }
+      return {
+        ...state,
+        refreshingPricing: false,
+        pricingError: null,
+        pricingMeta: action.meta,
+        pricingEpoch: state.pricingEpoch + 1,
+        snapshot,
+      }
+    }
     case 'pricing/failure':
       // Keep the existing snapshot: the previous cached catalog stays usable.
       return { ...state, refreshingPricing: false, pricingError: action.message }
@@ -189,6 +232,17 @@ export function selectVisibleSnapshot(state: UsageQueryState, key: string): Quer
  */
 export function selectLoadError(state: UsageQueryState, key: string): string | null {
   return state.status.key === key && state.status.phase === 'error' ? state.status.message : null
+}
+
+/**
+ * Pricing catalog metadata for the header details. This is independent of the
+ * current query snapshot, so a successful refresh remains visible even without
+ * a re-query (invalid custom dates) or when the re-query fails.
+ * @param state - current state.
+ * @returns latest known pricing metadata.
+ */
+export function selectPricingMeta(state: UsageQueryState): UsagePricingMeta {
+  return state.pricingMeta
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-storage-domain'
+import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session'
 import type { ConnectionRpcHandler, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
@@ -19,8 +19,15 @@ import {
   type UsageQueryParams,
   type UsageQueryResult,
 } from '../shared/types.ts'
-import { aiUsageDomain } from './domain.ts'
-import { StorageDomainLedgerStore, UsageLedger } from './ledger.ts'
+import {
+  aiUsageDomain,
+  aiUsagePricingDomain,
+  LegacyGlobalPort,
+  hasPricingCacheData,
+  migrateLegacyPricing,
+  pricingFieldsOf,
+} from './domain.ts'
+import { StorageDomainLedgerStore, UsageLedger, recoverPendingBatch } from './ledger.ts'
 import { UsageIndexer } from './indexer.ts'
 import { ModelMatcher } from './matcher.ts'
 import { PricingCatalog, type PricingStorage } from './pricing.ts'
@@ -91,21 +98,56 @@ function failure(code: string, message: string): ConnectionRpcHandlerResult {
   return { ok: false, error: { code, message, details: {} } }
 }
 
+/** Upper bound on waiting for an aborted pricing refresh while shutting down. */
+const SHUTDOWN_REFRESH_WAIT_MS = 250
+
+/**
+ * Wait for a promise to settle, but never longer than `timeoutMs`. Rejections
+ * are observed so an abandoned refresh cannot become an unhandled rejection.
+ */
+async function settleWithin(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      promise.then(() => undefined, () => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 /**
  * Mount the AI usage Host plugin.
  * @param ctx - plugin context.
  * @param _config - validated empty configuration.
  */
 export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
-  const domain = await ctx.storageDomain.open(aiUsageDomain)
+  const legacyDomain = await ctx.storageDomain.open(aiUsageDomain)
+  let pricingDomain: Domain<typeof aiUsagePricingDomain>
+  try {
+    pricingDomain = await ctx.storageDomain.open(aiUsagePricingDomain)
+  } catch (error) {
+    await legacyDomain.close().catch(() => undefined)
+    throw error
+  }
 
   let ledger: UsageLedger | undefined
   let indexer: UsageIndexer | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   let scan: Promise<void> | undefined
+  let migrationPending = true
+  let migrationAttempt: Promise<void> | undefined
+  let closing = false
+  const refreshAbort = new AbortController()
+  let refreshInFlight: Promise<PricingRefreshResult> | undefined
 
   // One cleanup effect owns every long-lived resource and the domain handle.
   ctx.effect(() => async () => {
+    closing = true
+    refreshAbort.abort()
     indexer?.stop()
     if (timer !== undefined) clearInterval(timer)
     if (scan !== undefined) {
@@ -115,10 +157,24 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
         ctx.logger.warn(`ai-usage: history scan ended with an error: ${String(error)}`)
       }
     }
+    if (refreshInFlight !== undefined) {
+      await settleWithin(refreshInFlight, SHUTDOWN_REFRESH_WAIT_MS)
+    }
+    if (migrationAttempt !== undefined) {
+      try {
+        await migrationAttempt
+      } catch (error) {
+        ctx.logger.warn(`ai-usage: settling the pricing migration before close failed: ${String(error)}`)
+      }
+    }
     try {
-      await ledger?.flush()
+      await ledger?.dispose()
     } finally {
-      await domain.close()
+      try {
+        await legacyDomain.close()
+      } finally {
+        await pricingDomain.close()
+      }
     }
   }, 'ai-usage: storage')
 
@@ -126,21 +182,59 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
     ctx.logger.warn(`ai-usage: ${error instanceof Error ? error.message : String(error)}`)
   }
 
+  const legacyGlobal = new LegacyGlobalPort(legacyDomain.global)
   const ledgerStore = new StorageDomainLedgerStore({
-    buckets: domain.table('buckets'),
-    cursors: domain.table('cursors'),
+    buckets: legacyDomain.table('buckets'),
+    cursors: legacyDomain.table('cursors'),
+    global: legacyGlobal,
   })
-  ledger = await UsageLedger.create(ledgerStore, { onError: reportError })
+
+  // Recover an unfinished batch before pricing migration or ledger load. A
+  // recovery failure rejects activation so no new events are processed until
+  // the durable log can be completed.
+  await recoverPendingBatch(ledgerStore)
+
+  // Move the legacy pricing cache into its own domain before touching the
+  // catalog. A failed attempt leaves the legacy cache intact for retry.
+  const attemptLegacyMigration = (): Promise<void> => {
+    if (migrationAttempt !== undefined) return migrationAttempt
+    migrationAttempt = (async () => {
+      try {
+        const result = await migrateLegacyPricing(legacyGlobal, pricingDomain.global)
+        migrationPending = result.pending
+        if (result.error !== undefined) reportError(result.error)
+      } catch (error) {
+        migrationPending = true
+        reportError(error)
+      }
+    })().finally(() => {
+      migrationAttempt = undefined
+    })
+    return migrationAttempt
+  }
+  await attemptLegacyMigration()
+
+  ledger = await UsageLedger.create(ledgerStore, {
+    onError: reportError,
+    recoverPendingBatch: false,
+  })
   const activeLedger = ledger
 
   const pricingStorage: PricingStorage = {
     load() {
-      const current = domain.global.get()
-      if (current.fetchedAt === 0 && current.models.length === 0) return undefined
-      return current
+      const current = pricingDomain.global.get()
+      if (hasPricingCacheData(current)) return pricingFieldsOf(current)
+      if (migrationPending) {
+        const legacy = legacyGlobal.get()
+        // Never expose the pending batch log to the pricing catalog/domain.
+        if (hasPricingCacheData(legacy)) return pricingFieldsOf(legacy)
+      }
+      return undefined
     },
     async save(cache) {
-      await domain.global.set(cache)
+      if (closing) throw new Error('ai-usage: pricing storage is closed')
+      await pricingDomain.global.set(cache)
+      if (migrationPending && !closing) await attemptLegacyMigration()
     },
   }
   const catalog = new PricingCatalog({ storage: pricingStorage, onError: reportError })
@@ -150,9 +244,18 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
     matcher = new ModelMatcher(catalog.getEntries())
   }
   const refreshCatalog = async (force: boolean): Promise<PricingRefreshResult> => {
-    const result = await catalog.refresh(force)
-    if (result.ok) rebuildMatcher()
-    return result
+    if (closing) throw new Error('ai-usage is shutting down')
+    if (migrationPending) await attemptLegacyMigration()
+    if (closing) throw new Error('ai-usage is shutting down')
+    const run = catalog.refresh(force, refreshAbort.signal)
+    refreshInFlight = run
+    try {
+      const result = await run
+      if (result.ok && !closing) rebuildMatcher()
+      return result
+    } finally {
+      if (refreshInFlight === run) refreshInFlight = undefined
+    }
   }
 
   indexer = new UsageIndexer({
@@ -214,6 +317,8 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
     void refreshCatalog(false).catch(reportError)
   }
   timer = setInterval(() => {
+    if (closing) return
+    if (migrationPending) void attemptLegacyMigration()
     if (!catalog.isFresh()) void refreshCatalog(false).catch(reportError)
   }, 60 * 60 * 1000)
   timer.unref?.()

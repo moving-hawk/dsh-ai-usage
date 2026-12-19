@@ -5164,10 +5164,13 @@ function superRefine(fn, params) {
 
 // src/host/domain.ts
 /**
-* Durable storage domain for the usage ledger and trimmed pricing cache.
+* Durable storage domains for the usage ledger and trimmed pricing cache.
 *
-* Tables: `buckets` (key `${hourEpochMs}|${provider}|${model}`) and `cursors`
-* (key `sessionId`). Global slot: the trimmed pricing catalog cache.
+* `ai_usage` keeps the ledger tables (`buckets`, `cursors`) and, for backward
+* compatibility with existing installations, the legacy global pricing slot
+* plus an optional `pendingBatch` write-ahead log for ledger batches. Pricing
+* lives in the independent `ai_usage_pricing` domain so routine ledger writes
+* no longer rewrite the multi-megabyte catalog file.
 */
 const modelCostSchema = object({
 	input: number(),
@@ -5184,11 +5187,6 @@ const pricingModelEntrySchema = object({
 	family: string().optional(),
 	canonicalModelId: string().optional(),
 	cost: modelCostSchema.optional()
-}).strict();
-const pricingCatalogCacheSchema = object({
-	etag: string().optional(),
-	fetchedAt: number(),
-	models: array(pricingModelEntrySchema)
 }).strict();
 const hourBucketSchema = object({
 	hourEpochMs: number().int().nonnegative(),
@@ -5209,13 +5207,32 @@ const sessionCursorSchema = object({
 	lastModel: string().optional(),
 	updatedAt: number()
 }).strict();
+const pendingLedgerBatchSchema = object({
+	buckets: array(hourBucketSchema),
+	cursors: array(sessionCursorSchema)
+}).strict();
+const pricingCatalogCacheSchema = object({
+	etag: string().optional(),
+	fetchedAt: number(),
+	models: array(pricingModelEntrySchema)
+}).strict();
+const legacyUsageGlobalSchema = object({
+	etag: string().optional(),
+	fetchedAt: number(),
+	models: array(pricingModelEntrySchema),
+	pendingBatch: pendingLedgerBatchSchema.optional()
+}).strict();
 const bucketsTable = { valueSchema: hourBucketSchema };
 const cursorsTable = { valueSchema: sessionCursorSchema };
+/** Empty pricing cache: the initial value and the cleared state of the legacy slot. */
 const EMPTY_PRICING_CACHE = {
 	fetchedAt: 0,
 	models: []
 };
-/** Domain declaration opened by the Host entry through `ctx.storageDomain`. */
+/**
+* Ledger domain declaration (name, version, buckets/cursors tables unchanged).
+* Its global slot stays declared for legacy pricing and the batch log.
+*/
 const aiUsageDomain = {
 	name: "ai_usage",
 	version: 1,
@@ -5224,10 +5241,135 @@ const aiUsageDomain = {
 		cursors: cursorsTable
 	},
 	global: {
+		schema: legacyUsageGlobalSchema,
+		initial: EMPTY_PRICING_CACHE
+	}
+};
+/**
+* Independent pricing catalog domain. Only catalog refreshes write this file;
+* ledger increments never touch it.
+*/
+const aiUsagePricingDomain = {
+	name: "ai_usage_pricing",
+	version: 1,
+	tables: {},
+	global: {
 		schema: pricingCatalogCacheSchema,
 		initial: EMPTY_PRICING_CACHE
 	}
 };
+/**
+* Serializes every mutation of one `ai_usage` global. Reads go straight to
+* the underlying domain handle; writes and read-modify-write updates run in
+* submission order, so batch-log updates and legacy pricing clears never
+* clobber one another.
+*/
+var LegacyGlobalPort = class {
+	raw;
+	chain = Promise.resolve();
+	constructor(raw) {
+		this.raw = raw;
+	}
+	get() {
+		return this.raw.get();
+	}
+	set(value) {
+		return this.enqueue(() => this.raw.set(value));
+	}
+	update(transform) {
+		return this.enqueue(async () => {
+			const current = this.raw.get();
+			const next = transform(current);
+			if (next !== current) await this.raw.set(next);
+		});
+	}
+	enqueue(task) {
+		const run = this.chain.then(task, task);
+		this.chain = run.then(() => void 0, () => void 0);
+		return run;
+	}
+};
+/** Whether a cache value carries pricing data worth preserving. */
+function hasPricingCacheData(cache) {
+	return cache.models.length > 0 || cache.fetchedAt > 0 || cache.etag !== void 0;
+}
+/**
+* Strip non-pricing fields (notably `pendingBatch`) and clone pricing data for
+* the independent pricing domain.
+* @param cache - legacy global or pricing cache value.
+* @returns a plain pricing cache with `models` deep-cloned.
+*/
+function pricingFieldsOf(cache) {
+	return {
+		...cache.etag === void 0 ? {} : { etag: cache.etag },
+		fetchedAt: cache.fetchedAt,
+		models: structuredClone(cache.models)
+	};
+}
+/**
+* Cleared pricing fields that preserve any pending ledger batch log.
+* @param current - current legacy global value.
+* @returns empty pricing with the same optional `pendingBatch`.
+*/
+function clearedLegacyPricing(current) {
+	return {
+		fetchedAt: 0,
+		models: [],
+		...current.pendingBatch === void 0 ? {} : { pendingBatch: structuredClone(current.pendingBatch) }
+	};
+}
+/**
+* Move the legacy `ai_usage` global pricing cache into `ai_usage_pricing`.
+*
+* The new domain is written and durably awaited first; the legacy global is
+* cleared to {@link EMPTY_PRICING_CACHE} only after that succeeds. A failed
+* copy leaves the legacy cache untouched and retryable; a failed clear leaves
+* the copy in the new domain, so retrying clears the legacy slot without
+* overwriting the new catalog. Only global handles are touched — ledger
+* buckets and cursors are never modified or deleted.
+* @param legacy - legacy `ai_usage` global handle.
+* @param pricing - new `ai_usage_pricing` global handle.
+* @returns what happened, and whether another attempt is still needed.
+*/
+async function migrateLegacyPricing(legacy, pricing) {
+	const legacyCache = legacy.get();
+	if (!hasPricingCacheData(legacyCache)) return {
+		pending: false,
+		migrated: false,
+		cleared: false
+	};
+	let migrated = false;
+	if (!hasPricingCacheData(pricing.get())) try {
+		await pricing.set(pricingFieldsOf(legacyCache));
+		migrated = true;
+	} catch (error) {
+		return {
+			pending: true,
+			migrated: false,
+			cleared: false,
+			error
+		};
+	}
+	try {
+		if (legacy.update !== void 0) await legacy.update((current) => hasPricingCacheData(current) ? clearedLegacyPricing(current) : current);
+		else {
+			const current = legacy.get();
+			if (hasPricingCacheData(current)) await legacy.set(clearedLegacyPricing(current));
+		}
+	} catch (error) {
+		return {
+			pending: true,
+			migrated,
+			cleared: false,
+			error
+		};
+	}
+	return {
+		pending: false,
+		migrated,
+		cleared: true
+	};
+}
 
 // src/host/ledger.ts
 const HOUR_MS$1 = 36e5;
@@ -5243,6 +5385,30 @@ function cloneBucket(bucket) {
 }
 function cloneCursor(cursor) {
 	return { ...cursor };
+}
+function clonePendingBatch(batch) {
+	return {
+		buckets: batch.buckets.map(cloneBucket),
+		cursors: batch.cursors.map(cloneCursor)
+	};
+}
+/**
+* Recover an unfinished batch from the store's write-ahead log idempotently:
+* upsert every absolute row snapshot (buckets, then cursors), then clear the
+* log. A failure leaves the log in place so the next call retries from the
+* same snapshot; recovery never touches pricing fields.
+* @param store - ledger store whose pending log should be applied.
+* @returns true when a pending batch was found and recovered.
+*/
+async function recoverPendingBatch(store) {
+	if (typeof store.readPendingBatch !== "function") return false;
+	const pending = store.readPendingBatch();
+	if (pending === void 0) return false;
+	for (const bucket of pending.buckets) await store.putBucket(cloneBucket(bucket));
+	for (const cursor of pending.cursors) await store.putCursor(cloneCursor(cursor));
+	if (typeof store.clearPendingBatch !== "function") throw new Error("ledger store cannot clear a pending batch log");
+	await store.clearPendingBatch();
+	return true;
 }
 /**
 * Ledger store over the `ai_usage` storage domain. Reads come from the domain's
@@ -5269,7 +5435,39 @@ var StorageDomainLedgerStore = class {
 	async putCursor(cursor) {
 		await this.tables.cursors.put(cursor.sessionId, cursor);
 	}
+	readPendingBatch() {
+		const pending = this.tables.global.get().pendingBatch;
+		return pending === void 0 ? void 0 : clonePendingBatch(pending);
+	}
+	async putPendingBatch(batch) {
+		const snapshot = clonePendingBatch(batch);
+		await this.updateGlobal((current) => ({
+			...current,
+			pendingBatch: snapshot
+		}));
+	}
+	async clearPendingBatch() {
+		await this.updateGlobal((current) => {
+			if (current.pendingBatch === void 0) return current;
+			return {
+				...current.etag === void 0 ? {} : { etag: current.etag },
+				fetchedAt: current.fetchedAt,
+				models: current.models
+			};
+		});
+	}
+	async updateGlobal(transform) {
+		if (this.tables.global.update !== void 0) {
+			await this.tables.global.update(transform);
+			return;
+		}
+		const current = this.tables.global.get();
+		const next = transform(current);
+		if (next !== current) await this.tables.global.set(next);
+	}
 };
+/** Default delay between background drain retries after a storage failure. */
+const DEFAULT_RETRY_DELAY_MS = 1e3;
 function cleanLabel(value) {
 	if (typeof value !== "string") return void 0;
 	const trimmed = value.trim();
@@ -5280,24 +5478,40 @@ function nonNegative(value) {
 	return value;
 }
 /**
-* In-memory authoritative ledger with a serialized durable write chain.
+* In-memory authoritative ledger with a coalescing durable write queue.
 *
 * Memory is updated synchronously inside {@link recordEvent} so back-to-back
 * calls for one session observe each other's cursors; the returned promise
-* settles after the corresponding bucket and cursor writes are durable.
+* settles after the dirty state it contributed to has been drained.
+*
+* Dirty buckets and cursors are coalesced by key and drained serially: one
+* drain snapshots the latest dirty values, writes every bucket first and every
+* cursor second, and loops if new dirt arrived meanwhile. Storing pricing in a
+* separate domain keeps each ledger write small; coalescing keeps bursts of
+* events from turning into one whole-file write per event. Failed writes stay
+* dirty and are retried, so no accepted event is silently dropped.
 */
 var UsageLedger = class UsageLedger {
 	store;
 	buckets = /* @__PURE__ */ new Map();
 	cursors = /* @__PURE__ */ new Map();
+	dirtyBuckets = /* @__PURE__ */ new Map();
+	dirtyCursors = /* @__PURE__ */ new Map();
 	clock;
 	onError;
-	writeChain = Promise.resolve();
+	retryDelayMs;
+	activeBatch;
+	activeDrain;
+	retryTimer;
+	scheduled = false;
+	waiters = [];
+	disposed = false;
 	lastErrorMessage;
 	constructor(store, options = {}) {
 		this.store = store;
 		this.clock = options.now ?? (() => Date.now());
 		this.onError = options.onError;
+		this.retryDelayMs = options.retryDelayMs ?? 1e3;
 	}
 	/**
 	* Create a ledger and load its persisted buckets and cursors.
@@ -5307,6 +5521,7 @@ var UsageLedger = class UsageLedger {
 	*/
 	static async create(store, options = {}) {
 		const ledger = new UsageLedger(store, options);
+		if (options.recoverPendingBatch !== false) await recoverPendingBatch(store);
 		await ledger.load();
 		return ledger;
 	}
@@ -5340,6 +5555,11 @@ var UsageLedger = class UsageLedger {
 		const bucket = this.buckets.get(hourBucketKey(hourEpochMs, provider, model));
 		return bucket === void 0 ? void 0 : cloneBucket(bucket);
 	}
+	/** Number of dirty bucket/cursor keys waiting for persistence. */
+	get pendingWrites() {
+		const active = this.activeBatch;
+		return (active === void 0 ? 0 : Math.max(1, active.batch.buckets.length - active.bucketIndex + (active.batch.cursors.length - active.cursorIndex))) + this.dirtyBuckets.size + this.dirtyCursors.size;
+	}
 	/**
 	* Record one usage event. Events whose seq was already accounted for are
 	* ignored, making history scans and real-time delivery idempotent.
@@ -5350,6 +5570,7 @@ var UsageLedger = class UsageLedger {
 	* @returns whether the event was newly recorded, plus the updated rows.
 	*/
 	recordEvent(event) {
+		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
 		const sessionId = cleanLabel(event.sessionId);
 		if (sessionId === void 0) return Promise.resolve({ recorded: false });
 		if (!Number.isFinite(event.seq) || event.seq < 0) return Promise.resolve({ recorded: false });
@@ -5384,16 +5605,17 @@ var UsageLedger = class UsageLedger {
 		};
 		this.buckets.set(key, bucket);
 		this.cursors.set(sessionId, nextCursor);
+		this.dirtyBuckets.set(key, bucket);
+		this.dirtyCursors.set(sessionId, nextCursor);
 		const result = {
 			recorded: true,
 			bucketKey: key,
 			bucket: cloneBucket(bucket),
 			cursor: cloneCursor(nextCursor)
 		};
-		return this.enqueue(async () => {
-			await this.store.putBucket(bucket);
-			await this.store.putCursor(nextCursor);
-		}).then(() => result);
+		const drained = this.waitForDrain();
+		this.requestPump();
+		return drained.then(() => result);
 	}
 	/**
 	* Learn a session's route without accounting usage (e.g. an
@@ -5403,6 +5625,7 @@ var UsageLedger = class UsageLedger {
 	* @param model - observed model id.
 	*/
 	observeRoute(sessionId, provider, model) {
+		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
 		const id = cleanLabel(sessionId);
 		const nextProvider = cleanLabel(provider);
 		const nextModel = cleanLabel(model);
@@ -5419,21 +5642,164 @@ var UsageLedger = class UsageLedger {
 			updatedAt: this.clock()
 		};
 		this.cursors.set(id, cursor);
-		return this.enqueue(async () => {
-			await this.store.putCursor(cursor);
+		this.dirtyCursors.set(id, cursor);
+		const drained = this.waitForDrain();
+		this.requestPump();
+		return drained;
+	}
+	/**
+	* Force an immediate drain of every pending and in-flight write.
+	* @returns resolution once all tail batches are durable; rejects if a write
+	*   fails (the failed and unwritten dirty keys stay queued for retry).
+	*/
+	async flush() {
+		await this.drainToEmpty();
+	}
+	/**
+	* Stop background retries and drain the tail batch before storage closes.
+	* Idempotent; rejects if the final drain fails (dirty state stays in memory).
+	*/
+	async dispose() {
+		this.disposed = true;
+		this.scheduled = false;
+		if (this.retryTimer !== void 0) {
+			clearTimeout(this.retryTimer);
+			this.retryTimer = void 0;
+		}
+		await this.drainToEmpty();
+	}
+	waitForDrain() {
+		return new Promise((resolve, reject) => {
+			this.waiters.push({
+				resolve,
+				reject
+			});
 		});
 	}
-	/** Wait for every queued persistence write to settle. */
-	async flush() {
-		await this.writeChain;
+	resolveWaiters() {
+		if (this.waiters.length === 0) return;
+		const waiters = this.waiters;
+		this.waiters = [];
+		for (const waiter of waiters) waiter.resolve();
 	}
-	enqueue(task) {
-		const run = this.writeChain.then(task, task);
-		this.writeChain = run.then(void 0, (error) => {
+	rejectWaiters(error) {
+		if (this.waiters.length === 0) return;
+		const waiters = this.waiters;
+		this.waiters = [];
+		for (const waiter of waiters) waiter.reject(error);
+	}
+	/** Schedule the background drain in a microtask (no debounce timer). */
+	requestPump() {
+		if (this.disposed || this.activeDrain !== void 0 || this.scheduled || this.retryTimer !== void 0) return;
+		this.scheduled = true;
+		queueMicrotask(() => {
+			if (!this.scheduled) return;
+			this.scheduled = false;
+			if (this.disposed || this.activeDrain !== void 0 || this.retryTimer !== void 0) return;
+			if (!this.hasWork()) return;
+			this.drainNow().catch(() => void 0);
+		});
+	}
+	armRetry() {
+		if (this.disposed || this.retryTimer !== void 0) return;
+		this.retryTimer = setTimeout(() => {
+			this.retryTimer = void 0;
+			if (this.disposed || this.activeDrain !== void 0 || this.scheduled) return;
+			if (!this.hasWork()) return;
+			this.drainNow().catch(() => void 0);
+		}, this.retryDelayMs);
+		this.retryTimer.unref?.();
+	}
+	drainNow() {
+		if (this.activeDrain !== void 0) return this.activeDrain;
+		const run = this.pumpLoop().then(() => {
+			this.lastErrorMessage = void 0;
+		}, (error) => {
 			this.lastErrorMessage = error instanceof Error ? error.message : String(error);
 			this.onError?.(error);
+			this.rejectWaiters(error);
+			if (!this.disposed) this.armRetry();
+			throw error;
+		}).finally(() => {
+			this.activeDrain = void 0;
+			if (!this.disposed && this.retryTimer === void 0 && this.hasWork()) this.requestPump();
 		});
+		this.activeDrain = run;
 		return run;
+	}
+	hasWork() {
+		return this.activeBatch !== void 0 || this.dirtyBuckets.size > 0 || this.dirtyCursors.size > 0;
+	}
+	supportsBatchLog() {
+		return typeof this.store.readPendingBatch === "function" && typeof this.store.putPendingBatch === "function" && typeof this.store.clearPendingBatch === "function";
+	}
+	async pumpLoop() {
+		while (this.hasWork()) {
+			if (this.activeBatch !== void 0) {
+				await this.completeActiveBatch();
+				continue;
+			}
+			const buckets = [...this.dirtyBuckets.entries()];
+			const cursors = [...this.dirtyCursors.entries()];
+			this.dirtyBuckets.clear();
+			this.dirtyCursors.clear();
+			const batch = {
+				buckets: buckets.map(([, bucket]) => bucket),
+				cursors: cursors.map(([, cursor]) => cursor)
+			};
+			if (this.supportsBatchLog() && this.store.putPendingBatch !== void 0) try {
+				await this.store.putPendingBatch(batch);
+			} catch (error) {
+				for (const [key, bucket] of buckets) if (!this.dirtyBuckets.has(key)) this.dirtyBuckets.set(key, bucket);
+				for (const [key, cursor] of cursors) if (!this.dirtyCursors.has(key)) this.dirtyCursors.set(key, cursor);
+				throw error;
+			}
+			this.activeBatch = {
+				batch,
+				bucketIndex: 0,
+				cursorIndex: 0
+			};
+		}
+		this.resolveWaiters();
+	}
+	/**
+	* Finish the active batch without touching its durable log: resume at the
+	* failed row, buckets before cursors, then clear the log. New dirty events
+	* stay queued until this completes, so a retry never overwrites the log.
+	*/
+	async completeActiveBatch() {
+		const active = this.activeBatch;
+		if (active === void 0) return;
+		const { batch } = active;
+		while (active.bucketIndex < batch.buckets.length) {
+			const bucket = batch.buckets[active.bucketIndex];
+			await this.store.putBucket(bucket);
+			active.bucketIndex += 1;
+		}
+		while (active.cursorIndex < batch.cursors.length) {
+			const cursor = batch.cursors[active.cursorIndex];
+			await this.store.putCursor(cursor);
+			active.cursorIndex += 1;
+		}
+		if (this.supportsBatchLog() && this.store.clearPendingBatch !== void 0) await this.store.clearPendingBatch();
+		this.activeBatch = void 0;
+	}
+	async drainToEmpty() {
+		if (this.retryTimer !== void 0) {
+			clearTimeout(this.retryTimer);
+			this.retryTimer = void 0;
+		}
+		for (;;) {
+			if (this.activeDrain !== void 0) {
+				await this.activeDrain;
+				continue;
+			}
+			if (!this.hasWork()) {
+				this.resolveWaiters();
+				return;
+			}
+			await this.drainNow();
+		}
 	}
 };
 
@@ -6079,9 +6445,17 @@ var PricingCatalog = class {
 	* only bumps `fetchedAt`. Failures keep the previous cache and report
 	* `ok: false` with the previous catalog's counts.
 	* @param force - ignore TTL freshness (still uses conditional ETag).
+	* @param signal - optional cancellation; an already-aborted signal skips
+	*   the fetch, and an abort during fetch/json skips cache persistence.
 	* @returns refresh outcomes for the RPC layer.
 	*/
-	refresh(force = false) {
+	refresh(force = false, signal) {
+		if (signal?.aborted) return Promise.resolve({
+			ok: false,
+			modelCount: this.cache?.models.length ?? 0,
+			fetchedAt: this.cache?.fetchedAt ?? 0,
+			fromCache: this.cache !== void 0
+		});
 		if (!force && this.isFresh()) {
 			const cache = this.cache;
 			return Promise.resolve({
@@ -6093,24 +6467,28 @@ var PricingCatalog = class {
 		}
 		if (this.refreshing !== void 0) return this.refreshing;
 		let run;
-		run = this.doRefresh().finally(() => {
+		run = this.doRefresh(signal).finally(() => {
 			if (this.refreshing === run) this.refreshing = void 0;
 		});
 		this.refreshing = run;
 		return run;
 	}
-	async doRefresh() {
+	async doRefresh(signal) {
 		const previous = this.cache;
 		const headers = { accept: "application/json" };
 		if (previous?.etag !== void 0) headers["if-none-match"] = previous.etag;
 		try {
+			const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+			const requestSignal = signal === void 0 ? timeoutSignal : AbortSignal.any([signal, timeoutSignal]);
 			const response = await this.fetchImpl(this.apiUrl, {
 				method: "GET",
 				headers,
-				signal: AbortSignal.timeout(this.timeoutMs)
+				signal: requestSignal
 			});
+			if (signal?.aborted) throw abortError();
 			if (response.status === 304) {
 				if (previous === void 0 || previous.models.length === 0) throw new Error("models.dev returned 304 without a cached catalog");
+				if (signal?.aborted) throw abortError();
 				const fetchedAt = this.clock();
 				const updated = {
 					...previous,
@@ -6119,6 +6497,7 @@ var PricingCatalog = class {
 				this.cache = updated;
 				this.lastErrorMessage = void 0;
 				await this.persist(updated);
+				if (signal?.aborted) throw abortError();
 				return {
 					ok: true,
 					modelCount: updated.models.length,
@@ -6127,7 +6506,9 @@ var PricingCatalog = class {
 				};
 			}
 			if (!response.ok) throw new Error(`models.dev request failed with HTTP ${response.status}`);
-			const models = parseModelsDevPayload(await response.json());
+			const payload = await response.json();
+			if (signal?.aborted) throw abortError();
+			const models = parseModelsDevPayload(payload);
 			if (models.length === 0) throw new Error("models.dev payload contained no models");
 			const fetchedAt = this.clock();
 			const etag = typeof response.headers?.get === "function" ? response.headers.get("etag") : null;
@@ -6139,6 +6520,7 @@ var PricingCatalog = class {
 			this.cache = next;
 			this.lastErrorMessage = void 0;
 			await this.persist(next);
+			if (signal?.aborted) throw abortError();
 			return {
 				ok: true,
 				modelCount: models.length,
@@ -6146,6 +6528,12 @@ var PricingCatalog = class {
 				fromCache: false
 			};
 		} catch (error) {
+			if (signal?.aborted) return {
+				ok: false,
+				modelCount: previous?.models.length ?? 0,
+				fetchedAt: previous?.fetchedAt ?? 0,
+				fromCache: previous !== void 0
+			};
 			this.recordError(error);
 			return {
 				ok: false,
@@ -6168,6 +6556,11 @@ var PricingCatalog = class {
 		this.onError?.(error);
 	}
 };
+function abortError() {
+	const error = /* @__PURE__ */ new Error("pricing refresh aborted");
+	error.name = "AbortError";
+	return error;
+}
 
 // src/host/calculator.ts
 const MILLION = 1e6;
@@ -6467,18 +6860,48 @@ function failure(code, message) {
 		}
 	};
 }
+/** Upper bound on waiting for an aborted pricing refresh while shutting down. */
+const SHUTDOWN_REFRESH_WAIT_MS = 250;
+/**
+* Wait for a promise to settle, but never longer than `timeoutMs`. Rejections
+* are observed so an abandoned refresh cannot become an unhandled rejection.
+*/
+async function settleWithin(promise, timeoutMs) {
+	let timer;
+	try {
+		await Promise.race([promise.then(() => void 0, () => void 0), new Promise((resolve) => {
+			timer = setTimeout(resolve, timeoutMs);
+		})]);
+	} finally {
+		if (timer !== void 0) clearTimeout(timer);
+	}
+}
 /**
 * Mount the AI usage Host plugin.
 * @param ctx - plugin context.
 * @param _config - validated empty configuration.
 */
 async function apply(ctx, _config = {}) {
-	const domain = await ctx.storageDomain.open(aiUsageDomain);
+	const legacyDomain = await ctx.storageDomain.open(aiUsageDomain);
+	let pricingDomain;
+	try {
+		pricingDomain = await ctx.storageDomain.open(aiUsagePricingDomain);
+	} catch (error) {
+		await legacyDomain.close().catch(() => void 0);
+		throw error;
+	}
 	let ledger;
 	let indexer;
 	let timer;
 	let scan;
+	let migrationPending = true;
+	let migrationAttempt;
+	let closing = false;
+	const refreshAbort = new AbortController();
+	let refreshInFlight;
 	ctx.effect(() => async () => {
+		closing = true;
+		refreshAbort.abort();
 		indexer?.stop();
 		if (timer !== void 0) clearInterval(timer);
 		if (scan !== void 0) try {
@@ -6486,30 +6909,68 @@ async function apply(ctx, _config = {}) {
 		} catch (error) {
 			ctx.logger.warn(`ai-usage: history scan ended with an error: ${String(error)}`);
 		}
+		if (refreshInFlight !== void 0) await settleWithin(refreshInFlight, SHUTDOWN_REFRESH_WAIT_MS);
+		if (migrationAttempt !== void 0) try {
+			await migrationAttempt;
+		} catch (error) {
+			ctx.logger.warn(`ai-usage: settling the pricing migration before close failed: ${String(error)}`);
+		}
 		try {
-			await ledger?.flush();
+			await ledger?.dispose();
 		} finally {
-			await domain.close();
+			try {
+				await legacyDomain.close();
+			} finally {
+				await pricingDomain.close();
+			}
 		}
 	}, "ai-usage: storage");
 	const reportError = (error) => {
 		ctx.logger.warn(`ai-usage: ${error instanceof Error ? error.message : String(error)}`);
 	};
+	const legacyGlobal = new LegacyGlobalPort(legacyDomain.global);
 	const ledgerStore = new StorageDomainLedgerStore({
-		buckets: domain.table("buckets"),
-		cursors: domain.table("cursors")
+		buckets: legacyDomain.table("buckets"),
+		cursors: legacyDomain.table("cursors"),
+		global: legacyGlobal
 	});
-	ledger = await UsageLedger.create(ledgerStore, { onError: reportError });
+	await recoverPendingBatch(ledgerStore);
+	const attemptLegacyMigration = () => {
+		if (migrationAttempt !== void 0) return migrationAttempt;
+		migrationAttempt = (async () => {
+			try {
+				const result = await migrateLegacyPricing(legacyGlobal, pricingDomain.global);
+				migrationPending = result.pending;
+				if (result.error !== void 0) reportError(result.error);
+			} catch (error) {
+				migrationPending = true;
+				reportError(error);
+			}
+		})().finally(() => {
+			migrationAttempt = void 0;
+		});
+		return migrationAttempt;
+	};
+	await attemptLegacyMigration();
+	ledger = await UsageLedger.create(ledgerStore, {
+		onError: reportError,
+		recoverPendingBatch: false
+	});
 	const activeLedger = ledger;
 	const catalog = new PricingCatalog({
 		storage: {
 			load() {
-				const current = domain.global.get();
-				if (current.fetchedAt === 0 && current.models.length === 0) return void 0;
-				return current;
+				const current = pricingDomain.global.get();
+				if (hasPricingCacheData(current)) return pricingFieldsOf(current);
+				if (migrationPending) {
+					const legacy = legacyGlobal.get();
+					if (hasPricingCacheData(legacy)) return pricingFieldsOf(legacy);
+				}
 			},
 			async save(cache) {
-				await domain.global.set(cache);
+				if (closing) throw new Error("ai-usage: pricing storage is closed");
+				await pricingDomain.global.set(cache);
+				if (migrationPending && !closing) await attemptLegacyMigration();
 			}
 		},
 		onError: reportError
@@ -6520,9 +6981,18 @@ async function apply(ctx, _config = {}) {
 		matcher = new ModelMatcher(catalog.getEntries());
 	};
 	const refreshCatalog = async (force) => {
-		const result = await catalog.refresh(force);
-		if (result.ok) rebuildMatcher();
-		return result;
+		if (closing) throw new Error("ai-usage is shutting down");
+		if (migrationPending) await attemptLegacyMigration();
+		if (closing) throw new Error("ai-usage is shutting down");
+		const run = catalog.refresh(force, refreshAbort.signal);
+		refreshInFlight = run;
+		try {
+			const result = await run;
+			if (result.ok && !closing) rebuildMatcher();
+			return result;
+		} finally {
+			if (refreshInFlight === run) refreshInFlight = void 0;
+		}
 	};
 	indexer = new UsageIndexer({
 		ledger: activeLedger,
@@ -6568,6 +7038,8 @@ async function apply(ctx, _config = {}) {
 	scan = activeIndexer.scanHistory(ctx.sessionQuery);
 	if (!catalog.isFresh()) refreshCatalog(false).catch(reportError);
 	timer = setInterval(() => {
+		if (closing) return;
+		if (migrationPending) attemptLegacyMigration();
 		if (!catalog.isFresh()) refreshCatalog(false).catch(reportError);
 	}, 36e5);
 	timer.unref?.();

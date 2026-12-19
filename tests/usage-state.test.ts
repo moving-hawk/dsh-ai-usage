@@ -8,6 +8,7 @@ import {
   selectFilterOptions,
   selectLoadError,
   selectPending,
+  selectPricingMeta,
   selectVisibleSnapshot,
   usageQueryKey,
   usageQueryReducer,
@@ -211,8 +212,73 @@ test('pricing inner ok:false is treated as failure and keeps the old snapshot us
   assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
 
   state = usageQueryReducer(state, { type: 'pricing/start' })
-  state = usageQueryReducer(state, { type: 'pricing/success' })
+  state = usageQueryReducer(state, { type: 'pricing/success', meta: { fetchedAt: 200, modelCount: 2 } })
   assert.equal(state.refreshingPricing, false)
   assert.equal(state.pricingError, null)
   assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+})
+
+test('pricing refresh success retains returned metadata and stale queries cannot overwrite it', () => {
+  const keyA = usageQueryKey(filter({ provider: 'a' }), TZ)
+  const keyB = usageQueryKey(filter({ provider: 'b' }), TZ)
+  const keyC = usageQueryKey(filter({ provider: 'c' }), TZ)
+  const keyD = usageQueryKey(filter({ provider: 'd' }), TZ)
+  const withMeta = (tag: string, fetchedAt: number | null, modelCount: number): UsageQueryResult => ({
+    ...result(tag),
+    pricingMeta: { fetchedAt, modelCount },
+  })
+
+  let state = createUsageQueryState()
+  assert.deepEqual(selectPricingMeta(state), { fetchedAt: null, modelCount: 0 })
+  state = usageQueryReducer(state, { type: 'query/start', key: keyA, seq: 1 })
+  state = usageQueryReducer(state, {
+    type: 'query/success',
+    key: keyA,
+    seq: 1,
+    params: params('a'),
+    result: withMeta('a', 100, 2),
+  })
+  assert.deepEqual(selectPricingMeta(state), { fetchedAt: 100, modelCount: 2 })
+
+  // A query starts before the pricing refresh (epoch 0).
+  state = usageQueryReducer(state, { type: 'query/start', key: keyB, seq: 2 })
+  state = usageQueryReducer(state, { type: 'pricing/start' })
+  state = usageQueryReducer(state, { type: 'pricing/success', meta: { fetchedAt: 500, modelCount: 7 } })
+  assert.deepEqual(selectPricingMeta(state), { fetchedAt: 500, modelCount: 7 })
+  // The retained snapshot metadata follows the refreshed catalog metadata.
+  assert.deepEqual(selectVisibleSnapshot(state, keyA)?.result.pricingMeta, { fetchedAt: 500, modelCount: 7 })
+
+  // The pre-refresh query response must not backfill old pricing metadata.
+  state = usageQueryReducer(state, {
+    type: 'query/success',
+    key: keyB,
+    seq: 2,
+    params: params('b'),
+    result: withMeta('b', 100, 2),
+  })
+  assert.deepEqual(selectPricingMeta(state), { fetchedAt: 500, modelCount: 7 })
+  assert.deepEqual(selectVisibleSnapshot(state, keyB)?.result.pricingMeta, { fetchedAt: 500, modelCount: 7 })
+
+  // A query started after the refresh can accept strictly newer Host metadata.
+  state = usageQueryReducer(state, { type: 'query/start', key: keyC, seq: 3 })
+  state = usageQueryReducer(state, {
+    type: 'query/success',
+    key: keyC,
+    seq: 3,
+    params: params('c'),
+    result: withMeta('c', 700, 8),
+  })
+  assert.deepEqual(selectPricingMeta(state), { fetchedAt: 700, modelCount: 8 })
+
+  // Same-or-older metadata still cannot regress the retained value.
+  state = usageQueryReducer(state, { type: 'query/start', key: keyD, seq: 4 })
+  state = usageQueryReducer(state, {
+    type: 'query/success',
+    key: keyD,
+    seq: 4,
+    params: params('d'),
+    result: withMeta('d', 600, 3),
+  })
+  assert.deepEqual(selectPricingMeta(state), { fetchedAt: 700, modelCount: 8 })
+  assert.deepEqual(selectVisibleSnapshot(state, keyD)?.result.pricingMeta, { fetchedAt: 700, modelCount: 8 })
 })

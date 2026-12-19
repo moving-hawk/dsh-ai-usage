@@ -1,8 +1,11 @@
 /**
- * Durable storage domain for the usage ledger and trimmed pricing cache.
+ * Durable storage domains for the usage ledger and trimmed pricing cache.
  *
- * Tables: `buckets` (key `${hourEpochMs}|${provider}|${model}`) and `cursors`
- * (key `sessionId`). Global slot: the trimmed pricing catalog cache.
+ * `ai_usage` keeps the ledger tables (`buckets`, `cursors`) and, for backward
+ * compatibility with existing installations, the legacy global pricing slot
+ * plus an optional `pendingBatch` write-ahead log for ledger batches. Pricing
+ * lives in the independent `ai_usage_pricing` domain so routine ledger writes
+ * no longer rewrite the multi-megabyte catalog file.
  */
 
 import { z } from 'zod'
@@ -27,12 +30,6 @@ const pricingModelEntrySchema: z.ZodType<PricingModelEntry> = z.object({
   cost: modelCostSchema.optional(),
 }).strict()
 
-const pricingCatalogCacheSchema: z.ZodType<PricingCatalogCache> = z.object({
-  etag: z.string().optional(),
-  fetchedAt: z.number(),
-  models: z.array(pricingModelEntrySchema),
-}).strict()
-
 const hourBucketSchema: z.ZodType<HourBucket> = z.object({
   hourEpochMs: z.number().int().nonnegative(),
   provider: z.string(),
@@ -54,12 +51,49 @@ const sessionCursorSchema: z.ZodType<SessionCursor> = z.object({
   updatedAt: z.number(),
 }).strict()
 
+/** Absolute bucket/cursor rows written by one ledger batch (write-ahead log). */
+export interface PendingLedgerBatch {
+  buckets: HourBucket[]
+  cursors: SessionCursor[]
+}
+
+const pendingLedgerBatchSchema: z.ZodType<PendingLedgerBatch> = z.object({
+  buckets: z.array(hourBucketSchema),
+  cursors: z.array(sessionCursorSchema),
+}).strict()
+
+const pricingCatalogCacheSchema: z.ZodType<PricingCatalogCache> = z.object({
+  etag: z.string().optional(),
+  fetchedAt: z.number(),
+  models: z.array(pricingModelEntrySchema),
+}).strict()
+
+/**
+ * `ai_usage` global value: legacy pricing fields (until migrated) plus the
+ * durable in-flight ledger batch log. Old files without `pendingBatch` remain
+ * valid; the pricing domain uses {@link PricingCatalogCache} without the log.
+ */
+export interface LegacyUsageGlobal extends PricingCatalogCache {
+  pendingBatch?: PendingLedgerBatch
+}
+
+const legacyUsageGlobalSchema: z.ZodType<LegacyUsageGlobal> = z.object({
+  etag: z.string().optional(),
+  fetchedAt: z.number(),
+  models: z.array(pricingModelEntrySchema),
+  pendingBatch: pendingLedgerBatchSchema.optional(),
+}).strict()
+
 const bucketsTable: DomainTableSpec<string, HourBucket> = { valueSchema: hourBucketSchema }
 const cursorsTable: DomainTableSpec<string, SessionCursor> = { valueSchema: sessionCursorSchema }
 
-const EMPTY_PRICING_CACHE: PricingCatalogCache = { fetchedAt: 0, models: [] }
+/** Empty pricing cache: the initial value and the cleared state of the legacy slot. */
+export const EMPTY_PRICING_CACHE: PricingCatalogCache = { fetchedAt: 0, models: [] }
 
-/** Domain declaration opened by the Host entry through `ctx.storageDomain`. */
+/**
+ * Ledger domain declaration (name, version, buckets/cursors tables unchanged).
+ * Its global slot stays declared for legacy pricing and the batch log.
+ */
 export const aiUsageDomain = {
   name: 'ai_usage',
   version: 1,
@@ -68,7 +102,165 @@ export const aiUsageDomain = {
     cursors: cursorsTable,
   },
   global: {
+    schema: legacyUsageGlobalSchema,
+    initial: EMPTY_PRICING_CACHE,
+  },
+} satisfies DomainSpec
+
+/**
+ * Independent pricing catalog domain. Only catalog refreshes write this file;
+ * ledger increments never touch it.
+ */
+export const aiUsagePricingDomain = {
+  name: 'ai_usage_pricing',
+  version: 1,
+  tables: {},
+  global: {
     schema: pricingCatalogCacheSchema,
     initial: EMPTY_PRICING_CACHE,
   },
 } satisfies DomainSpec
+
+/** Structural view of one domain's pricing global slot used by the migration. */
+export interface PricingGlobalLike {
+  get(): PricingCatalogCache
+  set(value: PricingCatalogCache): Promise<void>
+}
+
+/**
+ * Structural view of the `ai_usage` global slot. `update` performs a
+ * serialized read-modify-write; callers that share a domain use
+ * {@link LegacyGlobalPort} so batch-log and pricing-cleanup writes cannot
+ * overwrite each other.
+ */
+export interface LegacyGlobalLike {
+  get(): LegacyUsageGlobal
+  set(value: LegacyUsageGlobal): Promise<void>
+  update?(transform: (current: LegacyUsageGlobal) => LegacyUsageGlobal): Promise<void>
+}
+
+/**
+ * Serializes every mutation of one `ai_usage` global. Reads go straight to
+ * the underlying domain handle; writes and read-modify-write updates run in
+ * submission order, so batch-log updates and legacy pricing clears never
+ * clobber one another.
+ */
+export class LegacyGlobalPort implements LegacyGlobalLike {
+  private readonly raw: LegacyGlobalLike
+  private chain: Promise<void> = Promise.resolve()
+
+  constructor(raw: LegacyGlobalLike) {
+    this.raw = raw
+  }
+
+  get(): LegacyUsageGlobal {
+    return this.raw.get()
+  }
+
+  set(value: LegacyUsageGlobal): Promise<void> {
+    return this.enqueue(() => this.raw.set(value))
+  }
+
+  update(transform: (current: LegacyUsageGlobal) => LegacyUsageGlobal): Promise<void> {
+    return this.enqueue(async () => {
+      const current = this.raw.get()
+      const next = transform(current)
+      if (next !== current) await this.raw.set(next)
+    })
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(task, task)
+    this.chain = run.then(() => undefined, () => undefined)
+    return run
+  }
+}
+
+/** Whether a cache value carries pricing data worth preserving. */
+export function hasPricingCacheData(cache: PricingCatalogCache): boolean {
+  return cache.models.length > 0 || cache.fetchedAt > 0 || cache.etag !== undefined
+}
+
+/**
+ * Strip non-pricing fields (notably `pendingBatch`) and clone pricing data for
+ * the independent pricing domain.
+ * @param cache - legacy global or pricing cache value.
+ * @returns a plain pricing cache with `models` deep-cloned.
+ */
+export function pricingFieldsOf(cache: PricingCatalogCache): PricingCatalogCache {
+  return {
+    ...(cache.etag === undefined ? {} : { etag: cache.etag }),
+    fetchedAt: cache.fetchedAt,
+    models: structuredClone(cache.models),
+  }
+}
+
+/**
+ * Cleared pricing fields that preserve any pending ledger batch log.
+ * @param current - current legacy global value.
+ * @returns empty pricing with the same optional `pendingBatch`.
+ */
+export function clearedLegacyPricing(current: LegacyUsageGlobal): LegacyUsageGlobal {
+  return {
+    fetchedAt: 0,
+    models: [],
+    ...(current.pendingBatch === undefined ? {} : { pendingBatch: structuredClone(current.pendingBatch) }),
+  }
+}
+
+export interface LegacyPricingMigrationResult {
+  /** True when the legacy slot still holds pricing data that needs another attempt. */
+  pending: boolean
+  /** True when this attempt copied legacy pricing into `ai_usage_pricing`. */
+  migrated: boolean
+  /** True when this attempt cleared the legacy pricing slot. */
+  cleared: boolean
+  /** First failure of this attempt, if any. */
+  error?: unknown
+}
+
+/**
+ * Move the legacy `ai_usage` global pricing cache into `ai_usage_pricing`.
+ *
+ * The new domain is written and durably awaited first; the legacy global is
+ * cleared to {@link EMPTY_PRICING_CACHE} only after that succeeds. A failed
+ * copy leaves the legacy cache untouched and retryable; a failed clear leaves
+ * the copy in the new domain, so retrying clears the legacy slot without
+ * overwriting the new catalog. Only global handles are touched — ledger
+ * buckets and cursors are never modified or deleted.
+ * @param legacy - legacy `ai_usage` global handle.
+ * @param pricing - new `ai_usage_pricing` global handle.
+ * @returns what happened, and whether another attempt is still needed.
+ */
+export async function migrateLegacyPricing(
+  legacy: LegacyGlobalLike,
+  pricing: PricingGlobalLike,
+): Promise<LegacyPricingMigrationResult> {
+  const legacyCache = legacy.get()
+  if (!hasPricingCacheData(legacyCache)) {
+    return { pending: false, migrated: false, cleared: false }
+  }
+
+  let migrated = false
+  if (!hasPricingCacheData(pricing.get())) {
+    try {
+      // Only pricing fields cross into the pricing domain, never pendingBatch.
+      await pricing.set(pricingFieldsOf(legacyCache))
+      migrated = true
+    } catch (error) {
+      return { pending: true, migrated: false, cleared: false, error }
+    }
+  }
+
+  try {
+    if (legacy.update !== undefined) {
+      await legacy.update(current => hasPricingCacheData(current) ? clearedLegacyPricing(current) : current)
+    } else {
+      const current = legacy.get()
+      if (hasPricingCacheData(current)) await legacy.set(clearedLegacyPricing(current))
+    }
+  } catch (error) {
+    return { pending: true, migrated, cleared: false, error }
+  }
+  return { pending: false, migrated, cleared: true }
+}

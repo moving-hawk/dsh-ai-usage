@@ -3,7 +3,8 @@
  * numbers and a localized pricing-status badge per row.
  */
 import type { PricingStatus, UsageBreakdownRow } from '../../shared/types.ts'
-import { formatInteger, formatTokens, formatUsd } from '../format.ts'
+import { formatBreakdownCost } from '../cost-coverage.ts'
+import { formatInteger, formatTokens } from '../format.ts'
 import type { Translate } from '../locales.ts'
 import { sortBreakdownRows } from '../table-order.ts'
 
@@ -69,7 +70,7 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                       <td className="dsh-ai-usage-num">
                         {formatTokens(row.cacheReadTokens)} / {formatTokens(row.cacheWriteTokens)}
                       </td>
-                      <td className="dsh-ai-usage-num">{formatUsd(row.costUsd)}</td>
+                      <td className="dsh-ai-usage-num">{formatBreakdownCost(row)}</td>
                       <td>
                         <span
                           className="dsh-ai-usage-badge"

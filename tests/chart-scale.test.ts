@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildChartTicks, formatChartAxisValue } from '../src/client/chart-scale.ts'
+import { buildChartTicks, chartHasData, formatChartAxisValue } from '../src/client/chart-scale.ts'
 
 test('cost axis adapts decimals so small values never repeat labels', () => {
   for (const max of [0.00001, 0.00025, 0.0042, 0.05, 0.5, 1, 12.345]) {
@@ -24,4 +24,15 @@ test('token axis stays on whole-number ticks with distinct labels', () => {
     assert.equal(new Set(labels).size, labels.length, `duplicate token labels for ${max}: ${labels.join(', ')}`)
   }
   assert.deepEqual(buildChartTicks(1, 'tokens').ticks, [0, 1])
+})
+
+test('chart data availability keeps free zero lines, unknown no-pricing, and empty states distinct', () => {
+  assert.equal(chartHasData('cost', 24, 'full'), true)
+  assert.equal(chartHasData('cost', 24, 'partial'), true)
+  assert.equal(chartHasData('cost', 24, 'none'), false)
+  assert.equal(chartHasData('cost', 24, 'empty'), false)
+  assert.equal(chartHasData('tokens', 24, 'none'), true)
+  assert.equal(chartHasData('tokens', 24, 'empty'), false)
+  assert.equal(chartHasData('cost', 0, 'full'), false)
+  assert.deepEqual(buildChartTicks(0, 'cost').ticks, [0, 0.5, 1])
 })

@@ -9,12 +9,12 @@
   },
   "page": {
     "title": "AI Usage",
-    "subtitle": "Token consumption and estimated API cost by provider and model.",
     "loading": "Loading usage data…",
     "loadError": "Could not load usage data.",
     "pricingError": "Could not refresh the pricing catalog."
   },
   "action": {
+    "updatePricing": "Update pricing",
     "refreshPricing": "Refresh pricing",
     "refreshingPricing": "Refreshing pricing…",
     "refreshData": "Refresh data",
@@ -50,6 +50,7 @@
     "cost": "Estimated cost (USD)",
     "requests": "Requests",
     "cacheHitRate": "Cache hit rate",
+    "details": "Details",
     "input": "Input",
     "output": "Output",
     "cacheRead": "Cache read",
@@ -57,18 +58,21 @@
     "pricingUpdated": "Pricing updated {time}",
     "pricingNotFetched": "Pricing catalog not loaded",
     "pricingModels": "Models: {count}",
-    "requestsHint": "Billed requests and attempts",
-    "cacheDetail": "{read} read / {prompt} prompt"
+    "cacheDetail": "{read} read / {prompt} prompt",
+    "knownOnly": "Known prices only",
+    "costUnknown": "No pricing available"
   },
   "chart": {
-    "title": "Trend",
-    "ariaLabel": "Usage trend chart",
+    "ariaLabel": "Usage bar chart",
+    "slotAria": "Usage at {time}",
     "tokens": "Token usage",
     "cost": "Estimated cost (USD)",
     "empty": "No usage in this range.",
     "emptyCost": "No estimated cost in this range.",
     "totalTokens": "Total tokens",
-    "tooltipCost": "Estimated cost"
+    "tooltipCost": "Estimated cost",
+    "noPricing": "No pricing available",
+    "allFree": "Estimated cost for this period: $0.00"
   },
   "table": {
     "title": "Breakdown",

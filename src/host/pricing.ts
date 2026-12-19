@@ -203,9 +203,19 @@ export class PricingCatalog {
    * only bumps `fetchedAt`. Failures keep the previous cache and report
    * `ok: false` with the previous catalog's counts.
    * @param force - ignore TTL freshness (still uses conditional ETag).
+   * @param signal - optional cancellation; an already-aborted signal skips
+   *   the fetch, and an abort during fetch/json skips cache persistence.
    * @returns refresh outcomes for the RPC layer.
    */
-  refresh(force = false): Promise<PricingRefreshResult> {
+  refresh(force = false, signal?: AbortSignal): Promise<PricingRefreshResult> {
+    if (signal?.aborted) {
+      return Promise.resolve({
+        ok: false,
+        modelCount: this.cache?.models.length ?? 0,
+        fetchedAt: this.cache?.fetchedAt ?? 0,
+        fromCache: this.cache !== undefined,
+      })
+    }
     if (!force && this.isFresh()) {
       const cache = this.cache as PricingCatalogCache
       return Promise.resolve({
@@ -217,33 +227,38 @@ export class PricingCatalog {
     }
     if (this.refreshing !== undefined) return this.refreshing
     let run: Promise<PricingRefreshResult>
-    run = this.doRefresh().finally(() => {
+    run = this.doRefresh(signal).finally(() => {
       if (this.refreshing === run) this.refreshing = undefined
     })
     this.refreshing = run
     return run
   }
 
-  private async doRefresh(): Promise<PricingRefreshResult> {
+  private async doRefresh(signal?: AbortSignal): Promise<PricingRefreshResult> {
     const previous = this.cache
     const headers: Record<string, string> = { accept: 'application/json' }
     if (previous?.etag !== undefined) headers['if-none-match'] = previous.etag
     try {
+      const timeoutSignal = AbortSignal.timeout(this.timeoutMs)
+      const requestSignal = signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal])
       const response = await this.fetchImpl(this.apiUrl, {
         method: 'GET',
         headers,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: requestSignal,
       })
+      if (signal?.aborted) throw abortError()
 
       if (response.status === 304) {
         if (previous === undefined || previous.models.length === 0) {
           throw new Error('models.dev returned 304 without a cached catalog')
         }
+        if (signal?.aborted) throw abortError()
         const fetchedAt = this.clock()
         const updated: PricingCatalogCache = { ...previous, fetchedAt }
         this.cache = updated
         this.lastErrorMessage = undefined
         await this.persist(updated)
+        if (signal?.aborted) throw abortError()
         return { ok: true, modelCount: updated.models.length, fetchedAt, fromCache: true }
       }
 
@@ -252,6 +267,7 @@ export class PricingCatalog {
       }
 
       const payload: unknown = await response.json()
+      if (signal?.aborted) throw abortError()
       const models = parseModelsDevPayload(payload)
       if (models.length === 0) {
         throw new Error('models.dev payload contained no models')
@@ -266,8 +282,18 @@ export class PricingCatalog {
       this.cache = next
       this.lastErrorMessage = undefined
       await this.persist(next)
+      if (signal?.aborted) throw abortError()
       return { ok: true, modelCount: models.length, fetchedAt, fromCache: false }
     } catch (error) {
+      if (signal?.aborted) {
+        // Shutdown cancellation is expected: report failure without logging it.
+        return {
+          ok: false,
+          modelCount: previous?.models.length ?? 0,
+          fetchedAt: previous?.fetchedAt ?? 0,
+          fromCache: previous !== undefined,
+        }
+      }
       this.recordError(error)
       return {
         ok: false,
@@ -292,4 +318,10 @@ export class PricingCatalog {
     this.lastErrorMessage = error instanceof Error ? error.message : String(error)
     this.onError?.(error)
   }
+}
+
+function abortError(): Error {
+  const error = new Error('pricing refresh aborted')
+  error.name = 'AbortError'
+  return error
 }
