@@ -135,7 +135,22 @@ test('breakdown has no title bar, slims to six columns, and starts directly at t
   assert.equal(findAllElements(tree, element => element.type === 'h2').length, 0)
   const panel = byClass(tree, 'dsh-ai-usage-tablePanel')[0]!
   assert.equal(byClass(panel, 'dsh-ai-usage-tableWrap').length, 1,
-    'the table container is the panel’s first and only content')
+    'the table container is the panel’s content')
+  const orderedRegions = findAllElements(panel, (element) => {
+    const value = element.props.className
+    return typeof value === 'string'
+      && (value.split(/\s+/).includes('dsh-ai-usage-tableWrap')
+        || value.split(/\s+/).includes('dsh-ai-usage-tableSearch'))
+  })
+  assert.deepEqual(
+    orderedRegions.map(region => (
+      String(region.props.className).split(/\s+/).includes('dsh-ai-usage-tableSearch')
+        ? 'search'
+        : 'table'
+    )),
+    ['table', 'search'],
+    'the search bar sits below the table at the card bottom',
+  )
   assert.equal(byClass(panel, 'dsh-ai-usage-empty').length, 0)
   assert.deepEqual(
     findAllElements(tree, element => element.props.title !== undefined),

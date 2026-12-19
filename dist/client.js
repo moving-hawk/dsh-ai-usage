@@ -718,31 +718,7 @@ function BreakdownTable({ rows, t }) {
 		children: orderedRows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-empty",
 			children: t("table.empty")
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "dsh-ai-usage-tableSearch",
-			children: [
-				SearchIcon(),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "text",
-					className: "dsh-ai-usage-tableSearchInput",
-					value: query,
-					placeholder: t("table.filterPlaceholder"),
-					"aria-label": t("table.filterPlaceholder"),
-					onChange: (event) => {
-						setQuery(event.target.value);
-					}
-				}),
-				query === "" ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: "dsh-ai-usage-tableSearchClear",
-					"aria-label": t("table.clearFilter"),
-					onClick: () => {
-						setQuery("");
-					},
-					children: "×"
-				})
-			]
-		}), filteredRows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [filteredRows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-empty dsh-ai-usage-tableEmpty",
 			children: t("table.noMatch")
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -839,6 +815,33 @@ function BreakdownTable({ rows, t }) {
 						})
 					] }, `${row.provider}\u0000${row.model}`);
 				}) })]
+			})
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "dsh-ai-usage-tableSearch",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "dsh-ai-usage-tableSearchField",
+				children: [
+					SearchIcon(),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+						type: "text",
+						className: "dsh-ai-usage-tableSearchInput",
+						value: query,
+						placeholder: t("table.filterPlaceholder"),
+						"aria-label": t("table.filterPlaceholder"),
+						onChange: (event) => {
+							setQuery(event.target.value);
+						}
+					}),
+					query === "" ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: "dsh-ai-usage-tableSearchClear",
+						"aria-label": t("table.clearFilter"),
+						onClick: () => {
+							setQuery("");
+						},
+						children: "×"
+					})
+				]
 			})
 		})] })
 	});
@@ -970,10 +973,17 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "dsh-ai-usage-selectValue",
 				children: triggerText
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
 				className: "dsh-ai-usage-selectCaret",
+				width: "12",
+				height: "12",
+				viewBox: "1 1 14 14",
+				fill: "none",
+				stroke: "currentColor",
+				strokeWidth: "1",
 				"aria-hidden": "true",
-				children: "▾"
+				focusable: "false",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" })
 			})]
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			id: listboxId,
@@ -2594,9 +2604,8 @@ function UsagePage({ t, connection }) {
 	const pending = rangeProblem === null && selectPending(state, currentKey);
 	const loadError = rangeProblem === null ? selectLoadError(state, currentKey) : null;
 	const pricingMeta = selectPricingMeta(state);
-	const pricingText = pricingMeta.fetchedAt === null ? t("summary.pricingNotFetched") : t("summary.pricingUpdated", { time: formatShortDateTimeLocal(pricingMeta.fetchedAt) });
-	const pricingDetail = pricingMeta.modelCount > 0 ? t("summary.pricingModels", { count: formatCompactCount(pricingMeta.modelCount) }) : null;
-	const pricingInfo = pricingDetail === null ? pricingText : `${pricingText}\n${pricingDetail}`;
+	const pricingTime = pricingMeta.fetchedAt === null ? null : formatShortDateTimeLocal(pricingMeta.fetchedAt);
+	const pricingInfo = pricingTime === null ? t("summary.pricingNotFetched") : pricingMeta.modelCount > 0 ? `${t("summary.pricingUpdated", { time: pricingTime })}\n${t("summary.pricingModels", { count: formatCompactCount(pricingMeta.modelCount) })}` : t("summary.pricingUpdated", { time: pricingTime });
 	const pricingError = state.pricingError;
 	const refreshLabel = refreshing ? t("action.refreshing") : feedback === "refreshed" ? t("action.refreshed") : t("action.refresh");
 	const refreshDisabled = refreshing || pending;
@@ -2760,9 +2769,9 @@ var en_default = {
 		"cacheWrite": "Cache write",
 		"cacheHit": "Cache hit",
 		"uncachedInput": "Uncached input",
-		"pricingUpdated": "Prices {time}",
+		"pricingUpdated": "Synced: {time}",
 		"pricingNotFetched": "Pricing catalog not loaded",
-		"pricingModels": "{count} models",
+		"pricingModels": "Models: {count}",
 		"pill": {
 			"tokens": "{tokens} tok · {rate}",
 			"cost": "{cost} · {requests} req",
@@ -2873,9 +2882,9 @@ var zh_default = {
 		"cacheWrite": "缓存写入",
 		"cacheHit": "缓存命中",
 		"uncachedInput": "未缓存输入",
-		"pricingUpdated": "价格 {time}",
+		"pricingUpdated": "同步: {time}",
 		"pricingNotFetched": "价格表尚未加载",
-		"pricingModels": "{count} 模型",
+		"pricingModels": "模型数量: {count}",
 		"pill": {
 			"tokens": "{tokens} tok · {rate}",
 			"cost": "{cost} · {requests} 次",
@@ -3375,38 +3384,42 @@ const USAGE_PAGE_CSS = `
   display: inline-flex;
   flex: none;
   min-width: 0;
+  max-width: 180px;
 }
 
 .dsh-ai-usage-selectTrigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   box-sizing: border-box;
-  max-width: 180px;
-  height: 28px;
-  padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  max-width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
 }
 
+.dsh-ai-usage-selectTrigger:disabled {
+  color: var(--dsw-alias-label-tertiary);
+  cursor: default;
+}
+
 @media (hover: hover) {
-  .dsh-ai-usage-selectTrigger:hover {
-    border-color: var(--dsw-alias-border-l2);
-    color: var(--dsw-alias-label-primary);
+  .dsh-ai-usage-selectTrigger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
   }
 }
 
-.dsh-ai-usage-selectTrigger[aria-expanded='true'] {
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
+.dsh-ai-usage-selectTrigger:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
 }
 
 .dsh-ai-usage-selectValue {
@@ -3417,9 +3430,7 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-selectCaret {
   flex: none;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10px;
-  line-height: 1;
+  color: var(--dsw-alias-label-primary);
 }
 
 .dsh-ai-usage-selectPanel {
@@ -3545,7 +3556,6 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-button:focus-visible,
 .dsh-ai-usage-pill:focus-visible,
 .dsh-ai-usage-input:focus-visible,
-.dsh-ai-usage-selectTrigger:focus-visible,
 .dsh-ai-usage-statusDot:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
@@ -4020,17 +4030,28 @@ const USAGE_PAGE_CSS = `
   display: flex;
   flex: none;
   align-items: center;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
+  border-bottom: none;
+  background: transparent;
+}
+
+.dsh-ai-usage-tableSearchField {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: 6px;
   box-sizing: border-box;
+  min-width: 0;
   height: 28px;
-  margin: 8px 10px 6px;
   padding: 0 8px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-tableSearch:focus-within {
+.dsh-ai-usage-tableSearchField:focus-within {
   border-color: var(--dsw-alias-state-business-primary);
 }
 
@@ -4091,6 +4112,8 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-tableEmpty {
+  flex: 1;
+  min-height: 0;
   padding: 28px 20px;
 }
 

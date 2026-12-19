@@ -96,10 +96,10 @@ test('table total column, two-line pricing hint, and compact unit-price line use
   }
   assert.equal(zh['table.unitPricingLine'], '{prices} /M')
   assert.equal(en['table.unitPricingLine'], '{prices} /M')
-  assert.equal(zh['summary.pricingUpdated'], '价格 {time}')
-  assert.equal(en['summary.pricingUpdated'], 'Prices {time}')
-  assert.equal(zh['summary.pricingModels'], '{count} 模型')
-  assert.equal(en['summary.pricingModels'], '{count} models')
+  assert.equal(zh['summary.pricingUpdated'], '同步: {time}')
+  assert.equal(en['summary.pricingUpdated'], 'Synced: {time}')
+  assert.equal(zh['summary.pricingModels'], '模型数量: {count}')
+  assert.equal(en['summary.pricingModels'], 'Models: {count}')
 })
 
 test('dashboard copy has no known-only caveat or standalone currency labels outside numeric values', () => {

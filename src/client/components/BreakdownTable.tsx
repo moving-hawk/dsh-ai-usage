@@ -127,29 +127,6 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
         ? <div className="dsh-ai-usage-empty">{t('table.empty')}</div>
         : (
             <>
-              <div className="dsh-ai-usage-tableSearch">
-                {SearchIcon()}
-                <input
-                  type="text"
-                  className="dsh-ai-usage-tableSearchInput"
-                  value={query}
-                  placeholder={t('table.filterPlaceholder')}
-                  aria-label={t('table.filterPlaceholder')}
-                  onChange={(event) => { setQuery(event.target.value) }}
-                />
-                {query === ''
-                  ? null
-                  : (
-                      <button
-                        type="button"
-                        className="dsh-ai-usage-tableSearchClear"
-                        aria-label={t('table.clearFilter')}
-                        onClick={() => { setQuery('') }}
-                      >
-                        ×
-                      </button>
-                    )}
-              </div>
               {filteredRows.length === 0
                 ? (
                     <div className="dsh-ai-usage-empty dsh-ai-usage-tableEmpty">
@@ -231,6 +208,31 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                       </table>
                     </div>
                   )}
+              <div className="dsh-ai-usage-tableSearch">
+                <div className="dsh-ai-usage-tableSearchField">
+                  {SearchIcon()}
+                  <input
+                    type="text"
+                    className="dsh-ai-usage-tableSearchInput"
+                    value={query}
+                    placeholder={t('table.filterPlaceholder')}
+                    aria-label={t('table.filterPlaceholder')}
+                    onChange={(event) => { setQuery(event.target.value) }}
+                  />
+                  {query === ''
+                    ? null
+                    : (
+                        <button
+                          type="button"
+                          className="dsh-ai-usage-tableSearchClear"
+                          aria-label={t('table.clearFilter')}
+                          onClick={() => { setQuery('') }}
+                        >
+                          ×
+                        </button>
+                      )}
+                </div>
+              </div>
             </>
           )}
     </section>

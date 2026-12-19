@@ -165,13 +165,15 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const pending = rangeProblem === null && selectPending(state, currentKey)
   const loadError = rangeProblem === null ? selectLoadError(state, currentKey) : null
   const pricingMeta = selectPricingMeta(state)
-  const pricingText = pricingMeta.fetchedAt === null
+  const pricingTime = pricingMeta.fetchedAt === null
+    ? null
+    : formatShortDateTimeLocal(pricingMeta.fetchedAt)
+  const pricingInfo = pricingTime === null
     ? t('summary.pricingNotFetched')
-    : t('summary.pricingUpdated', { time: formatShortDateTimeLocal(pricingMeta.fetchedAt) })
-  const pricingDetail = pricingMeta.modelCount > 0
-    ? t('summary.pricingModels', { count: formatCompactCount(pricingMeta.modelCount) })
-    : null
-  const pricingInfo = pricingDetail === null ? pricingText : `${pricingText}\n${pricingDetail}`
+    : pricingMeta.modelCount > 0
+      ? `${t('summary.pricingUpdated', { time: pricingTime })}\n${
+        t('summary.pricingModels', { count: formatCompactCount(pricingMeta.modelCount) })}`
+      : t('summary.pricingUpdated', { time: pricingTime })
   const pricingError = state.pricingError
   const refreshLabel = refreshing
     ? t('action.refreshing')

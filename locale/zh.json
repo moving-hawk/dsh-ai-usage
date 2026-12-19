@@ -53,9 +53,9 @@
     "cacheWrite": "缓存写入",
     "cacheHit": "缓存命中",
     "uncachedInput": "未缓存输入",
-    "pricingUpdated": "价格 {time}",
+    "pricingUpdated": "同步: {time}",
     "pricingNotFetched": "价格表尚未加载",
-    "pricingModels": "{count} 模型",
+    "pricingModels": "模型数量: {count}",
     "pill": {
       "tokens": "{tokens} tok · {rate}",
       "cost": "{cost} · {requests} 次",

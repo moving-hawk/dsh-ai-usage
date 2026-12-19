@@ -23,9 +23,9 @@ const MESSAGES: Record<string, string> = {
   'action.refreshing': 'Refreshing…',
   'action.refreshed': 'Refreshed',
   'action.retry': 'Retry',
-  'summary.pricingUpdated': 'Prices {time}',
+  'summary.pricingUpdated': 'Synced: {time}',
   'summary.pricingNotFetched': 'Pricing catalog not loaded',
-  'summary.pricingModels': '{count} models',
+  'summary.pricingModels': 'Models: {count}',
 }
 
 function t(key: string, params: Record<string, unknown> = {}): string {
@@ -194,13 +194,13 @@ test('header splits into a title/refresh row and a filter/summary row with a hin
   assert.ok(findElement(layout!, 'UsageBarChart'))
   assert.ok(findElement(layout!, 'BreakdownTable'))
   const pricingBubble = findAllElements(tree, element => element.props.role === 'tooltip')
-    .find(element => collectText(element).startsWith('Prices '))
+    .find(element => collectText(element).startsWith('Synced: '))
   assert.ok(pricingBubble, 'the refresh button carries the compact pricing bubble')
   assert.equal(
     collectText(pricingBubble!),
-    `Prices ${formatShortDateTimeLocal(Date.UTC(2025, 0, 1))}\n3 models`,
+    `Synced: ${formatShortDateTimeLocal(Date.UTC(2025, 0, 1))}\nModels: 3`,
   )
-  assert.doesNotMatch(collectText(pricingBubble!), /·|Pricing updated|Models:/)
+  assert.doesNotMatch(collectText(pricingBubble!), /·|Pricing updated/)
   page.hooks.dispose()
 })
 
@@ -335,11 +335,11 @@ test('refresh still updates pricing metadata with invalid custom dates without i
   assert.equal(page.calls.length, 2, 'no usage query while the custom range is invalid')
   assert.equal(collectText(refreshButtonOf(tree)), 'Refreshed')
   const refreshedBubble = findAllElements(tree, element => element.props.role === 'tooltip')
-    .find(element => collectText(element).startsWith('Prices '))
+    .find(element => collectText(element).startsWith('Synced: '))
   assert.ok(refreshedBubble)
   assert.equal(
     collectText(refreshedBubble!),
-    `Prices ${formatShortDateTimeLocal(Date.UTC(2025, 0, 2))}\n5 models`,
+    `Synced: ${formatShortDateTimeLocal(Date.UTC(2025, 0, 2))}\nModels: 5`,
   )
   page.hooks.dispose()
 })

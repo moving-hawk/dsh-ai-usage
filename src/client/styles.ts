@@ -143,38 +143,42 @@ export const USAGE_PAGE_CSS = `
   display: inline-flex;
   flex: none;
   min-width: 0;
+  max-width: 180px;
 }
 
 .dsh-ai-usage-selectTrigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   box-sizing: border-box;
-  max-width: 180px;
-  height: 28px;
-  padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  max-width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
 }
 
+.dsh-ai-usage-selectTrigger:disabled {
+  color: var(--dsw-alias-label-tertiary);
+  cursor: default;
+}
+
 @media (hover: hover) {
-  .dsh-ai-usage-selectTrigger:hover {
-    border-color: var(--dsw-alias-border-l2);
-    color: var(--dsw-alias-label-primary);
+  .dsh-ai-usage-selectTrigger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
   }
 }
 
-.dsh-ai-usage-selectTrigger[aria-expanded='true'] {
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
+.dsh-ai-usage-selectTrigger:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
 }
 
 .dsh-ai-usage-selectValue {
@@ -185,9 +189,7 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-selectCaret {
   flex: none;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10px;
-  line-height: 1;
+  color: var(--dsw-alias-label-primary);
 }
 
 .dsh-ai-usage-selectPanel {
@@ -313,7 +315,6 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-button:focus-visible,
 .dsh-ai-usage-pill:focus-visible,
 .dsh-ai-usage-input:focus-visible,
-.dsh-ai-usage-selectTrigger:focus-visible,
 .dsh-ai-usage-statusDot:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
@@ -788,17 +789,28 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   flex: none;
   align-items: center;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
+  border-bottom: none;
+  background: transparent;
+}
+
+.dsh-ai-usage-tableSearchField {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: 6px;
   box-sizing: border-box;
+  min-width: 0;
   height: 28px;
-  margin: 8px 10px 6px;
   padding: 0 8px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-tableSearch:focus-within {
+.dsh-ai-usage-tableSearchField:focus-within {
   border-color: var(--dsw-alias-state-business-primary);
 }
 
@@ -859,6 +871,8 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-tableEmpty {
+  flex: 1;
+  min-height: 0;
   padding: 28px 20px;
 }
 

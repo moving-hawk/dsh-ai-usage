@@ -53,9 +53,9 @@
     "cacheWrite": "Cache write",
     "cacheHit": "Cache hit",
     "uncachedInput": "Uncached input",
-    "pricingUpdated": "Prices {time}",
+    "pricingUpdated": "Synced: {time}",
     "pricingNotFetched": "Pricing catalog not loaded",
-    "pricingModels": "{count} models",
+    "pricingModels": "Models: {count}",
     "pill": {
       "tokens": "{tokens} tok · {rate}",
       "cost": "{cost} · {requests} req",

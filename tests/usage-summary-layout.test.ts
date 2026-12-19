@@ -263,7 +263,25 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-popover\s*\{[^}]*position:\s*absolute/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-popover\[hidden\]\s*\{[^}]*display:\s*none/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*display:\s*inline-flex/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*height:\s*28px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*align-items:\s*center/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*gap:\s*8px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*height:\s*34px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*padding:\s*0 12px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l4\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*background-color:\s*var\(--dsw-alias-bg-layer-3\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*font-size:\s*13px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*line-height:\s*1\.5/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*color:\s*var\(--dsw-alias-label-primary\)/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-selectTrigger:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover\)/,
+  )
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-selectTrigger:focus-visible\s*\{[^}]*outline:\s*none[^}]*border-color:\s*var\(--dsw-alias-state-business-primary\)/,
+  )
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectCaret\s*\{[^}]*flex:\s*none/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*z-index:\s*60/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*top:\s*calc\(100% \+ 4px\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*border:\s*0/)
@@ -403,5 +421,19 @@ test('dual-column layout stretches equal-height panels and the breakdown card cl
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*transform:\s*translateY\(-50%\);/)
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*padding:\s*8px 10px/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableSearch\s*\{[^}]*border-top:\s*1px solid var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\)/,
+  )
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*border-bottom:\s*none/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchField\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l3\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchField\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableSearchField:focus-within\s*\{[^}]*border-color:\s*var\(--dsw-alias-state-business-primary\)/,
+  )
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableEmpty\s*\{[^}]*flex:\s*1/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableEmpty\s*\{[^}]*min-height:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchClear\s*\{[^}]*border-radius:\s*50%/)
 })
