@@ -58,6 +58,17 @@ function totalTokensOf(counts: Pick<TokenCounts, 'inputTokens' | 'outputTokens' 
   return counts.inputTokens + counts.outputTokens + counts.cacheReadTokens + counts.cacheWriteTokens
 }
 
+/**
+ * Placeholder `unknown/unknown` buckets with no tokens (including reasoning)
+ * carry no filter information and are excluded from filter options.
+ */
+function isZeroUnknownBucket(bucket: HourBucket): boolean {
+  return bucket.provider === 'unknown'
+    && bucket.model === 'unknown'
+    && bucket.inputTokens + bucket.outputTokens + bucket.reasoningTokens
+      + bucket.cacheReadTokens + bucket.cacheWriteTokens === 0
+}
+
 function addCounts(target: TokenCounts, source: TokenCounts): void {
   target.inputTokens += source.inputTokens
   target.outputTokens += source.outputTokens
@@ -191,6 +202,7 @@ export function queryUsage(
     if (bucket.hourEpochMs < rangeStartHour || bucket.hourEpochMs > rangeEndHour) continue
     const period = alignToLocalPeriod(bucket.hourEpochMs, offsetMs, periodMs)
     rangeBuckets.push({ bucket, period })
+    if (isZeroUnknownBucket(bucket)) continue
     providerSet.add(bucket.provider)
     modelSet.add(bucket.model)
     let models = modelsByProvider.get(bucket.provider)

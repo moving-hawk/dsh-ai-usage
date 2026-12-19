@@ -2,10 +2,10 @@
  * Pure state and transition helpers for the usage dashboard query lifecycle.
  *
  * The page binds every successful result to the query key it was requested
- * with. A result is only visible while that key matches the current filter,
- * while the latest successful filter options stay available during loading or
- * failures. Request sequence numbers make stale responses unrepresentable as
- * new state.
+ * with. The last successful snapshot stays on screen while a new query key
+ * loads and is marked stale, while the latest successful filter options stay
+ * available during loading or failures. Request sequence numbers make stale
+ * responses unrepresentable as new state.
  */
 import type {
   PricingRefreshResult,
@@ -84,6 +84,12 @@ export interface QuerySnapshot {
   key: string
   params: UsageQueryInput
   result: UsageQueryResult
+}
+
+/** Snapshot chosen for display plus whether it predates the current key. */
+export interface DisplayedSnapshot {
+  snapshot: QuerySnapshot
+  stale: boolean
 }
 
 export interface QueryStatus {
@@ -225,14 +231,16 @@ export function selectFilterOptions(state: UsageQueryState): UsageFilterOptions 
 }
 
 /**
- * The successful snapshot visible for a query key. Results from a different
- * key are withheld so stale data never renders beside new filters/granularity.
+ * The successful snapshot to render for a query key. The last good result
+ * stays on screen while a new query key loads so the page does not flash an
+ * empty layout; `stale` marks a snapshot from a previous key.
  * @param state - current state.
  * @param key - currently requested query key.
- * @returns matching snapshot, or `null`.
+ * @returns displayed snapshot with staleness, or `null` before any success.
  */
-export function selectVisibleSnapshot(state: UsageQueryState, key: string): QuerySnapshot | null {
-  return state.snapshot !== null && state.snapshot.key === key ? state.snapshot : null
+export function selectVisibleSnapshot(state: UsageQueryState, key: string): DisplayedSnapshot | null {
+  if (state.snapshot === null) return null
+  return { snapshot: state.snapshot, stale: state.snapshot.key !== key }
 }
 
 /**

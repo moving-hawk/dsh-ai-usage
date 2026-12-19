@@ -6,6 +6,7 @@ import {
   createHooks,
   createJsxRuntime,
   createLoader,
+  findAllElements,
   findElement,
 } from './support/tsx-harness.ts'
 
@@ -61,7 +62,7 @@ function queryResult(provider: string) {
   }
 }
 
-test('UsagePage owns the bar chart metric so cost view survives chart unmount during a filter change', async () => {
+test('UsagePage owns the bar chart metric and keeps the last layout dimmed during a filter change', async () => {
   const calls: DeferredCall[] = []
   const connection = {
     rpc: {
@@ -103,9 +104,19 @@ test('UsagePage owns the bar chart metric so cost view survives chart unmount du
   assert.ok(filterBar)
   filterBar.props.onChange({ ...filterBar.props.value, range: '7d', granularity: 'day' })
   tree = hooks.render(UsagePage, props)
-  // Old snapshot must stay hidden while the new key loads, so the chart unmounts.
-  assert.equal(findElement(tree, 'UsageBarChart'), undefined)
-  assert.equal(findElement(tree, 'SummaryPills'), undefined)
+  // The last good snapshot stays on screen (dimmed) while the new key loads,
+  // so the chart never unmounts and the metric selection survives.
+  const retainedChart = findElement(tree, 'UsageBarChart')
+  assert.ok(retainedChart, 'the old chart remains rendered while the new query loads')
+  assert.equal(retainedChart?.props.metric, 'cost')
+  assert.equal(retainedChart?.props.granularity, 'hour')
+  assert.ok(findElement(tree, 'SummaryPills'), 'the old summary pills stay visible while loading')
+  const layout = findAllElements(tree, (element) => {
+    const value = element.props.className
+    return typeof value === 'string' && value.split(/\s+/).includes('dsh-ai-usage-layout')
+  })[0]
+  assert.ok(layout)
+  assert.match(String(layout?.props.className), /dsh-ai-usage-refreshing/)
   assert.deepEqual(findElement(tree, 'FilterBar')?.props.filters.providers, ['provider-a'])
   assert.equal(calls.length, 2)
 
@@ -116,8 +127,14 @@ test('UsagePage owns the bar chart metric so cost view survives chart unmount du
 
   tree = hooks.render(UsagePage, props)
   const remounted = findElement(tree, 'UsageBarChart')
-  assert.ok(remounted, 'chart remounts after the second query succeeds')
+  assert.ok(remounted, 'chart shows the refreshed data after the second query succeeds')
   assert.equal(remounted.props.metric, 'cost')
   assert.equal(remounted.props.granularity, 'day')
+  const settledLayout = findAllElements(tree, (element) => {
+    const value = element.props.className
+    return typeof value === 'string' && value.split(/\s+/).includes('dsh-ai-usage-layout')
+  })[0]
+  assert.ok(settledLayout)
+  assert.doesNotMatch(String(settledLayout?.props.className), /dsh-ai-usage-refreshing/)
   hooks.dispose()
 })

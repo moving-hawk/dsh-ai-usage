@@ -256,8 +256,22 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headingRow\s*\{[^}]*justify-content:\s*space-between/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*display:\s*flex/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-customRangeRow\s*\{[^}]*margin-top:\s*-4px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*height:\s*34px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l4\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*background-color:\s*var\(--dsw-alias-bg-layer-3\)/)
+  const inputFocusRules = [...USAGE_PAGE_CSS.matchAll(/\.dsh-ai-usage-input:focus-visible\s*\{[^}]*\}/g)]
+  assert.equal(inputFocusRules.length, 1, 'the date inputs have one focus-visible rule')
+  assert.match(inputFocusRules[0]![0], /outline:\s*none/)
+  assert.match(inputFocusRules[0]![0], /border-color:\s*var\(--dsw-alias-state-business-primary\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*auto/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*0/)
+  const mobileStart = USAGE_PAGE_CSS.indexOf('@media (max-width: 767px)')
+  assert.ok(mobileStart >= 0, 'narrow-screen media query exists')
+  const mobileBlock = USAGE_PAGE_CSS.slice(mobileStart)
+  assert.match(mobileBlock, /\.dsh-ai-usage-pills\s*\{[^}]*order:\s*-1/)
+  assert.match(mobileBlock, /\.dsh-ai-usage-pills\s*\{[^}]*width:\s*100%/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pill\s*\{[^}]*border-radius:\s*999px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pill\s*\{[^}]*background:\s*color-mix\(/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-popover\s*\{[^}]*position:\s*absolute/)
@@ -336,9 +350,12 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusDot\s*\{[^}]*border-radius:\s*50%/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-body\s*\{[^}]*container-type:\s*inline-size/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-layout\s*\{[^}]*transition:\s*opacity 150ms/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-layout\.dsh-ai-usage-refreshing\s*\{[^}]*opacity:\s*0\.72/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\.dsh-ai-usage-refreshing\s*\{[^}]*opacity:\s*0\.72/)
   assert.match(
     USAGE_PAGE_CSS,
-    /@container \(min-width: 1080px\)\s*\{\s*\.dsh-ai-usage-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*54fr\)\s*minmax\(0,\s*46fr\)/,
+    /@container \(min-width: 1080px\)\s*\{\s*\.dsh-ai-usage-layout\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
   )
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-content\s*\{[^}]*max-width:\s*calc\(1440px/)
   assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-unitPrice'), false)
@@ -392,7 +409,7 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   const containerBlock = USAGE_PAGE_CSS.slice(containerStart, containerEnd === -1 ? undefined : containerEnd)
   assert.match(
     containerBlock,
-    /\.dsh-ai-usage-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*54fr\)\s*minmax\(0,\s*46fr\)/,
+    /\.dsh-ai-usage-layout\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
   )
   assert.match(containerBlock, /\.dsh-ai-usage-layout\s*\{[^}]*align-items:\s*stretch/)
   assert.doesNotMatch(containerBlock, /\.dsh-ai-usage-tablePanel/)
@@ -412,7 +429,7 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(ruleBlock('.dsh-ai-usage-barChartPanel'), /(?:^|[^-])height:\s*330px/)
   assert.doesNotMatch(ruleBlock('.dsh-ai-usage-barChartPanel'), /min-height:\s*330px/)
   // In dual columns the breakdown card matches the chart height exactly, while the
-  // full-width pricing catalog keeps its auto height/scroll cap.
+  // pricing catalog in the second row keeps its auto height/scroll cap.
   assert.match(
     USAGE_PAGE_CSS,
     /@container \(min-width: 1080px\)\s*\{\s*\.dsh-ai-usage-tablePanel:not\(\.dsh-ai-usage-pricingPanel\)\s*\{[^}]*height:\s*330px/,
@@ -431,6 +448,7 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*top:\s*0;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*z-index:\s*2;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*border-bottom:\s*none;/)
   assert.match(
     USAGE_PAGE_CSS,
     /\.dsh-ai-usage-table thead th\s*\{[^}]*box-shadow:\s*inset 0 -1px 0 var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\);/,

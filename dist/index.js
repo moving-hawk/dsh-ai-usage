@@ -6847,6 +6847,13 @@ function emptyCounts() {
 function totalTokensOf(counts) {
 	return counts.inputTokens + counts.outputTokens + counts.cacheReadTokens + counts.cacheWriteTokens;
 }
+/**
+* Placeholder `unknown/unknown` buckets with no tokens (including reasoning)
+* carry no filter information and are excluded from filter options.
+*/
+function isZeroUnknownBucket(bucket) {
+	return bucket.provider === "unknown" && bucket.model === "unknown" && bucket.inputTokens + bucket.outputTokens + bucket.reasoningTokens + bucket.cacheReadTokens + bucket.cacheWriteTokens === 0;
+}
 function addCounts(target, source) {
 	target.inputTokens += source.inputTokens;
 	target.outputTokens += source.outputTokens;
@@ -6934,6 +6941,7 @@ function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
 			bucket,
 			period
 		});
+		if (isZeroUnknownBucket(bucket)) continue;
 		providerSet.add(bucket.provider);
 		modelSet.add(bucket.model);
 		let models = modelsByProvider.get(bucket.provider);

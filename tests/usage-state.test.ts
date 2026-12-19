@@ -158,20 +158,25 @@ test('all history sends the range preset without fabricated start/end bounds', (
   assert.notEqual(queryKeyAll, usageQueryKey(filter({ range: 'custom' }), TZ))
 })
 
-test('successful snapshots bind to their query key and stay hidden for a different key', () => {
+test('successful snapshots stay displayed while a new key loads and are marked stale', () => {
   const { state: seeded, keyA, keyB } = seededState()
-  assert.equal(selectVisibleSnapshot(seeded, keyA)?.result.filters.providers[0], 'a-provider')
+  const initial = selectVisibleSnapshot(seeded, keyA)
+  assert.equal(initial?.stale, false)
+  assert.equal(initial?.snapshot.result.filters.providers[0], 'a-provider')
   assert.deepEqual(selectFilterOptions(seeded).providers, ['a-provider'])
 
   const loadingB = usageQueryReducer(seeded, { type: 'query/start', key: keyB, seq: 2 })
-  // Old data must not be rendered beside the new provider filter.
-  assert.equal(selectVisibleSnapshot(loadingB, keyB), null)
+  // Old data stays rendered (dimmed by the page) while the new key loads.
+  const displayedB = selectVisibleSnapshot(loadingB, keyB)
+  assert.ok(displayedB)
+  assert.equal(displayedB?.stale, true)
+  assert.equal(displayedB?.snapshot.result.filters.providers[0], 'a-provider')
   // Filter options stay available while B loads.
   assert.deepEqual(selectFilterOptions(loadingB).providers, ['a-provider'])
   assert.equal(selectPending(loadingB, keyB), true)
   assert.equal(selectLoadError(loadingB, keyB), null)
 
-  // A response for an older request cannot overwrite or become visible.
+  // A response for an older request cannot overwrite the displayed snapshot.
   const stale = usageQueryReducer(loadingB, {
     type: 'query/success',
     key: keyA,
@@ -180,7 +185,9 @@ test('successful snapshots bind to their query key and stay hidden for a differe
     result: result('stale'),
   })
   assert.equal(stale, loadingB)
-  assert.equal(selectVisibleSnapshot(stale, keyB), null)
+  const stillStale = selectVisibleSnapshot(stale, keyB)
+  assert.equal(stillStale?.stale, true)
+  assert.equal(stillStale?.snapshot.result.filters.providers[0], 'a-provider')
 
   const successB = usageQueryReducer(loadingB, {
     type: 'query/success',
@@ -190,25 +197,29 @@ test('successful snapshots bind to their query key and stay hidden for a differe
     result: result('b'),
   })
   const visibleB = selectVisibleSnapshot(successB, keyB)
-  assert.equal(visibleB?.result.filters.providers[0], 'b-provider')
-  assert.equal(visibleB?.params.granularity, 'day')
-  assert.equal(visibleB?.params.provider, 'b')
+  assert.equal(visibleB?.stale, false)
+  assert.equal(visibleB?.snapshot.result.filters.providers[0], 'b-provider')
+  assert.equal(visibleB?.snapshot.params.granularity, 'day')
+  assert.equal(visibleB?.snapshot.params.provider, 'b')
   assert.equal(selectPending(successB, keyB), false)
 })
 
-test('a failed query for a new key keeps filter options but shows neither old data nor overwrite', () => {
+test('a failed query for a new key keeps filter options and the stale snapshot', () => {
   const { state: seeded, keyA } = seededState()
   const keyC = usageQueryKey(filter({ provider: 'c' }), TZ)
   let state = usageQueryReducer(seeded, { type: 'query/start', key: keyC, seq: 2 })
   const staleFailure = usageQueryReducer(state, { type: 'query/failure', key: keyA, seq: 1, message: 'old' })
   assert.equal(staleFailure, state)
   state = usageQueryReducer(state, { type: 'query/failure', key: keyC, seq: 2, message: 'boom' })
-  assert.equal(selectVisibleSnapshot(state, keyC), null)
+  const failed = selectVisibleSnapshot(state, keyC)
+  assert.equal(failed?.stale, true)
+  assert.equal(failed?.snapshot.result.filters.providers[0], 'a-provider')
   assert.deepEqual(selectFilterOptions(state).providers, ['a-provider'])
   assert.equal(selectLoadError(state, keyC), 'boom')
   assert.equal(selectPending(state, keyC), false)
-  // The previous snapshot remains stored for its own key, not shown for C.
-  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+  // The previous snapshot stays available for its own key as well.
+  assert.equal(selectVisibleSnapshot(state, keyA)?.stale, false)
+  assert.equal(selectVisibleSnapshot(state, keyA)?.snapshot.result.filters.providers[0], 'a-provider')
 })
 
 test('pricing inner ok:false is treated as failure and keeps the old snapshot usable', () => {
@@ -227,20 +238,20 @@ test('pricing inner ok:false is treated as failure and keeps the old snapshot us
   assert.equal(state.refreshingPricing, false)
   assert.notEqual(state.pricingError, null)
   assert.equal(state.pricingError, '')
-  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+  assert.equal(selectVisibleSnapshot(state, keyA)?.snapshot.result.filters.providers[0], 'a-provider')
   assert.equal(selectPending(state, keyA), false)
 
   state = usageQueryReducer(state, { type: 'pricing/start' })
   assert.equal(state.pricingError, null)
   state = usageQueryReducer(state, { type: 'pricing/failure', message: 'offline' })
   assert.equal(state.pricingError, 'offline')
-  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+  assert.equal(selectVisibleSnapshot(state, keyA)?.snapshot.result.filters.providers[0], 'a-provider')
 
   state = usageQueryReducer(state, { type: 'pricing/start' })
   state = usageQueryReducer(state, { type: 'pricing/success', meta: { fetchedAt: 200, modelCount: 2 } })
   assert.equal(state.refreshingPricing, false)
   assert.equal(state.pricingError, null)
-  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+  assert.equal(selectVisibleSnapshot(state, keyA)?.snapshot.result.filters.providers[0], 'a-provider')
 })
 
 test('pricing refresh success retains returned metadata and stale queries cannot overwrite it', () => {
@@ -271,7 +282,7 @@ test('pricing refresh success retains returned metadata and stale queries cannot
   state = usageQueryReducer(state, { type: 'pricing/success', meta: { fetchedAt: 500, modelCount: 7 } })
   assert.deepEqual(selectPricingMeta(state), { fetchedAt: 500, modelCount: 7 })
   // The retained snapshot metadata follows the refreshed catalog metadata.
-  assert.deepEqual(selectVisibleSnapshot(state, keyA)?.result.pricingMeta, { fetchedAt: 500, modelCount: 7 })
+  assert.deepEqual(selectVisibleSnapshot(state, keyA)?.snapshot.result.pricingMeta, { fetchedAt: 500, modelCount: 7 })
 
   // The pre-refresh query response must not backfill old pricing metadata.
   state = usageQueryReducer(state, {
@@ -282,7 +293,7 @@ test('pricing refresh success retains returned metadata and stale queries cannot
     result: withMeta('b', 100, 2),
   })
   assert.deepEqual(selectPricingMeta(state), { fetchedAt: 500, modelCount: 7 })
-  assert.deepEqual(selectVisibleSnapshot(state, keyB)?.result.pricingMeta, { fetchedAt: 500, modelCount: 7 })
+  assert.deepEqual(selectVisibleSnapshot(state, keyB)?.snapshot.result.pricingMeta, { fetchedAt: 500, modelCount: 7 })
 
   // A query started after the refresh can accept strictly newer Host metadata.
   state = usageQueryReducer(state, { type: 'query/start', key: keyC, seq: 3 })
@@ -305,5 +316,5 @@ test('pricing refresh success retains returned metadata and stale queries cannot
     result: withMeta('d', 600, 3),
   })
   assert.deepEqual(selectPricingMeta(state), { fetchedAt: 700, modelCount: 8 })
-  assert.deepEqual(selectVisibleSnapshot(state, keyD)?.result.pricingMeta, { fetchedAt: 700, modelCount: 8 })
+  assert.deepEqual(selectVisibleSnapshot(state, keyD)?.snapshot.result.pricingMeta, { fetchedAt: 700, modelCount: 8 })
 })

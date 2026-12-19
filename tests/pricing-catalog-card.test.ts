@@ -29,8 +29,8 @@ const MESSAGES: Record<string, string> = {
   'pricing.model': 'Model',
   'pricing.input': 'Input',
   'pricing.output': 'Output',
-  'pricing.cacheRead': 'Cache read',
-  'pricing.cacheWrite': 'Cache write',
+  'pricing.cacheRead': 'Cache Read',
+  'pricing.cacheWrite': 'Cache Write',
   'pricing.filterPlaceholder': 'Search model or provider…',
   'pricing.clearFilter': 'Clear search',
   'pricing.empty': 'No prices for models used so far.',
@@ -156,10 +156,10 @@ test('renders the pricing catalog table with model/provider rows, price columns,
   const headers = findAllElements(tree, element => element.type === 'th').map(header => collectText(header))
   assert.deepEqual(headers, [
     'Model',
-    'Input ($/M)',
-    'Output ($/M)',
-    'Cache read ($/M)',
-    'Cache write ($/M)',
+    'Input',
+    'Output',
+    'Cache Read',
+    'Cache Write',
   ])
   assert.deepEqual(byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node)), [
     'gpt-4o',
@@ -174,17 +174,17 @@ test('renders the pricing catalog table with model/provider rows, price columns,
   assert.equal(findAllElements(footerSearch, element => element.type === 'span').length, 1)
   const rows = bodyRows(tree)
   assert.equal(rows.length, 2)
-  assert.deepEqual(cellTexts(rows[0]!), ['gpt-4oopenai', '$2.5', '$10', '$1.25', '—'])
-  assert.deepEqual(cellTexts(rows[1]!), ['deepseek-chatdeepseek', '$0', '$0.15', '—', '$0'])
+  assert.deepEqual(cellTexts(rows[0]!), ['gpt-4oopenai', '$2.5/M', '$10/M', '$1.25/M', '—'])
+  assert.deepEqual(cellTexts(rows[1]!), ['deepseek-chatdeepseek', '$0/M', '$0.15/M', '—', '$0/M'])
   assert.equal(searchInput(tree).props.placeholder, 'Search model or provider…')
   card.hooks.dispose()
 })
 
 test('formats explicit zero prices differently from missing quotes', () => {
   const card = setupCard()
-  assert.equal(card.formatCatalogPrice(3), '$3')
-  assert.equal(card.formatCatalogPrice(0.15), '$0.15')
-  assert.equal(card.formatCatalogPrice(0), '$0')
+  assert.equal(card.formatCatalogPrice(3), '$3/M')
+  assert.equal(card.formatCatalogPrice(0.15), '$0.15/M')
+  assert.equal(card.formatCatalogPrice(0), '$0/M')
   assert.equal(card.formatCatalogPrice(null), '—')
   assert.equal(card.formatCatalogPrice(Number.NaN), '—')
 })
@@ -208,6 +208,14 @@ test('debounces keyword searches and queries with the trimmed keyword', async ()
   assert.equal(card.calls.length, 2)
   assert.equal(card.calls[1]!.method, 'pricing.list')
   assert.deepEqual(card.calls[1]!.payload, { query: 'gpt', limit: 100 })
+  tree = card.render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-refreshing').length, 1,
+    'searching keeps the current list on screen in a light loading state')
+  assert.equal(byClass(tree, 'dsh-ai-usage-tablePanel')[0]!.props['aria-busy'], true)
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node)),
+    ['gpt-4o', 'deepseek-chat'],
+  )
 
   card.calls[1]!.resolve({
     ok: true,
@@ -286,6 +294,13 @@ test('reloads the catalog when refreshTick changes and after the page refresh bu
   assert.equal(card.calls.length, 2)
   assert.equal(card.calls[1]!.method, 'pricing.list')
   assert.deepEqual(card.calls[1]!.payload, { query: '', limit: 100 })
+  tree = card.render({ ...card.props, refreshTick: 1 })
+  assert.equal(byClass(tree, 'dsh-ai-usage-refreshing').length, 1,
+    'reloading keeps the current catalog rows visible while dimmed')
+  assert.deepEqual(byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node)), [
+    'gpt-4o',
+    'deepseek-chat',
+  ])
   card.calls[1]!.resolve({ ok: true, value: result({ total: 10_400 }) })
   await card.flush()
   tree = card.render({ ...card.props, refreshTick: 1 })
@@ -343,6 +358,11 @@ test('reloads the catalog when refreshTick changes and after the page refresh bu
   await flush()
   pageTree = renderPage()
   assert.equal(findElement(pageTree, 'PricingCatalogCard')?.props.refreshTick, 0)
+  assert.equal(
+    findAllElements(pageTree, element => element.props.style?.gridColumn !== undefined).length,
+    0,
+    'the pricing catalog card no longer spans the full grid width',
+  )
   const refresh = findAllElements(pageTree, element => (
     element.type === 'button'
     && String(element.props.className).includes('dsh-ai-usage-refreshButton')

@@ -162,11 +162,13 @@ export function UsagePage({ t, connection }: UsagePageProps) {
 
   const rangeProblem = customRangeProblem(filter)
   const currentKey = usageQueryKey(filter, tzOffsetMinutes)
-  const visible = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null
+  const displayed = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null
+  const visible = displayed === null ? null : displayed.snapshot
   const costCoverage = computeCostCoverage(visible === null ? [] : visible.result.breakdown)
   const filterOptions = selectFilterOptions(state)
   const pending = rangeProblem === null && selectPending(state, currentKey)
   const loadError = rangeProblem === null ? selectLoadError(state, currentKey) : null
+  const refreshingContent = visible !== null && (pending || refreshing || displayed?.stale === true)
   const pricingMeta = selectPricingMeta(state)
   const pricingTime = pricingMeta.fetchedAt === null
     ? null
@@ -271,13 +273,13 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                 </div>
               )}
 
-          <div className="dsh-ai-usage-body" aria-busy={pending}>
+          <div className="dsh-ai-usage-body" aria-busy={pending || refreshing}>
             {visible === null
               ? (pending
                   ? <div className="dsh-ai-usage-loading" role="status">{t('page.loading')}</div>
                   : null)
               : (
-                  <div className="dsh-ai-usage-layout">
+                  <div className={`dsh-ai-usage-layout${refreshingContent ? ' dsh-ai-usage-refreshing' : ''}`}>
                     <UsageBarChart
                       series={visible.result.series}
                       granularity={visible.params.granularity ?? filter.granularity}
@@ -287,7 +289,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       t={t}
                     />
                     <BreakdownTable rows={visible.result.breakdown} t={t} />
-                    <div style={{ gridColumn: '1 / -1', minWidth: 0 }}>
+                    <div style={{ minWidth: 0 }}>
                       <PricingCatalogCard
                         t={t}
                         connection={connection}

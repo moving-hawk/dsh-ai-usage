@@ -576,14 +576,19 @@ function selectFilterOptions(state) {
 	return state.snapshot?.result.filters ?? EMPTY_USAGE_FILTERS;
 }
 /**
-* The successful snapshot visible for a query key. Results from a different
-* key are withheld so stale data never renders beside new filters/granularity.
+* The successful snapshot to render for a query key. The last good result
+* stays on screen while a new query key loads so the page does not flash an
+* empty layout; `stale` marks a snapshot from a previous key.
 * @param state - current state.
 * @param key - currently requested query key.
-* @returns matching snapshot, or `null`.
+* @returns displayed snapshot with staleness, or `null` before any success.
 */
 function selectVisibleSnapshot(state, key) {
-	return state.snapshot !== null && state.snapshot.key === key ? state.snapshot : null;
+	if (state.snapshot === null) return null;
+	return {
+		snapshot: state.snapshot,
+		stale: state.snapshot.key !== key
+	};
 }
 /**
 * Load error message for the current key, if the latest attempt failed.
@@ -1218,7 +1223,7 @@ function FilterBar({ value, filters, onChange, t }) {
 
 // src/client/components/PricingCatalogCard.tsx
 /**
-* Full-width models.dev pricing catalog card rendered below the usage chart
+* Searchable models.dev pricing catalog card rendered beside the usage chart
 * and breakdown. It reuses the breakdown table's panel, sticky-header table,
 * scrolling list, and footer search styles so both cards read as one surface.
 */
@@ -1234,7 +1239,7 @@ const PRICING_CATALOG_LIMIT = 100;
 */
 function formatCatalogPrice(value) {
 	if (value === null || !Number.isFinite(value)) return "—";
-	return formatUnitPrice(value);
+	return `${formatUnitPrice(value)}/M`;
 }
 function SearchIcon() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -1262,7 +1267,7 @@ function priceHeader(label) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
 		scope: "col",
 		className: "dsh-ai-usage-num",
-		children: `${label} ($/M)`
+		children: label
 	});
 }
 function priceCell(value) {
@@ -1282,7 +1287,7 @@ function emptyResult() {
 /**
 * Render the searchable models.dev pricing catalog card.
 * @param props - injected translator, Host connection, and refresh tick.
-* @returns full-width pricing catalog panel.
+* @returns pricing catalog panel.
 */
 function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 	const [query, setQuery] = (0, react.useState)("");
@@ -1324,10 +1329,13 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 		refreshTick
 	]);
 	const items = result?.items ?? [];
-	const emptyMessage = result === null ? loading ? t("pricing.loading") : t("pricing.empty") : debouncedQuery !== "" ? t("pricing.noMatch") : t("pricing.empty");
+	const hasQuery = debouncedQuery !== "";
+	const refreshing = loading && result !== null;
+	const emptyMessage = result === null ? loading ? t("pricing.loading") : t("pricing.empty") : hasQuery ? t("pricing.noMatch") : t("pricing.empty");
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel dsh-ai-usage-pricingPanel",
+		className: `dsh-ai-usage-panel dsh-ai-usage-tablePanel dsh-ai-usage-pricingPanel${refreshing ? " dsh-ai-usage-refreshing" : ""}`,
 		"aria-label": t("pricing.title"),
+		"aria-busy": loading,
 		children: [items.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-empty dsh-ai-usage-tableEmpty",
 			role: "status",
@@ -2735,11 +2743,13 @@ function UsagePage({ t, connection }) {
 	}, [feedback]);
 	const rangeProblem = customRangeProblem(filter);
 	const currentKey = usageQueryKey(filter, tzOffsetMinutes);
-	const visible = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null;
+	const displayed = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null;
+	const visible = displayed === null ? null : displayed.snapshot;
 	const costCoverage = computeCostCoverage(visible === null ? [] : visible.result.breakdown);
 	const filterOptions = selectFilterOptions(state);
 	const pending = rangeProblem === null && selectPending(state, currentKey);
 	const loadError = rangeProblem === null ? selectLoadError(state, currentKey) : null;
+	const refreshingContent = visible !== null && (pending || refreshing || displayed?.stale === true);
 	const pricingMeta = selectPricingMeta(state);
 	const pricingTime = pricingMeta.fetchedAt === null ? null : formatShortDateTimeLocal(pricingMeta.fetchedAt);
 	const pricingInfo = pricingTime === null ? t("summary.pricingNotFetched") : pricingMeta.modelCount > 0 ? `${t("summary.pricingUpdated", { time: pricingTime })}\n${t("summary.pricingModels", { count: formatCompactCount(pricingMeta.modelCount) })}` : t("summary.pricingUpdated", { time: pricingTime });
@@ -2826,13 +2836,13 @@ function UsagePage({ t, connection }) {
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: "dsh-ai-usage-body",
-						"aria-busy": pending,
+						"aria-busy": pending || refreshing,
 						children: visible === null ? pending ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 							className: "dsh-ai-usage-loading",
 							role: "status",
 							children: t("page.loading")
 						}) : null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-layout",
+							className: `dsh-ai-usage-layout${refreshingContent ? " dsh-ai-usage-refreshing" : ""}`,
 							children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsageBarChart, {
 									series: visible.result.series,
@@ -2847,10 +2857,7 @@ function UsagePage({ t, connection }) {
 									t
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									style: {
-										gridColumn: "1 / -1",
-										minWidth: 0
-									},
+									style: { minWidth: 0 },
 									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PricingCatalogCard, {
 										t,
 										connection,
@@ -2982,8 +2989,8 @@ var en_default = {
 		"model": "Model",
 		"input": "Input",
 		"output": "Output",
-		"cacheRead": "Cache read",
-		"cacheWrite": "Cache write",
+		"cacheRead": "Cache Read",
+		"cacheWrite": "Cache Write",
 		"count": "models.dev · {shown} / {total}",
 		"filterPlaceholder": "Search model or provider…",
 		"clearFilter": "Clear search",
@@ -3439,6 +3446,7 @@ const USAGE_PAGE_CSS = `
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
+  margin-top: -4px;
   min-width: 0;
 }
 
@@ -3455,15 +3463,15 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-input {
   box-sizing: border-box;
-  height: 28px;
-  padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  height: 34px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 1.5;
   accent-color: var(--dsw-alias-state-business-primary);
 }
 
@@ -3475,6 +3483,11 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-input:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+  outline: none;
+}
+
+.dsh-ai-usage-input:focus-visible {
   border-color: var(--dsw-alias-state-business-primary);
   outline: none;
 }
@@ -3655,7 +3668,6 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-button:focus-visible,
 .dsh-ai-usage-pill:focus-visible,
-.dsh-ai-usage-input:focus-visible,
 .dsh-ai-usage-statusDot:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
@@ -3960,11 +3972,16 @@ const USAGE_PAGE_CSS = `
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: stretch;
+  transition: opacity 150ms ease;
+}
+
+.dsh-ai-usage-layout.dsh-ai-usage-refreshing {
+  opacity: 0.72;
 }
 
 @container (min-width: 1080px) {
   .dsh-ai-usage-layout {
-    grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
   }
 }
@@ -3982,6 +3999,11 @@ const USAGE_PAGE_CSS = `
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-xl, 20px);
   background: var(--dsw-alias-settings-card-fill);
+  transition: opacity 150ms ease;
+}
+
+.dsh-ai-usage-panel.dsh-ai-usage-refreshing {
+  opacity: 0.72;
 }
 
 .dsh-ai-usage-tablePanel {
@@ -4275,6 +4297,7 @@ const USAGE_PAGE_CSS = `
   top: 0;
   z-index: 2;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform));
+  border-bottom: none;
   box-shadow: inset 0 -1px 0 var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
 }
 
@@ -4435,6 +4458,8 @@ const USAGE_PAGE_CSS = `
   }
 
   .dsh-ai-usage-pills {
+    order: -1;
+    width: 100%;
     margin-left: 0;
   }
 }

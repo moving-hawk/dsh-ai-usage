@@ -918,3 +918,35 @@ test('cache-only, reasoning-only, and zero-usage rates stay non-free in sources 
   assertClose(result.summary.costParts.cacheRead, 1.5)
   assertClose(result.summary.costParts.cacheWrite, 2)
 })
+
+test('zero-token unknown/unknown buckets are omitted from filter options', () => {
+  const buckets = [
+    bucket({ hourEpochMs: UTC(2025, 1, 1, 10), provider: 'openai', model: 'gpt-4o', inputTokens: 100, requests: 1 }),
+    bucket({ hourEpochMs: UTC(2025, 1, 1, 10), provider: 'unknown', model: 'unknown' }),
+  ]
+  const result = queryUsage(buckets, new ModelMatcher(catalog()), META, {
+    startMs: UTC(2025, 1, 1, 9),
+    endMs: UTC(2025, 1, 1, 12),
+    granularity: 'hour',
+    tzOffsetMinutes: 0,
+  })
+  assert.deepEqual(result.filters.providers, ['openai'])
+  assert.deepEqual(result.filters.models, ['gpt-4o'])
+  assert.deepEqual(result.filters.modelsByProvider, { openai: ['gpt-4o'] })
+})
+
+test('non-zero unknown/unknown buckets stay in filter options', () => {
+  const buckets = [
+    bucket({ hourEpochMs: UTC(2025, 1, 1, 10), provider: 'unknown', model: 'unknown', inputTokens: 1, requests: 1 }),
+    bucket({ hourEpochMs: UTC(2025, 1, 1, 10), provider: 'unknown', model: 'unknown', reasoningTokens: 1 }),
+  ]
+  const result = queryUsage(buckets, new ModelMatcher(catalog()), META, {
+    startMs: UTC(2025, 1, 1, 9),
+    endMs: UTC(2025, 1, 1, 12),
+    granularity: 'hour',
+    tzOffsetMinutes: 0,
+  })
+  assert.deepEqual(result.filters.providers, ['unknown'])
+  assert.deepEqual(result.filters.models, ['unknown'])
+  assert.deepEqual(result.filters.modelsByProvider, { unknown: ['unknown'] })
+})

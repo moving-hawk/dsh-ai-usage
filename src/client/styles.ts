@@ -98,6 +98,7 @@ export const USAGE_PAGE_CSS = `
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
+  margin-top: -4px;
   min-width: 0;
 }
 
@@ -114,15 +115,15 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-input {
   box-sizing: border-box;
-  height: 28px;
-  padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  height: 34px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 1.5;
   accent-color: var(--dsw-alias-state-business-primary);
 }
 
@@ -134,6 +135,11 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-input:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+  outline: none;
+}
+
+.dsh-ai-usage-input:focus-visible {
   border-color: var(--dsw-alias-state-business-primary);
   outline: none;
 }
@@ -314,7 +320,6 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-button:focus-visible,
 .dsh-ai-usage-pill:focus-visible,
-.dsh-ai-usage-input:focus-visible,
 .dsh-ai-usage-statusDot:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
@@ -619,11 +624,16 @@ export const USAGE_PAGE_CSS = `
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: stretch;
+  transition: opacity 150ms ease;
+}
+
+.dsh-ai-usage-layout.dsh-ai-usage-refreshing {
+  opacity: 0.72;
 }
 
 @container (min-width: 1080px) {
   .dsh-ai-usage-layout {
-    grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
   }
 }
@@ -641,6 +651,11 @@ export const USAGE_PAGE_CSS = `
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-xl, 20px);
   background: var(--dsw-alias-settings-card-fill);
+  transition: opacity 150ms ease;
+}
+
+.dsh-ai-usage-panel.dsh-ai-usage-refreshing {
+  opacity: 0.72;
 }
 
 .dsh-ai-usage-tablePanel {
@@ -934,6 +949,7 @@ export const USAGE_PAGE_CSS = `
   top: 0;
   z-index: 2;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform));
+  border-bottom: none;
   box-shadow: inset 0 -1px 0 var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
 }
 
@@ -1094,6 +1110,8 @@ export const USAGE_PAGE_CSS = `
   }
 
   .dsh-ai-usage-pills {
+    order: -1;
+    width: 100%;
     margin-left: 0;
   }
 }

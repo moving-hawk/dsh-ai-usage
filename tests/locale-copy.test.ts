@@ -155,3 +155,18 @@ test('toolbar, pill, unit-price, and status-dot copy exists in both locales', ()
   assert.equal(en['summary.pill.tokens'], '{tokens} tok · {rate}')
   assert.equal(zh['action.refreshed'], '已刷新')
 })
+
+test('pricing catalog headers carry only the column names without units', () => {
+  assert.equal(en['pricing.input'], 'Input')
+  assert.equal(en['pricing.output'], 'Output')
+  assert.equal(en['pricing.cacheRead'], 'Cache Read')
+  assert.equal(en['pricing.cacheWrite'], 'Cache Write')
+  assert.equal(zh['pricing.input'], '输入')
+  assert.equal(zh['pricing.output'], '输出')
+  assert.equal(zh['pricing.cacheRead'], '缓存读')
+  assert.equal(zh['pricing.cacheWrite'], '缓存写')
+  for (const key of ['pricing.input', 'pricing.output', 'pricing.cacheRead', 'pricing.cacheWrite']) {
+    assert.doesNotMatch(en[key]!, /\$|\/M|每百万|每M/i, key)
+    assert.doesNotMatch(zh[key]!, /\$|\/M|每百万|每M/i, key)
+  }
+})

@@ -1,5 +1,5 @@
 /**
- * Full-width models.dev pricing catalog card rendered below the usage chart
+ * Searchable models.dev pricing catalog card rendered beside the usage chart
  * and breakdown. It reuses the breakdown table's panel, sticky-header table,
  * scrolling list, and footer search styles so both cards read as one surface.
  */
@@ -31,7 +31,7 @@ export const PRICING_CATALOG_LIMIT = 100
  */
 export function formatCatalogPrice(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—'
-  return formatUnitPrice(value)
+  return `${formatUnitPrice(value)}/M`
 }
 
 function SearchIcon() {
@@ -58,7 +58,7 @@ function SearchIcon() {
 function priceHeader(label: string) {
   return (
     <th scope="col" className="dsh-ai-usage-num">
-      {`${label} ($/M)`}
+      {label}
     </th>
   )
 }
@@ -74,7 +74,7 @@ function emptyResult(): PricingListResult {
 /**
  * Render the searchable models.dev pricing catalog card.
  * @param props - injected translator, Host connection, and refresh tick.
- * @returns full-width pricing catalog panel.
+ * @returns pricing catalog panel.
  */
 export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCatalogCardProps) {
   const [query, setQuery] = useState('')
@@ -115,6 +115,7 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
 
   const items: readonly PricingCatalogItem[] = result?.items ?? []
   const hasQuery = debouncedQuery !== ''
+  const refreshing = loading && result !== null
   const emptyMessage = result === null
     ? (loading ? t('pricing.loading') : t('pricing.empty'))
     : hasQuery
@@ -123,8 +124,10 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
 
   return (
     <section
-      className="dsh-ai-usage-panel dsh-ai-usage-tablePanel dsh-ai-usage-pricingPanel"
+      className={`dsh-ai-usage-panel dsh-ai-usage-tablePanel dsh-ai-usage-pricingPanel${
+        refreshing ? ' dsh-ai-usage-refreshing' : ''}`}
       aria-label={t('pricing.title')}
+      aria-busy={loading}
     >
       {items.length === 0
         ? (
