@@ -32,6 +32,13 @@ const MESSAGES: Record<string, string> = {
   'filter.customRangeMissing': 'Select both a start date and an end date.',
   'filter.customRangeOrder': 'The start date must not be after the end date.',
   'filter.customRangeInvalid': 'Select valid start and end dates.',
+  'datePicker.monthLabel': '{month} {year}',
+  'datePicker.monthNames': 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
+  'datePicker.weekdays': 'Su,Mo,Tu,We,Th,Fr,Sa',
+  'datePicker.placeholder': 'YYYY-MM-DD',
+  'datePicker.previousMonth': 'Previous month',
+  'datePicker.nextMonth': 'Next month',
+  'datePicker.selectDate': 'Select {date}',
 }
 
 function t(key: string): string {
@@ -74,6 +81,10 @@ function menus(tree: unknown): JsxElement[] {
   return findAllElements(tree, element => typeof element.type === 'function' && element.type.name === 'SelectMenu')
 }
 
+function datePickers(tree: unknown): JsxElement[] {
+  return findAllElements(tree, element => typeof element.type === 'function' && element.type.name === 'DatePickerMenu')
+}
+
 test('filters use four custom dropdowns with all-history and custom options', () => {
   const { render } = setup(baseValue())
   const tree = render()
@@ -114,7 +125,7 @@ test('only one filter menu can be open at a time', () => {
   assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false])
 })
 
-test('selecting all uses daily granularity and selecting custom reveals date inputs below', () => {
+test('selecting all uses daily granularity and selecting custom reveals custom date pickers below', () => {
   const { render, changes } = setup(baseValue())
   const tree = render()
   menus(tree)[0]!.props.onChange('all')
@@ -124,13 +135,50 @@ test('selecting all uses daily granularity and selecting custom reveals date inp
 
   const custom = setup(baseValue({ range: 'custom', startDate: '', endDate: '2025-01-07' }))
   const customTree = custom.render()
-  const inputs = findAllElements(customTree, element => element.type === 'input')
-  assert.equal(inputs.length, 2)
-  assert.deepEqual(inputs.map(input => input.props['aria-label']), ['Start date', 'End date'])
-  assert.deepEqual(inputs.map(input => input.props['aria-invalid']), [true, true])
+  assert.equal(findAllElements(customTree, element => element.type === 'input').length, 0,
+    'custom dates no longer use native date inputs')
+  const pickers = datePickers(customTree)
+  assert.equal(pickers.length, 2)
+  assert.deepEqual(pickers.map(picker => picker.props.ariaLabel), ['Start date', 'End date'])
+  assert.deepEqual(pickers.map(picker => picker.props.value), ['', '2025-01-07'])
+  assert.deepEqual(pickers.map(picker => picker.props.invalid), [true, true])
+  assert.deepEqual(pickers.map(picker => picker.props.open), [false, false])
   const hint = findAllElements(customTree, element => element.props.role === 'alert')[0]
   assert.ok(hint)
   assert.equal(collectText(hint!), 'Select both a start date and an end date.')
+})
+
+test('date pickers update the custom range and stay mutually exclusive with the other dropdowns', () => {
+  const { render, changes } = setup(baseValue({ range: 'custom' }))
+  let tree = render()
+  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [false, false])
+
+  // Opening a date picker closes any open select menu.
+  menus(tree)[0]!.props.onOpenChange(true)
+  tree = render()
+  assert.deepEqual(menus(tree).map(menu => menu.props.open), [true, false, false, false])
+  datePickers(tree)[0]!.props.onOpenChange(true)
+  tree = render()
+  assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false])
+  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [true, false])
+
+  // The two date pickers close each other, and a select menu closes them too.
+  datePickers(tree)[1]!.props.onOpenChange(true)
+  tree = render()
+  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [false, true])
+  menus(tree)[2]!.props.onOpenChange(true)
+  tree = render()
+  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [false, false])
+  assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, true, false])
+  datePickers(tree)[0]!.props.onOpenChange(true)
+  tree = render()
+  assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false])
+
+  // Picking a day updates only that side of the custom range.
+  datePickers(tree)[0]!.props.onChange('2025-02-03')
+  assert.deepEqual(changes.at(-1), baseValue({ range: 'custom', startDate: '2025-02-03' }))
+  datePickers(tree)[1]!.props.onChange('2025-02-09')
+  assert.deepEqual(changes.at(-1), baseValue({ range: 'custom', endDate: '2025-02-09' }))
 })
 
 test('provider selection clears a model that is not available for that provider', () => {

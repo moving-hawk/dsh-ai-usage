@@ -113,7 +113,17 @@ export const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-input {
+.dsh-ai-usage-dateWrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+.dsh-ai-usage-dateTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   box-sizing: border-box;
   height: 34px;
   padding: 0 12px;
@@ -124,24 +134,169 @@ export const USAGE_PAGE_CSS = `
   font: inherit;
   font-size: 13px;
   line-height: 1.5;
-  accent-color: var(--dsw-alias-state-business-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 @media (hover: hover) {
-  .dsh-ai-usage-input:hover {
-    border-color: var(--dsw-alias-border-l2);
+  .dsh-ai-usage-dateTrigger:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.dsh-ai-usage-dateTrigger:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+  outline: none;
+}
+
+.dsh-ai-usage-dateTrigger:focus-visible {
+  border-color: var(--dsw-alias-state-business-primary);
+  outline: none;
+}
+
+.dsh-ai-usage-dateValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsh-ai-usage-dateValuePlaceholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-dateIcon {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-ai-usage-datePanel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 256px;
+  max-width: min(256px, calc(100vw - 32px));
+  padding: 8px;
+  border: 0;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2, #2b2d31));
+  color: var(--dsw-alias-label-primary);
+  backdrop-filter: var(--dsw-menu-backdrop-filter);
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.08));
+}
+
+.dsh-ai-usage-datePanel[hidden] {
+  display: none;
+}
+
+.dsh-ai-usage-dateHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.dsh-ai-usage-dateMonth {
+  flex: 1;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-dateNav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-dateNav:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
     color: var(--dsw-alias-label-primary);
   }
 }
 
-.dsh-ai-usage-input:focus {
-  border-color: var(--dsw-alias-state-business-primary);
-  outline: none;
+.dsh-ai-usage-dateNav:focus-visible,
+.dsh-ai-usage-dateDay:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
 }
 
-.dsh-ai-usage-input:focus-visible {
-  border-color: var(--dsw-alias-state-business-primary);
-  outline: none;
+.dsh-ai-usage-dateGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.dsh-ai-usage-dateWeekday {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.dsh-ai-usage-dateDay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-dateDay:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-dateDayOutside {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-dateDayToday {
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
+}
+
+.dsh-ai-usage-dateDaySelected,
+.dsh-ai-usage-dateDaySelected:hover {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
 }
 
 .dsh-ai-usage-selectWrap {
@@ -272,7 +427,7 @@ export const USAGE_PAGE_CSS = `
   line-height: 1;
 }
 
-.dsh-ai-usage-input[aria-invalid='true'] {
+.dsh-ai-usage-dateTrigger[aria-invalid='true'] {
   border-color: var(--dsw-alias-state-error-primary);
 }
 
@@ -969,12 +1124,12 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-table td {
   padding: 7px 6px;
-  border-top: 0.5px solid var(--dsw-alias-border-l4);
   color: var(--dsw-alias-label-primary);
   vertical-align: middle;
 }
 
-.dsh-ai-usage-table tbody tr:last-child td {
+.dsh-ai-usage-table tbody td {
+  border-top: none;
   border-bottom: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
 }
 

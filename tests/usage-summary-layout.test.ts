@@ -257,14 +257,25 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*display:\s*flex/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*flex-wrap:\s*wrap/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-customRangeRow\s*\{[^}]*margin-top:\s*-4px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*height:\s*34px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l4\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-input\s*\{[^}]*background-color:\s*var\(--dsw-alias-bg-layer-3\)/)
-  const inputFocusRules = [...USAGE_PAGE_CSS.matchAll(/\.dsh-ai-usage-input:focus-visible\s*\{[^}]*\}/g)]
-  assert.equal(inputFocusRules.length, 1, 'the date inputs have one focus-visible rule')
-  assert.match(inputFocusRules[0]![0], /outline:\s*none/)
-  assert.match(inputFocusRules[0]![0], /border-color:\s*var\(--dsw-alias-state-business-primary\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateTrigger\s*\{[^}]*height:\s*34px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateTrigger\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l4\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateTrigger\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateTrigger\s*\{[^}]*background-color:\s*var\(--dsw-alias-bg-layer-3\)/)
+  const dateFocusRules = [...USAGE_PAGE_CSS.matchAll(/\.dsh-ai-usage-dateTrigger:focus-visible\s*\{[^}]*\}/g)]
+  assert.equal(dateFocusRules.length, 1, 'the date picker triggers have one focus-visible rule')
+  assert.match(dateFocusRules[0]![0], /outline:\s*none/)
+  assert.match(dateFocusRules[0]![0], /border-color:\s*var\(--dsw-alias-state-business-primary\)/)
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-input {'), false, 'the old native date input style is gone')
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-datePanel\s*\{[^}]*z-index:\s*60/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-datePanel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-lg\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-datePanel\s*\{[^}]*background:\s*var\(--dsw-menu-surface-fill,/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-datePanel\s*\{[^}]*backdrop-filter:\s*var\(--dsw-menu-backdrop-filter\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-datePanel\s*\{[^}]*box-shadow:\s*var\(--dsw-elevation-prominent/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-datePanel\[hidden\]\s*\{[^}]*display:\s*none/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateGrid\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateDayToday\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateDaySelected[^{]*\{[^}]*background:\s*color-mix\(/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateDayOutside\s*\{[^}]*color:\s*var\(--dsw-alias-label-tertiary\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*auto/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*0/)
   const mobileStart = USAGE_PAGE_CSS.indexOf('@media (max-width: 767px)')
@@ -453,10 +464,19 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
     USAGE_PAGE_CSS,
     /\.dsh-ai-usage-table thead th\s*\{[^}]*box-shadow:\s*inset 0 -1px 0 var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\);/,
   )
+  // Body rows draw only a bottom divider, so the first row never doubles the
+  // header's inset bottom line with a top border of its own.
+  const tbodyTdBlock = ruleBlock('.dsh-ai-usage-table tbody td')
+  assert.match(tbodyTdBlock, /border-top:\s*none;/)
   assert.match(
-    USAGE_PAGE_CSS,
-    /\.dsh-ai-usage-table tbody tr:last-child td\s*\{[^}]*border-bottom:\s*1px solid var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\);/,
+    tbodyTdBlock,
+    /border-bottom:\s*1px solid var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\);/,
   )
+  assert.equal((tbodyTdBlock.match(/border-top:/g) ?? []).length, 1,
+    'tbody cells declare only border-top: none')
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-table td'), /border-(?:top|bottom)/)
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-table tbody tr:last-child td'), false)
+  assert.doesNotMatch(USAGE_PAGE_CSS, /\.dsh-ai-usage-table (?:td|tbody td)[^{]*\{[^}]*border-top:\s*0\.5px/)
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*top:\s*50%;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*bottom:\s*auto;/)

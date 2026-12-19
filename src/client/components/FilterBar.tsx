@@ -1,12 +1,14 @@
 /**
  * Compact filter controls: time range, granularity, provider, and model are
- * all custom compact dropdowns (not native selects). The custom dates are only
- * revealed below the toolbar while the custom range is selected.
+ * all custom compact dropdowns (not native selects), and the custom dates use
+ * a custom calendar panel instead of native date inputs. The date pickers are
+ * only revealed below the toolbar while the custom range is selected.
  */
 import { useState } from 'react'
 import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts'
 import type { Translate } from '../locales.ts'
 import { customRangeProblem, defaultGranularity, type QuickRange } from '../range.ts'
+import { DatePickerMenu } from './DatePickerMenu.tsx'
 import { SelectMenu } from './SelectMenu.tsx'
 
 export interface FilterBarValue {
@@ -32,6 +34,8 @@ const MENU_RANGE = 'dsh-ai-usage-filter-range'
 const MENU_GRANULARITY = 'dsh-ai-usage-filter-granularity'
 const MENU_PROVIDER = 'dsh-ai-usage-filter-provider'
 const MENU_MODEL = 'dsh-ai-usage-filter-model'
+const MENU_START_DATE = 'dsh-ai-usage-filter-start-date'
+const MENU_END_DATE = 'dsh-ai-usage-filter-end-date'
 
 /**
  * Render the filter dropdowns for the usage query.
@@ -130,22 +134,26 @@ export function FilterBar({ value, filters, onChange, t }: FilterBarProps) {
         ? (
             <div className="dsh-ai-usage-customRangeRow">
               <div className="dsh-ai-usage-customRange">
-                <input
-                  className="dsh-ai-usage-input"
-                  type="date"
-                  aria-label={t('filter.startDate')}
+                <DatePickerMenu
+                  id={MENU_START_DATE}
+                  ariaLabel={t('filter.startDate')}
                   value={value.startDate}
-                  aria-invalid={rangeProblem !== null}
-                  onChange={(event) => { onChange({ ...value, startDate: event.target.value }) }}
+                  invalid={rangeProblem !== null}
+                  onChange={(startDate) => { onChange({ ...value, startDate }) }}
+                  open={openMenu === MENU_START_DATE}
+                  onOpenChange={openOnly(MENU_START_DATE)}
+                  t={t}
                 />
                 <span className="dsh-ai-usage-rangeDash" aria-hidden="true">–</span>
-                <input
-                  className="dsh-ai-usage-input"
-                  type="date"
-                  aria-label={t('filter.endDate')}
+                <DatePickerMenu
+                  id={MENU_END_DATE}
+                  ariaLabel={t('filter.endDate')}
                   value={value.endDate}
-                  aria-invalid={rangeProblem !== null}
-                  onChange={(event) => { onChange({ ...value, endDate: event.target.value }) }}
+                  invalid={rangeProblem !== null}
+                  onChange={(endDate) => { onChange({ ...value, endDate }) }}
+                  open={openMenu === MENU_END_DATE}
+                  onOpenChange={openOnly(MENU_END_DATE)}
+                  t={t}
                 />
               </div>
               {rangeProblem === null

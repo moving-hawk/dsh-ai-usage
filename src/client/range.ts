@@ -27,9 +27,9 @@ function pad2(value: number): string {
 }
 
 /**
- * Format a local date as the `YYYY-MM-DD` value consumed by `<input type="date">`.
+ * Format a local date as the `YYYY-MM-DD` value consumed by the date picker.
  * @param date - local date.
- * @returns date input value.
+ * @returns date picker value.
  */
 export function formatDateInput(date: Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`

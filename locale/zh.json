@@ -43,6 +43,15 @@
     "customRangeInvalid": "请选择有效的开始日期和结束日期。",
     "customRangeOrder": "开始日期不能晚于结束日期。"
   },
+  "datePicker": {
+    "monthLabel": "{year} 年 {month} 月",
+    "monthNames": "1,2,3,4,5,6,7,8,9,10,11,12",
+    "weekdays": "日,一,二,三,四,五,六",
+    "placeholder": "YYYY-MM-DD",
+    "previousMonth": "上个月",
+    "nextMonth": "下个月",
+    "selectDate": "选择 {date}"
+  },
   "summary": {
     "tokensTitle": "Token 用量",
     "cost": "金额",
