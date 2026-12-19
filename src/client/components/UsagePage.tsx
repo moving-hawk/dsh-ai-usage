@@ -34,6 +34,9 @@ export interface UsagePageProps {
   connection: RpcConnection
 }
 
+/** How long the inline "Updated" pricing confirmation stays visible. */
+export const PRICING_UPDATED_FEEDBACK_MS = 1200
+
 function createInitialFilterValue(): FilterBarValue {
   const dates = initialRangeDates()
   return {
@@ -59,7 +62,7 @@ function messageOf(cause: unknown): string {
 export function UsagePage({ t, connection }: UsagePageProps) {
   const [filter, setFilter] = useState<FilterBarValue>(createInitialFilterValue)
   const [metric, setMetric] = useState<ChartMetric>('tokens')
-  const [pricingOpen, setPricingOpen] = useState(false)
+  const [pricingFeedback, setPricingFeedback] = useState<'idle' | 'updated'>('idle')
   const [state, dispatch] = useReducer(usageQueryReducer, undefined, createUsageQueryState)
   const [reloadTick, setReloadTick] = useState(0)
   const requestSeq = useRef(0)
@@ -84,8 +87,6 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return
-        // Do not leave the narrow-screen pricing panel covering the error banner.
-        setPricingOpen(false)
         dispatch({ type: 'query/failure', key, seq, message: messageOf(cause) })
       })
     return () => {
@@ -96,13 +97,13 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const handleRefreshPricing = async (): Promise<void> => {
     if (pricingInFlight.current) return
     pricingInFlight.current = true
+    setPricingFeedback('idle')
     dispatch({ type: 'pricing/start' })
     try {
       const refreshed = await refreshPricing({ connection }, true)
       // The Host returns `{ ok: false }` inside a successful RPC envelope when
       // the fetch fails; keep the current snapshot (old cache) and report it.
       if (!pricingRefreshSucceeded(refreshed)) {
-        setPricingOpen(false)
         dispatch({ type: 'pricing/failure', message: '' })
         return
       }
@@ -112,14 +113,20 @@ export function UsagePage({ t, connection }: UsagePageProps) {
         type: 'pricing/success',
         meta: { fetchedAt: refreshed.fetchedAt, modelCount: refreshed.modelCount },
       })
+      setPricingFeedback('updated')
       setReloadTick(tick => tick + 1)
     } catch (cause: unknown) {
-      setPricingOpen(false)
       dispatch({ type: 'pricing/failure', message: messageOf(cause) })
     } finally {
       pricingInFlight.current = false
     }
   }
+
+  useEffect(() => {
+    if (pricingFeedback !== 'updated') return
+    const timer = setTimeout(() => { setPricingFeedback('idle') }, PRICING_UPDATED_FEEDBACK_MS)
+    return () => { clearTimeout(timer) }
+  }, [pricingFeedback])
 
   const rangeProblem = customRangeProblem(filter)
   const currentKey = usageQueryKey(filter, tzOffsetMinutes)
@@ -135,17 +142,15 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const pricingDetail = pricingMeta.modelCount > 0
     ? t('summary.pricingModels', { count: pricingMeta.modelCount })
     : null
+  const pricingInfo = pricingDetail === null ? pricingText : `${pricingText} · ${pricingDetail}`
+  const pricingBusy = state.refreshingPricing
+  const pricingLabel = pricingBusy
+    ? t('action.updatingPricing')
+    : pricingFeedback === 'updated'
+      ? t('action.updatedPricing')
+      : t('action.updatePricing')
+  const pricingAriaLabel = pricingInfo === '' ? pricingLabel : `${pricingLabel}: ${pricingInfo}`
   const pricingError = state.pricingError
-  const errorKind = loadError !== null ? 'load' : pricingError !== null ? 'pricing' : null
-  const errorMessage = loadError !== null ? loadError : pricingError ?? ''
-
-  const handleRetry = (): void => {
-    if (loadError === null && pricingError !== null) {
-      void handleRefreshPricing()
-      return
-    }
-    setReloadTick(tick => tick + 1)
-  }
 
   return (
     <div className="dsh-ai-usage-page">
@@ -154,25 +159,17 @@ export function UsagePage({ t, connection }: UsagePageProps) {
           <header className="dsh-ai-usage-heading">
             <h1>{t('page.title')}</h1>
             <div className="dsh-ai-usage-actions">
-              <details
-                className="dsh-ai-usage-pricingDetails"
-                open={pricingOpen}
-                onToggle={(event) => { setPricingOpen(event.currentTarget.open) }}
+              <button
+                type="button"
+                className="dsh-ai-usage-button"
+                onClick={() => { void handleRefreshPricing() }}
+                disabled={pricingBusy}
+                aria-busy={pricingBusy}
+                aria-label={pricingAriaLabel}
+                title={pricingInfo}
               >
-                <summary className="dsh-ai-usage-pricingSummary">{t('action.updatePricing')}</summary>
-                <div className="dsh-ai-usage-pricingPanel">
-                  <p>{pricingText}</p>
-                  {pricingDetail === null ? null : <p className="dsh-ai-usage-pricingMeta">{pricingDetail}</p>}
-                  <button
-                    type="button"
-                    className="dsh-ai-usage-button"
-                    onClick={() => { void handleRefreshPricing() }}
-                    disabled={state.refreshingPricing}
-                  >
-                    {state.refreshingPricing ? t('action.refreshingPricing') : t('action.refreshPricing')}
-                  </button>
-                </div>
-              </details>
+                {pricingLabel}
+              </button>
               <button
                 type="button"
                 className="dsh-ai-usage-button dsh-ai-usage-buttonPrimary"
@@ -184,17 +181,41 @@ export function UsagePage({ t, connection }: UsagePageProps) {
             </div>
           </header>
 
-          {errorKind === null
+          {loadError === null
             ? null
             : (
                 <div className="dsh-ai-usage-error" role="alert">
                   <span className="dsh-ai-usage-errorText">
-                    {errorKind === 'pricing' ? t('page.pricingError') : t('page.loadError')}
-                    {errorMessage === ''
+                    {t('page.loadError')}
+                    {loadError === ''
                       ? null
-                      : <span className="dsh-ai-usage-errorDetail">{` ${errorMessage}`}</span>}
+                      : <span className="dsh-ai-usage-errorDetail">{` ${loadError}`}</span>}
                   </span>
-                  <button type="button" className="dsh-ai-usage-button" onClick={handleRetry}>
+                  <button
+                    type="button"
+                    className="dsh-ai-usage-button"
+                    onClick={() => { setReloadTick(tick => tick + 1) }}
+                  >
+                    {t('action.retry')}
+                  </button>
+                </div>
+              )}
+
+          {pricingError === null
+            ? null
+            : (
+                <div className="dsh-ai-usage-error" role="alert">
+                  <span className="dsh-ai-usage-errorText">
+                    {t('page.pricingError')}
+                    {pricingError === ''
+                      ? null
+                      : <span className="dsh-ai-usage-errorDetail">{` ${pricingError}`}</span>}
+                  </span>
+                  <button
+                    type="button"
+                    className="dsh-ai-usage-button"
+                    onClick={() => { void handleRefreshPricing() }}
+                  >
                     {t('action.retry')}
                   </button>
                 </div>
@@ -216,6 +237,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                   <>
                     <SummaryCards
                       summary={visible.result.summary}
+                      breakdown={visible.result.breakdown}
                       costCoverage={costCoverage}
                       t={t}
                     />

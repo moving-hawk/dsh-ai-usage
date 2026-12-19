@@ -10,6 +10,7 @@ import {
   findAllElements,
   type JsxElement,
 } from './support/tsx-harness.ts'
+import { CHART_CSS } from '../src/client/chart-styles.ts'
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 
@@ -18,7 +19,20 @@ const MESSAGES: Record<string, string> = {
   'chart.slotAria': 'Usage at {time}',
   'chart.allFree': 'Estimated cost for this period: $0.00',
   'chart.empty': 'No usage in this range.',
+  'chart.emptyCost': 'No estimated cost in this range.',
   'chart.noPricing': 'No pricing available',
+  'chart.tokens': 'Token',
+  'chart.cost': '$',
+  'chart.other': 'Other',
+  'chart.sources': 'Sources',
+  'chart.sourceDetails': 'Source details',
+  'chart.close': 'Close',
+  'chart.totalTokens': 'Total tokens',
+  'chart.tooltipCost': 'Estimated cost',
+  'summary.input': 'Input',
+  'summary.output': 'Output',
+  'summary.cacheRead': 'Cache read',
+  'summary.cacheWrite': 'Cache write',
   'summary.knownOnly': 'Known prices only',
 }
 
@@ -41,6 +55,34 @@ function makePoint(index: number, totalTokens: number, costUsd: number) {
     totalTokens,
     costUsd,
   }
+}
+
+function makeSource(
+  provider: string,
+  model: string,
+  totalTokens: number,
+  costUsd: number,
+  pricingStatus = 'matched',
+) {
+  return {
+    provider,
+    model,
+    inputTokens: totalTokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    requests: totalTokens > 0 ? 1 : 0,
+    totalTokens,
+    costUsd,
+    pricingStatus,
+  }
+}
+
+function makeSourcePoint(index: number, sources: Array<ReturnType<typeof makeSource>>) {
+  const totalTokens = sources.reduce((sum, source) => sum + source.totalTokens, 0)
+  const costUsd = sources.reduce((sum, source) => sum + source.costUsd, 0)
+  return { ...makePoint(index, totalTokens, costUsd), sources }
 }
 
 function byClass(node: unknown, className: string): JsxElement[] {
@@ -107,8 +149,10 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
   assert.equal(findAllElements(tree, element => element.type === 'h2').length, 0)
   const chartText = collectText(tree)
   assert.doesNotMatch(chartText, /chart\.title/)
-  assert.match(chartText, /chart\.tokens/)
-  assert.match(chartText, /chart\.cost/)
+  assert.match(chartText, /Token/)
+  assert.match(chartText, /\$/)
+  const metricTabs = findAllElements(tree, element => element.type === 'button')
+  assert.deepEqual(metricTabs.map(button => button.props.children), ['Token', '$'])
 
   slots[0]!.props.onFocus()
   const focusedTree = render()
@@ -132,7 +176,7 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
   assert.equal(byClass(render(), 'dsh-ai-usage-tooltip').length, 1)
 
   const buttons = findAllElements(tree, element => element.type === 'button')
-  const costButton = buttons.find(button => button.props.children === 'chart.cost')
+  const costButton = buttons.find(button => button.props.children === '$')
   assert.ok(costButton)
   costButton.props.onClick()
   assert.deepEqual(metricChanges, ['cost'])
@@ -322,4 +366,334 @@ test('tiny non-zero bars get the 1px minimum while zero buckets are not inflated
   assert.equal(bars[0]!.props.height, 216)
   assert.equal(bars[1]!.props.height, 1)
   assert.equal(bars[1]!.props.y, 231)
+})
+
+test('stacked bars color the range-wide top four sources, fold the rest into other, and show a compact short-name legend', () => {
+  const sources = [
+    makeSource('p1', 'vendor/model-a', 50, 1),
+    makeSource('p2', 'vendor/model-b', 40, 1),
+    makeSource('p3', 'vendor/model-c', 30, 1),
+    makeSource('p4', 'vendor/model-d', 20, 1),
+    makeSource('p5', 'vendor/model-e', 10, 1),
+  ]
+  const series = [makeSourcePoint(0, sources), makeSourcePoint(1, [sources[0]!, sources[1]!])]
+  const { render } = setup(series)
+  const tree = render()
+
+  const segments = byClass(tree, 'dsh-ai-usage-barSegment')
+  // Bucket 0 draws four top sources plus the folded other; bucket 1 draws only its two top sources.
+  assert.equal(segments.length, 7)
+  assert.ok(segments.some(segment => String(segment.props.className).includes('dsh-ai-usage-sourceOther')))
+  const slotWidth = 640 / 2
+  assert.equal(byClass(tree, 'dsh-ai-usage-bar')[0]!.props.x, 64 + (slotWidth - 36) / 2)
+
+  const legend = byClass(tree, 'dsh-ai-usage-chartLegend')[0]
+  assert.ok(legend)
+  assert.equal(legend.props['aria-label'], 'Sources')
+  const items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
+  assert.equal(items.length, 5)
+  assert.deepEqual(items.map(item => collectText(item)), ['model-a', 'model-b', 'model-c', 'model-d', 'Other'])
+
+  // Legend swatches and stacked segments share the same stable source color class.
+  for (let index = 0; index < 4; index += 1) {
+    const swatch = byClass(items[index]!, 'dsh-ai-usage-chartLegendSwatch')[0]!
+    const colorClass = String(swatch.props.className)
+      .split(/\s+/)
+      .find(name => name.startsWith('dsh-ai-usage-source'))
+    assert.ok(colorClass)
+    assert.ok(segments.some(segment => String(segment.props.className).includes(colorClass)))
+  }
+})
+
+test('stacked cost bars skip zero and unknown quotes and never inflate tiny segments to 1px', () => {
+  const point = makeSourcePoint(0, [
+    makeSource('p1', 'm-big', 100, 10),
+    makeSource('p2', 'm-tiny', 10, 0.001),
+    makeSource('p3', 'm-unknown', 50, 0, 'no-price'),
+    makeSource('p4', 'm-free', 5, 0, 'free'),
+  ])
+  const { render } = setup([point], { metric: 'cost', costCoverage: 'partial' })
+  const tree = render()
+
+  const segments = byClass(tree, 'dsh-ai-usage-barSegment')
+  assert.equal(segments.length, 2, 'zero-cost and unknown-priced sources add no visible segment')
+  const heights = segments.map(segment => Number(segment.props.height))
+  assert.ok(heights.some(height => height > 1))
+  assert.ok(heights.some(height => height > 0 && height < 1), 'tiny source keeps its exact proportional height')
+  assert.ok(heights.every(height => height !== 1), 'no segment is rounded up to the 1px minimum')
+  const topY = Math.min(...segments.map(segment => Number(segment.props.y)))
+  const totalHeight = 232 - topY
+  assert.ok(Math.abs(heights.reduce((sum, height) => sum + height, 0) - totalHeight) < 1e-9)
+
+  const notes = byClass(tree, 'dsh-ai-usage-barChartNote')
+  assert.equal(notes.length, 1)
+  assert.equal(collectText(notes[0]), 'Known prices only')
+
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
+  const focused = render()
+  const tooltip = byClass(focused, 'dsh-ai-usage-tooltip')[0]!
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 4)
+  const text = collectText(tooltip)
+  assert.match(text, /—/)
+  assert.match(text, /\$0\.00/)
+  assert.match(text, /100/)
+})
+
+test('hover, focus, and keyboard expose bucket sources; tapping opens the full scrollable list including other members and tapping again closes it', () => {
+  const point = makeSourcePoint(0, [
+    makeSource('pa', 'vendor/model-a', 1_000, 1),
+    makeSource('pb', 'vendor/model-b', 500, 5),
+    makeSource('pc', 'vendor/model-c', 100, 0.5),
+    makeSource('pd', 'vendor/model-d', 50, 0, 'no-price'),
+    makeSource('pe', 'vendor/model-e', 10, 0.2),
+    makeSource('pf', 'vendor/model-f', 5, 0.1),
+  ])
+  const { render } = setup([point], { metric: 'cost', costCoverage: 'partial' })
+  const modelTexts = (node: unknown): string[] =>
+    byClass(node, 'dsh-ai-usage-sourceModel').map(element => collectText(element))
+
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.equal(tooltip.props.role, 'tooltip')
+  assert.equal(tooltip.props.id, 'dsh-ai-usage-bar-tooltip')
+  assert.equal(byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props['aria-describedby'], 'dsh-ai-usage-bar-tooltip')
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 5)
+  assert.deepEqual(modelTexts(tooltip), ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'vendor/model-e', 'Other'])
+  const tooltipText = collectText(tooltip)
+  assert.match(tooltipText, /\$5\.00/)
+  assert.match(tooltipText, /1,000/)
+  assert.doesNotMatch(tooltipText, /vendor\/model-f/)
+  assert.match(tooltipText, /Known prices only/)
+
+  // Tap/click pins the bucket and opens every raw source below the chart, sorted by cost.
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onClick()
+  tree = render()
+  const details = byClass(tree, 'dsh-ai-usage-sourceDetails')[0]
+  assert.ok(details)
+  assert.equal(details.props.role, 'region')
+  assert.equal(details.props['aria-label'], 'Source details')
+  assert.equal(byClass(details, 'dsh-ai-usage-sourceDetailsList').length, 1)
+  assert.equal(byClass(details, 'dsh-ai-usage-sourceRow').length, 6)
+  assert.deepEqual(modelTexts(details), [
+    'vendor/model-b',
+    'vendor/model-a',
+    'vendor/model-c',
+    'vendor/model-e',
+    'vendor/model-f',
+    'vendor/model-d',
+  ])
+  const detailText = collectText(details)
+  assert.match(detailText, /vendor\/model-f/)
+  assert.match(detailText, /pf/)
+  assert.match(detailText, /—/)
+
+  // Tapping the same slot again closes the panel.
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onClick()
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+
+  // Keyboard focus shows the tooltip; Enter toggles the pinned panel; Escape closes it.
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
+  tree = render()
+  assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
+  let prevented = 0
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: 'Enter', preventDefault() { prevented += 1 } })
+  tree = render()
+  assert.equal(prevented, 1)
+  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: ' ', preventDefault() {} })
+  tree = render()
+  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: 'Escape', preventDefault() {} })
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+})
+
+test('legend and tooltip source order follow the active metric while the source color stays keyed to the source', () => {
+  const tokensHeavy = makeSource('pa', 'm-tokens-heavy', 1_000, 1)
+  const costHeavy = makeSource('pb', 'm-cost-heavy', 100, 10)
+  const point = makeSourcePoint(0, [tokensHeavy, costHeavy])
+  const { render, hooks, UsageBarChart, props } = setup([point])
+
+  let tree = render()
+  let items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
+  assert.deepEqual(items.map(item => collectText(item)), ['m-tokens-heavy', 'm-cost-heavy'])
+  const tokensSwatches = items.map(item => String(byClass(item, 'dsh-ai-usage-chartLegendSwatch')[0]!.props.className))
+
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
+  assert.deepEqual(items.map(item => collectText(item)), ['m-cost-heavy', 'm-tokens-heavy'])
+  const costSwatches = items.map(item => String(byClass(item, 'dsh-ai-usage-chartLegendSwatch')[0]!.props.className))
+  assert.deepEqual(costSwatches, [tokensSwatches[1], tokensSwatches[0]])
+
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.deepEqual(
+    byClass(tooltip, 'dsh-ai-usage-sourceModel').map(element => collectText(element)),
+    ['m-cost-heavy', 'm-tokens-heavy'],
+  )
+})
+
+test('dense stacked buckets keep each source segment inside its own equal-width slot without overlapping neighbors', () => {
+  const count = 720
+  const series = Array.from({ length: count }, (_, index) => makeSourcePoint(index, [
+    makeSource('p1', 'm1', 1, 0),
+    makeSource('p2', 'm2', 1, 0),
+  ]))
+  const { render } = setup(series)
+  const tree = render()
+  const segments = byClass(tree, 'dsh-ai-usage-barSegment')
+  assert.equal(segments.length, count * 2)
+  const plotWidth = 640
+  const slotWidth = plotWidth / count
+  const expectedWidth = Math.min(36, slotWidth * 0.72)
+  for (let index = 0; index < count; index += 1) {
+    const lower = segments[index * 2]!
+    const upper = segments[index * 2 + 1]!
+    const slotLeft = 64 + index * slotWidth
+    for (const segment of [lower, upper]) {
+      assert.ok(Math.abs(Number(segment.props.width) - expectedWidth) < 1e-9)
+      const left = Number(segment.props.x)
+      assert.ok(left >= slotLeft - 1e-9)
+      assert.ok(left + Number(segment.props.width) <= slotLeft + slotWidth + 1e-9)
+    }
+    // Segments stack contiguously in the same bar, never horizontally.
+    assert.ok(
+      Math.abs(Number(lower.props.y) - (Number(upper.props.y) + Number(upper.props.height))) < 1e-9,
+    )
+    if (index > 0) {
+      const previous = segments[index * 2 - 1]!
+      const previousRight = Number(previous.props.x) + Number(previous.props.width)
+      assert.ok(Number(lower.props.x) > previousRight, `bars ${index - 1} and ${index} overlap`)
+    }
+  }
+  const slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(slots.filter(slot => slot.props.tabIndex === 0).length, 1)
+})
+
+test('new-source tooltips use the current bucket coverage; only legacy points fall back to the range coverage', () => {
+  const unknownA = makeSource('pa', 'm-unknown-a', 100, 0, 'no-price')
+  const unknownB = makeSource('pb', 'm-unknown-b', 50, 0, 'unmatched')
+  const known = makeSource('pc', 'm-known', 100, 2, 'matched')
+  const free = makeSource('pd', 'm-free', 50, 0, 'free')
+  const { render } = setup([
+    makeSourcePoint(0, [unknownA, unknownB]),
+    makeSourcePoint(1, [known]),
+    makeSourcePoint(2, [free]),
+  ], { metric: 'cost', costCoverage: 'partial' })
+
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
+  tree = render()
+  let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  let costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
+  assert.equal(collectText(costRow), 'Estimated cost—')
+  assert.doesNotMatch(collectText(costRow), /\$0\.00/)
+
+  byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onFocus()
+  tree = render()
+  tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
+  assert.equal(collectText(costRow), 'Estimated cost$2.00')
+  assert.doesNotMatch(collectText(tooltip), /Known prices only/)
+
+  byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onFocus()
+  tree = render()
+  tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
+  assert.equal(collectText(costRow), 'Estimated cost$0.00')
+  assert.doesNotMatch(collectText(tooltip), /Known prices only/)
+
+  // Legacy points have no per-bucket rows and keep the range-wide coverage and note.
+  const legacy = setup([makePoint(0, 100, 0)], { metric: 'cost', costCoverage: 'partial' })
+  tree = legacy.render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
+  tree = legacy.render()
+  tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow').at(-1)!
+  assert.equal(collectText(costRow), 'Estimated cost$0.00')
+  assert.match(collectText(tooltip), /Known prices only/)
+})
+
+test('empty buckets and legacy points cannot be pinned, and keyboard movement off a source bucket closes the panel', () => {
+  const sourcePoint = makeSourcePoint(0, [makeSource('pa', 'm-a', 10, 1)])
+  const emptyPoint = { ...makePoint(1, 0, 0), sources: [] }
+  const legacyPoint = makePoint(2, 100, 1)
+  const { render } = setup([sourcePoint, emptyPoint, legacyPoint])
+  const slots = (tree: unknown): JsxElement[] => byClass(tree, 'dsh-ai-usage-barSlot')
+
+  let tree = render()
+  slots(tree)[2]!.props.onClick()
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+
+  slots(tree)[1]!.props.onFocus()
+  tree = render()
+  slots(tree)[1]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+
+  slots(tree)[2]!.props.onFocus()
+  tree = render()
+  slots(tree)[2]!.props.onKeyDown({ key: ' ', preventDefault() {} })
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+
+  // Pin the source bucket from the keyboard, then move to the empty neighbor.
+  slots(tree)[0]!.props.onFocus()
+  tree = render()
+  slots(tree)[0]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  tree = render()
+  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
+  slots(tree)[0]!.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  assert.equal(slots(tree)[1]!.props.tabIndex, 0)
+
+  // Enter on the empty bucket must not reopen/pin it.
+  slots(tree)[1]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+
+  // Move back, pin again, then click an empty slot to close the panel.
+  slots(tree)[1]!.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} })
+  tree = render()
+  slots(tree)[0]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  tree = render()
+  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
+  slots(tree)[1]!.props.onClick()
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+})
+
+test('tooltip edges are clamped to the chart width and non-interactive tooltip CSS truncates instead of scrolling', () => {
+  const series = Array.from({ length: 10 }, (_, index) => makeSourcePoint(index, [
+    makeSource('pa', 'vendor/model-a', 10 + index, 1),
+  ]))
+  const { render } = setup(series)
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.equal(tooltip.props.style.left, '148px')
+  assert.equal(tooltip.props.style.maxWidth, '280px')
+  assert.equal(tooltip.props.style.minWidth, 0)
+
+  byClass(tree, 'dsh-ai-usage-barSlot')[9]!.props.onPointerEnter()
+  tree = render()
+  tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.equal(tooltip.props.style.left, '572px')
+  assert.equal(tooltip.props.style.maxWidth, '280px')
+
+  const autoScrollRules = CHART_CSS.match(/overflow-y\s*:\s*auto/g) ?? []
+  assert.equal(autoScrollRules.length, 1)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceDetailsList\s*\{[^}]*overflow-y:\s*auto/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*min-width:\s*0/)
+  assert.match(CHART_CSS, /text-overflow:\s*ellipsis/)
 })

@@ -1,0 +1,315 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  buildChartSourcePlan,
+  projectTooltipLayout,
+  readSources,
+  shortModelName,
+  sourceCostLabel,
+  sourceKey,
+  tooltipLayout,
+  type ChartPoint,
+  type ChartSource,
+} from '../src/client/chart-sources.ts'
+import type { PricingStatus } from '../src/shared/types.ts'
+
+const HOUR_MS = 3_600_000
+
+function makeSource(
+  provider: string,
+  model: string,
+  totalTokens: number,
+  costUsd: number,
+  pricingStatus: PricingStatus = 'matched',
+): ChartSource {
+  return {
+    provider,
+    model,
+    inputTokens: totalTokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    requests: totalTokens > 0 ? 1 : 0,
+    totalTokens,
+    costUsd,
+    pricingStatus,
+  }
+}
+
+function makePoint(index: number, sources: ChartSource[]): ChartPoint {
+  const totalTokens = sources.reduce((sum, source) => sum + source.totalTokens, 0)
+  const costUsd = sources.reduce((sum, source) => sum + source.costUsd, 0)
+  return {
+    bucketMs: 1_700_000_000_000 + index * HOUR_MS,
+    inputTokens: totalTokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    requests: 1,
+    totalTokens,
+    costUsd,
+    sources,
+  }
+}
+
+test('shortModelName strips the vendor path and falls back to the original id', () => {
+  assert.equal(shortModelName('deepseek/deepseek-chat'), 'deepseek-chat')
+  assert.equal(shortModelName('gpt-4o'), 'gpt-4o')
+  assert.equal(shortModelName('  openai/gpt-4o  '), 'gpt-4o')
+  assert.equal(shortModelName(''), '')
+  assert.equal(shortModelName('vendor/'), 'vendor/')
+  assert.notEqual(sourceKey('a', 'b/c'), sourceKey('a/b', 'c'))
+})
+
+test('readSources treats missing and empty source lists as legacy points', () => {
+  const point = makePoint(0, [makeSource('p', 'm', 10, 1)])
+  assert.equal(readSources(point)?.length, 1)
+  assert.equal(readSources({ ...point, sources: [] }), undefined)
+  const legacy: ChartPoint = { ...point }
+  delete (legacy as { sources?: ChartSource[] }).sources
+  assert.equal(readSources(legacy), undefined)
+})
+
+test('range-wide top four are chosen by the active metric, the rest is folded into other', () => {
+  const sources = [
+    makeSource('p1', 'vendor/m1', 50, 1),
+    makeSource('p2', 'vendor/m2', 40, 2),
+    makeSource('p3', 'vendor/m3', 30, 3),
+    makeSource('p4', 'vendor/m4', 20, 4),
+    makeSource('p5', 'vendor/m5', 10, 5),
+  ]
+  const point = makePoint(0, sources)
+  const plan = buildChartSourcePlan([point], 'tokens', 'Other')
+
+  assert.equal(plan.hasSources, true)
+  assert.deepEqual(plan.topKeys, sources.slice(0, 4).map(source => sourceKey(source.provider, source.model)))
+  assert.equal(plan.legend.length, 5)
+  assert.deepEqual(plan.legend.slice(0, 4).map(entry => entry.label), ['m1', 'm2', 'm3', 'm4'])
+  const otherLegend = plan.legend[4]!
+  assert.equal(otherLegend.kind, 'other')
+  assert.equal(otherLegend.label, 'Other')
+  assert.equal(otherLegend.value, 10)
+  assert.equal(otherLegend.colorSlot, 'other')
+
+  const bucket = plan.buckets[0]!
+  assert.equal(bucket.hasSources, true)
+  assert.equal(bucket.rows.length, 5)
+  assert.deepEqual(bucket.rows.map(row => row.model), ['vendor/m1', 'vendor/m2', 'vendor/m3', 'vendor/m4', 'vendor/m5'])
+  assert.equal(bucket.groups.length, 5)
+  assert.equal(bucket.groups[4]!.kind, 'other')
+  assert.equal(bucket.groups[4]!.value, 10)
+  assert.equal(bucket.groups[4]!.memberCount, 1)
+  assert.equal(bucket.groups.reduce((sum, group) => sum + group.value, 0), point.totalTokens)
+})
+
+test('top sources and folded other are computed per range, not per bucket', () => {
+  const a = makeSource('pa', 'm-a', 30, 1)
+  const b = makeSource('pb', 'm-b', 20, 1)
+  const c = makeSource('pc', 'm-c', 15, 1)
+  const d = makeSource('pd', 'm-d', 10, 1)
+  const e = makeSource('pe', 'm-e', 5, 1)
+  const points = [
+    makePoint(0, [a, e]),
+    makePoint(1, [b, c, d]),
+    makePoint(2, [a, b, c, d, e]),
+  ]
+  const plan = buildChartSourcePlan(points, 'tokens', 'Other')
+  assert.equal(plan.topKeys.length, 4)
+  assert.equal(plan.topKeys.includes(sourceKey('pe', 'm-e')), false)
+
+  // Bucket 0 contains one top source and the folded other source.
+  assert.deepEqual(plan.buckets[0]!.groups.map(group => group.kind), ['source', 'other'])
+  assert.equal(plan.buckets[0]!.groups[1]!.value, 5)
+  // Bucket 1 has three top sources and no other group.
+  assert.deepEqual(plan.buckets[1]!.groups.map(group => group.kind), ['source', 'source', 'source'])
+  // Bucket 2 shows the four top sources plus other.
+  assert.equal(plan.buckets[2]!.groups.length, 5)
+  assert.equal(plan.buckets[2]!.groups.reduce((sum, group) => sum + group.value, 0), 80)
+})
+
+test('same short model names across providers are qualified in the legend', () => {
+  const openai = makeSource('openai', 'acme/gpt-4o', 50, 1)
+  const azure = makeSource('azure', 'other/gpt-4o', 40, 1)
+  const unique = makeSource('anthropic', 'vendor/claude', 30, 1)
+  const plan = buildChartSourcePlan([makePoint(0, [openai, azure, unique])], 'tokens', 'Other')
+  const labels = plan.legend.map(entry => entry.label)
+  assert.equal(labels.length, 3)
+  assert.equal(new Set(labels).size, 3)
+  assert.ok(labels.includes('openai/gpt-4o'))
+  assert.ok(labels.includes('azure/gpt-4o'))
+  assert.ok(labels.includes('claude'))
+})
+
+test('source color slots are distinct, stable across buckets, and unchanged by metric when the top set is unchanged', () => {
+  const a = makeSource('pa', 'm-a', 100, 1)
+  const b = makeSource('pb', 'm-b', 80, 2)
+  const c = makeSource('pc', 'm-c', 60, 3)
+  const d = makeSource('pd', 'm-d', 40, 4)
+  const points = [makePoint(0, [a, b, c, d]), makePoint(1, [d, c, b, a])]
+  const tokenPlan = buildChartSourcePlan(points, 'tokens', 'Other')
+  const costPlan = buildChartSourcePlan(points, 'cost', 'Other')
+
+  const tokenSlots = new Map<string, unknown>()
+  for (const entry of tokenPlan.legend) tokenSlots.set(entry.key, entry.colorSlot)
+  assert.equal(new Set(tokenSlots.values()).size, 4)
+  for (const bucket of tokenPlan.buckets) {
+    for (const row of bucket.rows) {
+      assert.equal(row.colorSlot, tokenSlots.get(row.key))
+    }
+  }
+  const costSlots = new Map<string, unknown>()
+  for (const entry of costPlan.legend) costSlots.set(entry.key, entry.colorSlot)
+  assert.deepEqual(costSlots, tokenSlots)
+  // Cost rank is reversed, but slots stay keyed by the same stable mapping.
+  assert.deepEqual(
+    costPlan.legend.map(entry => entry.key),
+    [sourceKey('pd', 'm-d'), sourceKey('pc', 'm-c'), sourceKey('pb', 'm-b'), sourceKey('pa', 'm-a')],
+  )
+})
+
+test('cost metric ranks by cost, never inflates unknown prices, and keeps the four cost states visible', () => {
+  const cheapTokens = makeSource('pa', 'm-cheap-tokens', 1_000, 1, 'matched')
+  const expensiveTokens = makeSource('pb', 'm-expensive-tokens', 10, 5, 'reference')
+  const free = makeSource('pc', 'm-free', 100, 0, 'free')
+  const unknown = makeSource('pd', 'm-no-price', 500, 0, 'no-price')
+  const unmatched = makeSource('pe', 'm-unmatched', 400, 0, 'unmatched')
+  const point = makePoint(0, [cheapTokens, expensiveTokens, free, unknown, unmatched])
+
+  const tokenPlan = buildChartSourcePlan([point], 'tokens', 'Other')
+  assert.deepEqual(
+    tokenPlan.legend.slice(0, 4).map(entry => entry.model),
+    ['m-cheap-tokens', 'm-no-price', 'm-unmatched', 'm-free'],
+  )
+
+  const costPlan = buildChartSourcePlan([point], 'cost', 'Other')
+  assert.deepEqual(costPlan.legend[0]!.key, sourceKey('pb', 'm-expensive-tokens'))
+  assert.deepEqual(costPlan.legend[1]!.key, sourceKey('pa', 'm-cheap-tokens'))
+  // Only known prices contribute to the stacked cost; unknown/free rows stay at zero.
+  assert.equal(costPlan.legend.reduce((sum, entry) => sum + entry.value, 0), 6)
+  const bucket = costPlan.buckets[0]!
+  assert.equal(bucket.groups.reduce((sum, group) => sum + group.value, 0), 6)
+  assert.equal(bucket.rows.find(row => row.pricingStatus === 'free')!.value, 0)
+  assert.equal(bucket.rows.find(row => row.pricingStatus === 'no-price')!.value, 0)
+  assert.equal(bucket.rows.find(row => row.pricingStatus === 'unmatched')!.value, 0)
+
+  const byStatus = new Map(bucket.rows.map(row => [row.pricingStatus, row]))
+  assert.equal(sourceCostLabel(byStatus.get('free')!), '$0.00')
+  assert.equal(sourceCostLabel(byStatus.get('no-price')!), '—')
+  assert.equal(sourceCostLabel(byStatus.get('unmatched')!), '—')
+  assert.equal(sourceCostLabel(byStatus.get('reference')!), '$5.00')
+})
+
+test('sourceCostLabel marks a partially known other group by exposing only its known subtotal', () => {
+  const topA = makeSource('pa', 'm-top-a', 10, 2, 'matched')
+  const topB = makeSource('pb', 'm-top-b', 10, 0, 'free')
+  const topC = makeSource('pc', 'm-top-c', 9, 1, 'matched')
+  const topD = makeSource('pd', 'm-top-d', 8, 1, 'matched')
+  const foldedKnown = makeSource('pe', 'm-folded-known', 1, 1, 'matched')
+  const foldedUnknown = makeSource('pf', 'm-folded-unknown', 1, 0, 'unmatched')
+  const plan = buildChartSourcePlan(
+    [makePoint(0, [topA, topB, topC, topD, foldedKnown, foldedUnknown])],
+    'tokens',
+    'Other',
+  )
+  const other = plan.buckets[0]!.groups.find(group => group.kind === 'other')!
+  assert.equal(other.hasKnownCost, true)
+  assert.equal(other.hasUnknownCost, true)
+  assert.equal(other.knownCostUsd, 1)
+  assert.equal(sourceCostLabel(other), '$1.00')
+  assert.equal(other.memberCount, 2)
+})
+
+test('legacy points without sources produce no legend or bucket plan', () => {
+  const legacy: ChartPoint = {
+    bucketMs: 1_700_000_000_000,
+    inputTokens: 100,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    requests: 1,
+    totalTokens: 100,
+    costUsd: 1,
+  }
+  const plan = buildChartSourcePlan([legacy], 'tokens', 'Other')
+  assert.equal(plan.hasSources, false)
+  assert.deepEqual(plan.legend, [])
+  assert.deepEqual(plan.buckets[0], { hasSources: false, rows: [], groups: [] })
+})
+
+test('bucket coverage is derived from that bucket source rows, with legacy points omitting it', () => {
+  const known = makeSource('pa', 'm-known', 100, 2, 'matched')
+  const free = makeSource('pb', 'm-free', 100, 0, 'free')
+  const unknown = makeSource('pc', 'm-unknown', 100, 0, 'no-price')
+  const unmatched = makeSource('pd', 'm-unmatched', 100, 0, 'unmatched')
+  const plan = buildChartSourcePlan([
+    makePoint(0, [unknown, unmatched]),
+    makePoint(1, [known]),
+    makePoint(2, [free]),
+    makePoint(3, []),
+    makePoint(4, [known, unknown]),
+  ], 'cost', 'Other')
+
+  assert.equal(plan.buckets[0]!.coverage, 'none')
+  assert.equal(plan.buckets[1]!.coverage, 'full')
+  assert.equal(plan.buckets[2]!.coverage, 'full')
+  assert.equal(plan.buckets[3]!.coverage, 'empty')
+  assert.equal(plan.buckets[3]!.hasSources, false)
+  assert.equal(plan.buckets[4]!.coverage, 'partial')
+
+  const legacy: ChartPoint = {
+    bucketMs: 1_700_000_000_000,
+    inputTokens: 100,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    requests: 1,
+    totalTokens: 100,
+    costUsd: 1,
+  }
+  const legacyPlan = buildChartSourcePlan([legacy], 'cost', 'Other')
+  assert.equal('coverage' in legacyPlan.buckets[0]!, false)
+})
+
+test('tooltipLayout clamps its center and width to the real available container width', () => {
+  const narrow = tooltipLayout(50, 280)
+  assert.equal(narrow.maxWidth, 264)
+  assert.equal(narrow.x, 140)
+  assert.ok(narrow.x - narrow.maxWidth / 2 >= 8)
+  assert.ok(narrow.x + narrow.maxWidth / 2 <= 280 - 8)
+
+  const wideLeft = tooltipLayout(0, 720)
+  assert.equal(wideLeft.maxWidth, 280)
+  assert.equal(wideLeft.x, 148)
+  const wideRight = tooltipLayout(1_000, 720)
+  assert.equal(wideRight.x, 572)
+
+  const tiny = tooltipLayout(500, 100)
+  assert.equal(tiny.maxWidth, 84)
+  assert.equal(tiny.x, 50)
+})
+
+test('projectTooltipLayout projects the viewBox center into a 200px frame and keeps both edges inside', () => {
+  const layout = projectTooltipLayout(164, 280, 200)
+  assert.equal(layout.maxWidth, 184)
+  assert.equal(layout.x, 100)
+  assert.ok(layout.x - layout.maxWidth / 2 >= 8)
+  assert.ok(layout.x + layout.maxWidth / 2 <= 200 - 8)
+
+  // Both extreme viewBox centers collapse to the only valid center at 200px.
+  for (const viewCenter of [0, 64, 280, 400]) {
+    const clamped = projectTooltipLayout(viewCenter, 280, 200)
+    assert.equal(clamped.x, 100)
+    assert.ok(clamped.x - clamped.maxWidth / 2 >= 8)
+    assert.ok(clamped.x + clamped.maxWidth / 2 <= 200 - 8)
+  }
+
+  const narrower = projectTooltipLayout(164, 280, 150)
+  assert.equal(narrower.maxWidth, 134)
+  assert.equal(narrower.x, 75)
+  assert.ok(narrower.x - narrower.maxWidth / 2 >= 8)
+  assert.ok(narrower.x + narrower.maxWidth / 2 <= 150 - 8)
+})

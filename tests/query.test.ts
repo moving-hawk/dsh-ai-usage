@@ -2,7 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ModelMatcher } from '../src/host/matcher.ts'
 import { queryUsage } from '../src/host/query.ts'
-import type { HourBucket, PricingModelEntry, UsagePricingMeta } from '../src/shared/types.ts'
+import type {
+  HourBucket,
+  PricingModelEntry,
+  UsagePricingMeta,
+  UsageSeriesPoint,
+  UsageSource,
+} from '../src/shared/types.ts'
 
 const UTC = (year: number, month: number, day: number, hour = 0, minute = 0): number =>
   Date.UTC(year, month - 1, day, hour, minute)
@@ -465,4 +471,450 @@ test('invalid ranges are rejected', () => {
     granularity: 'hour',
     tzOffsetMinutes: 9999,
   }), RangeError)
+})
+
+function sourceCatalog(): PricingModelEntry[] {
+  return [
+    {
+      providerId: 'openai',
+      providerName: 'OpenAI',
+      modelId: 'gpt-4o',
+      name: 'GPT-4o',
+      cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, reasoning: 20 },
+    },
+    {
+      providerId: 'anthropic',
+      providerName: 'Anthropic',
+      modelId: 'claude-sonnet-4-20250514',
+      name: 'Claude Sonnet 4',
+      cost: { input: 3, output: 15 },
+    },
+    {
+      providerId: 'freeco',
+      providerName: 'FreeCo',
+      modelId: 'free-model',
+      name: 'Free Model',
+      cost: { input: 0, output: 0 },
+    },
+    {
+      providerId: 'priced-unknown',
+      providerName: 'Priced Unknown',
+      modelId: 'unknown-price-model',
+      name: 'Unknown price',
+    },
+  ]
+}
+
+function sourceBuckets(): HourBucket[] {
+  return [
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'openai',
+      model: 'gpt-4o',
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 500_000,
+      cacheWriteTokens: 200_000,
+      reasoningTokens: 400_000,
+      requests: 2,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'my-gateway',
+      model: 'claude-sonnet-4',
+      inputTokens: 500_000,
+      outputTokens: 100_000,
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'freeco',
+      model: 'free-model',
+      inputTokens: 10_000,
+      outputTokens: 5_000,
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'priced-unknown',
+      model: 'unknown-price-model',
+      inputTokens: 300,
+      outputTokens: 200,
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'mystery',
+      model: 'no-such-model',
+      inputTokens: 900,
+      outputTokens: 99,
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 2, 0),
+      provider: 'openai',
+      model: 'gpt-4o',
+      inputTokens: 2_000_000,
+      requests: 1,
+    }),
+  ]
+}
+
+function sumSources(sources: readonly UsageSource[] | undefined): {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  reasoningTokens: number
+  requests: number
+  totalTokens: number
+  costUsd: number
+} {
+  const totals = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    requests: 0,
+    totalTokens: 0,
+    costUsd: 0,
+  }
+  for (const source of sources ?? []) {
+    totals.inputTokens += source.inputTokens
+    totals.outputTokens += source.outputTokens
+    totals.cacheReadTokens += source.cacheReadTokens
+    totals.cacheWriteTokens += source.cacheWriteTokens
+    totals.reasoningTokens += source.reasoningTokens
+    totals.requests += source.requests
+    totals.totalTokens += source.totalTokens
+    totals.costUsd += source.costUsd
+  }
+  return totals
+}
+
+function assertPointReconciles(point: UsageSeriesPoint): void {
+  assert.ok(Array.isArray(point.sources), 'every series point carries a sources array')
+  const totals = sumSources(point.sources)
+  assert.equal(totals.inputTokens, point.inputTokens)
+  assert.equal(totals.outputTokens, point.outputTokens)
+  assert.equal(totals.cacheReadTokens, point.cacheReadTokens)
+  assert.equal(totals.cacheWriteTokens, point.cacheWriteTokens)
+  assert.equal(totals.reasoningTokens, point.reasoningTokens)
+  assert.equal(totals.requests, point.requests)
+  assert.equal(totals.totalTokens, point.totalTokens)
+  assertClose(totals.costUsd, point.costUsd)
+  for (const source of point.sources ?? []) {
+    assert.equal(
+      source.totalTokens,
+      source.inputTokens + source.outputTokens + source.cacheReadTokens + source.cacheWriteTokens,
+    )
+    assert.equal('sessionId' in source, false)
+    assert.equal('sessions' in source, false)
+    assert.deepEqual(
+      Object.keys(source).sort(),
+      [
+        'cacheReadTokens',
+        'cacheWriteTokens',
+        'costUsd',
+        'inputTokens',
+        'model',
+        'outputTokens',
+        'pricingStatus',
+        'provider',
+        'reasoningTokens',
+        'requests',
+        'totalTokens',
+      ],
+    )
+  }
+}
+
+test('series sources and summary costParts reconcile across days, sources, and granularity', () => {
+  const buckets = sourceBuckets()
+  const matcher = new ModelMatcher(sourceCatalog())
+  const base = {
+    startMs: UTC(2025, 1, 1, 0),
+    endMs: UTC(2025, 1, 3, 12),
+    tzOffsetMinutes: 0,
+  }
+  const daily = queryUsage(buckets, matcher, META, { ...base, granularity: 'day' })
+  const hourly = queryUsage(buckets, matcher, META, { ...base, granularity: 'hour' })
+
+  assert.equal(daily.series.length, 3)
+  assert.equal(daily.series[0]!.bucketMs, UTC(2025, 1, 1))
+  assert.equal(daily.series[1]!.bucketMs, UTC(2025, 1, 2))
+  assert.equal(daily.series[2]!.bucketMs, UTC(2025, 1, 3))
+  for (const point of daily.series) assertPointReconciles(point)
+  assert.deepEqual(daily.series[2]!.sources, [])
+  assert.equal(daily.series[2]!.totalTokens, 0)
+  assert.equal(daily.series[2]!.costUsd, 0)
+
+  // Day 1 carries all five raw provider/model sources in the same hour/day.
+  const day1Sources = daily.series[0]!.sources as UsageSource[]
+  assert.deepEqual(
+    day1Sources.map(source => source.provider),
+    ['openai', 'my-gateway', 'freeco', 'mystery', 'priced-unknown'],
+  )
+  const openaiSource = day1Sources.find(source => source.provider === 'openai')!
+  assert.equal(openaiSource.model, 'gpt-4o')
+  assert.equal(openaiSource.pricingStatus, 'matched')
+  assert.equal(openaiSource.requests, 2)
+  assert.equal(openaiSource.inputTokens, 1_000_000)
+  assert.equal(openaiSource.outputTokens, 1_000_000)
+  assert.equal(openaiSource.cacheReadTokens, 500_000)
+  assert.equal(openaiSource.cacheWriteTokens, 200_000)
+  assert.equal(openaiSource.reasoningTokens, 400_000)
+  assert.equal(openaiSource.totalTokens, 2_700_000)
+  assertClose(openaiSource.costUsd, 20.9)
+
+  const gatewaySource = day1Sources.find(source => source.provider === 'my-gateway')!
+  // Raw provider/model are preserved even when pricing comes from anthropic.
+  assert.equal(gatewaySource.model, 'claude-sonnet-4')
+  assert.equal(gatewaySource.pricingStatus, 'reference')
+  assertClose(gatewaySource.costUsd, 3)
+
+  const freeSource = day1Sources.find(source => source.provider === 'freeco')!
+  assert.equal(freeSource.pricingStatus, 'free')
+  assert.equal(freeSource.costUsd, 0)
+  assert.equal(freeSource.totalTokens, 15_000)
+
+  const noPriceSource = day1Sources.find(source => source.provider === 'priced-unknown')!
+  assert.equal(noPriceSource.pricingStatus, 'no-price')
+  assert.equal(noPriceSource.costUsd, 0)
+  assert.equal(noPriceSource.totalTokens, 500)
+
+  const unmatchedSource = day1Sources.find(source => source.provider === 'mystery')!
+  assert.equal(unmatchedSource.pricingStatus, 'unmatched')
+  assert.equal(unmatchedSource.costUsd, 0)
+  assert.equal(unmatchedSource.totalTokens, 999)
+
+  // Day 2 is sparse: only its own openai source is listed.
+  const day2Sources = daily.series[1]!.sources as UsageSource[]
+  assert.equal(day2Sources.length, 1)
+  assert.equal(day2Sources[0]!.provider, 'openai')
+  assert.equal(day2Sources[0]!.model, 'gpt-4o')
+  assert.equal(day2Sources[0]!.inputTokens, 2_000_000)
+  assert.equal(day2Sources[0]!.pricingStatus, 'matched')
+  assertClose(day2Sources[0]!.costUsd, 6)
+
+  // Summary totals and USD cost parts.
+  const summary = daily.summary
+  assert.equal(summary.inputTokens, 3_511_200)
+  assert.equal(summary.outputTokens, 1_105_299)
+  assert.equal(summary.cacheReadTokens, 500_000)
+  assert.equal(summary.cacheWriteTokens, 200_000)
+  assert.equal(summary.reasoningTokens, 400_000)
+  assert.equal(summary.requests, 7)
+  assert.equal(summary.totalTokens, 5_316_499)
+  assertClose(summary.costUsd, 29.9)
+  assert.ok(summary.costParts !== undefined)
+  assert.deepEqual(Object.keys(summary.costParts).sort(), ['cacheRead', 'cacheWrite', 'input', 'output'])
+  assertClose(summary.costParts.input, 10.5)
+  assertClose(summary.costParts.output, 18.5) // includes reasoning (8 on openai) + gateway output
+  assertClose(summary.costParts.cacheRead, 0.15)
+  assertClose(summary.costParts.cacheWrite, 0.75)
+  assertClose(
+    summary.costParts.input + summary.costParts.output + summary.costParts.cacheRead + summary.costParts.cacheWrite,
+    summary.costUsd,
+  )
+  const summaryFromSources = sumSources(hourly.series.flatMap(point => point.sources ?? []))
+  assert.equal(summaryFromSources.inputTokens, summary.inputTokens)
+  assert.equal(summaryFromSources.outputTokens, summary.outputTokens)
+  assert.equal(summaryFromSources.cacheReadTokens, summary.cacheReadTokens)
+  assert.equal(summaryFromSources.cacheWriteTokens, summary.cacheWriteTokens)
+  assert.equal(summaryFromSources.reasoningTokens, summary.reasoningTokens)
+  assert.equal(summaryFromSources.requests, summary.requests)
+  assert.equal(summaryFromSources.totalTokens, summary.totalTokens)
+  assertClose(summaryFromSources.costUsd, summary.costUsd)
+
+  // Switching granularity changes grouping only, never totals or cost parts.
+  assert.deepEqual(hourly.summary, daily.summary)
+  for (const point of hourly.series) assertPointReconciles(point)
+  assert.equal(
+    hourly.series.reduce((sum, point) => sum + point.totalTokens, 0),
+    summary.totalTokens,
+  )
+  assertClose(hourly.series.reduce((sum, point) => sum + point.costUsd, 0), summary.costUsd)
+  assert.deepEqual(
+    hourly.series.find(point => point.bucketMs === UTC(2025, 1, 1, 15))?.sources,
+    [],
+  )
+})
+
+test('provider/model filters narrow sources and costParts while keeping range filter options', () => {
+  const buckets = sourceBuckets()
+  const matcher = new ModelMatcher(sourceCatalog())
+  const base = {
+    startMs: UTC(2025, 1, 1, 0),
+    endMs: UTC(2025, 1, 3, 12),
+    granularity: 'day' as const,
+    tzOffsetMinutes: 0,
+  }
+
+  const openai = queryUsage(buckets, matcher, META, { ...base, provider: 'openai' })
+  assert.deepEqual(openai.filters.providers, ['freeco', 'my-gateway', 'mystery', 'openai', 'priced-unknown'])
+  for (const point of openai.series) {
+    assertPointReconciles(point)
+    for (const source of point.sources ?? []) {
+      assert.equal(source.provider, 'openai')
+      assert.equal(source.model, 'gpt-4o')
+    }
+  }
+  assert.equal(openai.summary.inputTokens, 3_000_000)
+  assert.equal(openai.summary.outputTokens, 1_000_000)
+  assert.equal(openai.summary.cacheReadTokens, 500_000)
+  assert.equal(openai.summary.cacheWriteTokens, 200_000)
+  assert.equal(openai.summary.reasoningTokens, 400_000)
+  assert.equal(openai.summary.requests, 3)
+  assert.equal(openai.summary.totalTokens, 4_700_000)
+  assertClose(openai.summary.costUsd, 26.9)
+  assertClose(openai.summary.costParts!.input, 9)
+  assertClose(openai.summary.costParts!.output, 17)
+  assertClose(openai.summary.costParts!.cacheRead, 0.15)
+  assertClose(openai.summary.costParts!.cacheWrite, 0.75)
+  assert.equal(openai.breakdown.length, 1)
+  assert.equal(openai.breakdown[0]!.provider, 'openai')
+
+  const gateway = queryUsage(buckets, matcher, META, { ...base, model: 'claude-sonnet-4' })
+  for (const point of gateway.series) assertPointReconciles(point)
+  const gatewaySources = gateway.series.flatMap(point => point.sources ?? [])
+  assert.equal(gatewaySources.length, 1)
+  assert.equal(gatewaySources[0]!.provider, 'my-gateway')
+  assert.equal(gatewaySources[0]!.model, 'claude-sonnet-4')
+  assert.equal(gatewaySources[0]!.pricingStatus, 'reference')
+  assertClose(gatewaySources[0]!.costUsd, 3)
+  assert.equal(gateway.summary.totalTokens, 600_000)
+  assertClose(gateway.summary.costUsd, 3)
+  assertClose(gateway.summary.costParts!.input, 1.5)
+  assertClose(gateway.summary.costParts!.output, 1.5)
+  assert.equal(gateway.summary.costParts!.cacheRead, 0)
+  assert.equal(gateway.summary.costParts!.cacheWrite, 0)
+  // Filter options still describe the whole range.
+  assert.deepEqual(gateway.filters.models, [
+    'claude-sonnet-4',
+    'free-model',
+    'gpt-4o',
+    'no-such-model',
+    'unknown-price-model',
+  ])
+})
+
+test('cache-only, reasoning-only, and zero-usage rates stay non-free in sources and breakdown', () => {
+  const catalog: PricingModelEntry[] = [
+    {
+      providerId: 'write-only',
+      providerName: 'Write Only',
+      modelId: 'write-model',
+      name: 'Write',
+      cost: { input: 0, output: 0, cacheWrite: 2 },
+    },
+    {
+      providerId: 'read-only',
+      providerName: 'Read Only',
+      modelId: 'read-model',
+      name: 'Read',
+      cost: { input: 0, output: 0, cacheRead: 1.5 },
+    },
+    {
+      providerId: 'reason-only',
+      providerName: 'Reason Only',
+      modelId: 'reason-model',
+      name: 'Reason',
+      cost: { input: 0, output: 0, reasoning: 4 },
+    },
+    {
+      providerId: 'zero-usage',
+      providerName: 'Zero Usage',
+      modelId: 'zero-model',
+      name: 'Zero',
+      cost: { input: 0, output: 0, cacheWrite: 2 },
+    },
+    {
+      providerId: 'all-free',
+      providerName: 'All Free',
+      modelId: 'free-model',
+      name: 'Free',
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+    },
+  ]
+  const buckets = [
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'write-only',
+      model: 'write-model',
+      cacheWriteTokens: 1_000_000,
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'read-only',
+      model: 'read-model',
+      cacheReadTokens: 1_000_000,
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'reason-only',
+      model: 'reason-model',
+      outputTokens: 250_000,
+      reasoningTokens: 250_000,
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'zero-usage',
+      model: 'zero-model',
+      requests: 1,
+    }),
+    bucket({
+      hourEpochMs: UTC(2025, 1, 1, 10),
+      provider: 'all-free',
+      model: 'free-model',
+      inputTokens: 100,
+      requests: 1,
+    }),
+  ]
+  const result = queryUsage(buckets, new ModelMatcher(catalog), META, {
+    startMs: UTC(2025, 1, 1, 9),
+    endMs: UTC(2025, 1, 1, 12),
+    granularity: 'hour',
+    tzOffsetMinutes: 0,
+  })
+
+  const rowsByProvider = new Map(result.breakdown.map(row => [row.provider, row]))
+  const expectedRows: ReadonlyArray<readonly [string, string, number]> = [
+    ['write-only', 'matched', 2],
+    ['read-only', 'matched', 1.5],
+    ['reason-only', 'matched', 1],
+    ['zero-usage', 'matched', 0],
+    ['all-free', 'free', 0],
+  ]
+  for (const [provider, status, cost] of expectedRows) {
+    const row = rowsByProvider.get(provider)
+    assert.equal(row?.pricingStatus, status, `${provider} breakdown status`)
+    assertClose(row?.costUsd ?? Number.NaN, cost)
+  }
+
+  const point = result.series.find(item => item.bucketMs === UTC(2025, 1, 1, 10))!
+  assertPointReconciles(point)
+  const sourcesByProvider = new Map((point.sources ?? []).map(source => [source.provider, source]))
+  for (const [provider, status, cost] of expectedRows) {
+    const source = sourcesByProvider.get(provider)
+    assert.equal(source?.pricingStatus, status, `${provider} source status`)
+    assertClose(source?.costUsd ?? Number.NaN, cost)
+  }
+  assert.equal(sourcesByProvider.get('write-only')?.totalTokens, 1_000_000)
+  assert.equal(sourcesByProvider.get('read-only')?.totalTokens, 1_000_000)
+  assert.equal(sourcesByProvider.get('reason-only')?.totalTokens, 250_000)
+  assert.equal(sourcesByProvider.get('zero-usage')?.requests, 1)
+  assert.equal(sourcesByProvider.get('zero-usage')?.totalTokens, 0)
+  assert.equal(sourcesByProvider.get('all-free')?.totalTokens, 100)
+
+  assertClose(result.summary.costUsd, 4.5)
+  assert.ok(result.summary.costParts !== undefined)
+  assertClose(result.summary.costParts.input, 0)
+  assertClose(result.summary.costParts.output, 1)
+  assertClose(result.summary.costParts.cacheRead, 1.5)
+  assertClose(result.summary.costParts.cacheWrite, 2)
 })

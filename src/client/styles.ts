@@ -7,6 +7,8 @@
  * `installStyles()` and removed by the disposer when the plugin unloads.
  */
 
+import { CHART_CSS } from './chart-styles.ts'
+
 const MONO_FONT = 'var(--dsw-font-mono, var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace))'
 
 export const USAGE_PAGE_CSS = `
@@ -41,7 +43,6 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-heading {
-  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -49,7 +50,6 @@ export const USAGE_PAGE_CSS = `
   gap: 12px;
   padding-top: 20px;
   margin-bottom: 16px;
-  container-type: inline-size;
 }
 
 .dsh-ai-usage-heading h1 {
@@ -66,70 +66,6 @@ export const USAGE_PAGE_CSS = `
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-
-.dsh-ai-usage-pricingDetails {
-  position: relative;
-  flex: none;
-}
-
-.dsh-ai-usage-pricingSummary {
-  box-sizing: border-box;
-  height: 32px;
-  padding: 0 8px 0 4px;
-  border-radius: var(--dsw-radius-md);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  line-height: 32px;
-  white-space: nowrap;
-  list-style-position: inside;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-pricingSummary:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-.dsh-ai-usage-pricingDetails[open] .dsh-ai-usage-pricingSummary {
-  color: var(--dsw-alias-label-primary);
-}
-
-.dsh-ai-usage-pricingPanel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  box-sizing: border-box;
-  min-width: 210px;
-  max-width: min(260px, calc(100vw - 40px));
-  padding: 10px 12px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.dsh-ai-usage-pricingPanel p {
-  margin: 0;
-}
-
-.dsh-ai-usage-pricingMeta {
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.dsh-ai-usage-pricingPanel .dsh-ai-usage-button {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
 }
 
 .dsh-ai-usage-button {
@@ -169,9 +105,7 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-button:focus-visible,
 .dsh-ai-usage-chip:focus-visible,
 .dsh-ai-usage-input:focus-visible,
-.dsh-ai-usage-select:focus-visible,
-.dsh-ai-usage-pricingSummary:focus-visible,
-.dsh-ai-usage-detailsSummary:focus-visible {
+.dsh-ai-usage-select:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
@@ -333,6 +267,7 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   flex-direction: column;
   gap: 14px;
+  container-type: inline-size;
 }
 
 .dsh-ai-usage-loading {
@@ -355,104 +290,151 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-stat {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
   box-sizing: border-box;
   min-width: 0;
-  padding: 10px 14px;
+  margin: 0;
+  padding: 8px 10px 9px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
 }
 
 .dsh-ai-usage-stat + .dsh-ai-usage-stat {
   border-left: 0.5px solid var(--dsw-alias-border-l4);
 }
 
-.dsh-ai-usage-statLabel {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
+@media (hover: hover) {
+  .dsh-ai-usage-stat:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
-.dsh-ai-usage-statValueRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  min-width: 0;
-  margin-top: 2px;
+.dsh-ai-usage-stat.dsh-ai-usage-statActive {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.dsh-ai-usage-stat:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.dsh-ai-usage-statLabel {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-statValue {
+  max-width: 100%;
+  margin-top: 2px;
+  overflow: hidden;
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 500;
-  line-height: 24px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-statNote {
+  margin-top: 1px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10.5px;
+  line-height: 14px;
+}
+
+.dsh-ai-usage-summaryExpansion {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 9px 12px 10px;
+  border-top: 0.5px solid var(--dsw-alias-border-l4);
+}
+
+.dsh-ai-usage-expansionGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin: 0;
+}
+
+.dsh-ai-usage-expansionItem {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-expansionItem dt {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-expansionItem dd {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT};
+  font-size: 13px;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-statNote {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
+.dsh-ai-usage-expansionList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
 }
 
-.dsh-ai-usage-statDetails {
-  margin-top: 2px;
-}
-
-.dsh-ai-usage-detailsSummary {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11.5px;
-  line-height: 18px;
-  list-style-position: inside;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-detailsSummary:hover {
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-.dsh-ai-usage-statDetails[open] .dsh-ai-usage-detailsSummary {
-  color: var(--dsw-alias-label-primary);
-}
-
-.dsh-ai-usage-split {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 8px;
-  margin: 6px 0 0;
-}
-
-.dsh-ai-usage-splitItem {
+.dsh-ai-usage-expansionRow {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
+  gap: 12px;
   min-width: 0;
-  font-size: 11px;
-  line-height: 16px;
 }
 
-.dsh-ai-usage-splitItem dt {
-  color: var(--dsw-alias-label-tertiary);
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-splitItem dd {
-  margin: 0;
+.dsh-ai-usage-expansionRow dt {
+  min-width: 0;
   color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.dsh-ai-usage-expansionRow dd {
+  flex: none;
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
+  font-size: 12px;
+  line-height: 17px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-statMeta {
-  margin: 4px 0 0;
+.dsh-ai-usage-expansionNote {
+  margin: 0;
   color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 11.5px;
+  line-height: 17px;
 }
 
 .dsh-ai-usage-panel {
@@ -720,6 +702,30 @@ export const USAGE_PAGE_CSS = `
     display: none;
   }
 
+  .dsh-ai-usage-stat {
+    padding: 7px 8px 8px;
+  }
+
+  .dsh-ai-usage-statLabel {
+    font-size: 11px;
+    line-height: 15px;
+  }
+
+  .dsh-ai-usage-statValue {
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .dsh-ai-usage-summaryExpansion {
+    padding: 8px 10px 9px;
+  }
+
+  .dsh-ai-usage-expansionGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 480px) {
   .dsh-ai-usage-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -735,46 +741,8 @@ export const USAGE_PAGE_CSS = `
   .dsh-ai-usage-stat:nth-child(n + 3) {
     border-top: 0.5px solid var(--dsw-alias-border-l4);
   }
-
-  .dsh-ai-usage-actions {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .dsh-ai-usage-pricingDetails {
-    position: static;
-  }
-
-  .dsh-ai-usage-pricingPanel {
-    top: calc(100% + 6px);
-    left: 0;
-    right: 0;
-    width: auto;
-    min-width: 0;
-    max-width: none;
-  }
 }
-
-@container (max-width: 480px) {
-  .dsh-ai-usage-actions {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .dsh-ai-usage-pricingDetails {
-    position: static;
-  }
-
-  .dsh-ai-usage-pricingPanel {
-    top: calc(100% + 6px);
-    left: 0;
-    right: 0;
-    width: auto;
-    min-width: 0;
-    max-width: none;
-  }
-}
-`
+${CHART_CSS}`
 
 const STYLE_ATTR = 'data-dsh-ai-usage'
 

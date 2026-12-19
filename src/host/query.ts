@@ -8,18 +8,21 @@
 import type {
   HourBucket,
   MatchResult,
+  PricingStatus,
   PricingModelEntry,
   TokenCounts,
   UsageBreakdownRow,
+  UsageCostParts,
   UsageFilterOptions,
   UsageGranularity,
   UsagePricingMeta,
   UsageQueryParams,
   UsageQueryResult,
   UsageSeriesPoint,
+  UsageSource,
   UsageSummary,
 } from '../shared/types.ts'
-import { calculateTokenCost } from './calculator.ts'
+import { calculateTokenCostBreakdown } from './calculator.ts'
 import type { ModelMatcher } from './matcher.ts'
 
 const HOUR_MS = 3_600_000
@@ -107,6 +110,13 @@ interface BreakdownAccumulator extends TokenCounts {
   matchedModelId?: string
 }
 
+interface SourceAccumulator extends TokenCounts {
+  provider: string
+  model: string
+  costUsd: number
+  pricingStatus: PricingStatus
+}
+
 function matchKey(provider: string, model: string): string {
   return `${provider}\u0000${model}`
 }
@@ -114,6 +124,27 @@ function matchKey(provider: string, model: string): string {
 function matchedOf(entry: PricingModelEntry | undefined): { matchedProviderId?: string; matchedModelId?: string } {
   if (entry === undefined) return {}
   return { matchedProviderId: entry.providerId, matchedModelId: entry.modelId }
+}
+
+function compareAggregatedRows(
+  left: { provider: string; model: string; costUsd: number; totalTokens: number },
+  right: { provider: string; model: string; costUsd: number; totalTokens: number },
+): number {
+  if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd
+  if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens
+  if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1
+  return left.model < right.model ? -1 : left.model > right.model ? 1 : 0
+}
+
+/** Whether a bucket contributes anything worth listing as a point source. */
+function hasSourceContribution(bucket: HourBucket, costUsd: number): boolean {
+  return bucket.requests > 0
+    || bucket.inputTokens !== 0
+    || bucket.outputTokens !== 0
+    || bucket.cacheReadTokens !== 0
+    || bucket.cacheWriteTokens !== 0
+    || bucket.reasoningTokens !== 0
+    || costUsd !== 0
 }
 
 /**
@@ -193,12 +224,16 @@ export function queryUsage(
       ...emptyCounts(),
       totalTokens: 0,
       costUsd: 0,
+      sources: [],
     })
   }
 
   const breakdown = new Map<string, BreakdownAccumulator>()
+  // Sparse per-point source maps, keyed by index and raw provider/model.
+  const sourceMaps = new Map<number, Map<string, SourceAccumulator>>()
   const summaryCounts = emptyCounts()
   let summaryCost = 0
+  const summaryCostParts: UsageCostParts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   const matchCache = new Map<string, MatchResult>()
 
   for (const { bucket, period } of rangeBuckets) {
@@ -211,12 +246,32 @@ export function queryUsage(
       match = matcher.match(bucket.provider, bucket.model)
       matchCache.set(key, match)
     }
-    const { costUsd, pricingStatus } = calculateTokenCost(bucket, match)
+    const { costUsd, pricingStatus, costParts } = calculateTokenCostBreakdown(bucket, match)
 
     const seriesIndex = Math.floor((period - startPeriod) / periodMs)
     const point = series[seriesIndex] as UsageSeriesPoint
     addCounts(point, bucket)
     point.costUsd += costUsd
+    if (hasSourceContribution(bucket, costUsd)) {
+      let sources = sourceMaps.get(seriesIndex)
+      if (sources === undefined) {
+        sources = new Map<string, SourceAccumulator>()
+        sourceMaps.set(seriesIndex, sources)
+      }
+      let source = sources.get(key)
+      if (source === undefined) {
+        source = {
+          provider: bucket.provider,
+          model: bucket.model,
+          ...emptyCounts(),
+          costUsd: 0,
+          pricingStatus,
+        }
+        sources.set(key, source)
+      }
+      addCounts(source, bucket)
+      source.costUsd += costUsd
+    }
 
     let row = breakdown.get(key)
     if (row === undefined) {
@@ -237,10 +292,24 @@ export function queryUsage(
 
     addCounts(summaryCounts, bucket)
     summaryCost += costUsd
+    summaryCostParts.input += costParts.input
+    summaryCostParts.output += costParts.output
+    summaryCostParts.cacheRead += costParts.cacheRead
+    summaryCostParts.cacheWrite += costParts.cacheWrite
   }
 
-  for (const point of series) {
+  for (let index = 0; index < series.length; index += 1) {
+    const point = series[index] as UsageSeriesPoint
     point.totalTokens = totalTokensOf(point)
+    const sources = sourceMaps.get(index)
+    if (sources === undefined) {
+      point.sources = []
+      continue
+    }
+    const rows: UsageSource[] = [...sources.values()]
+      .map(source => ({ ...source, totalTokens: totalTokensOf(source) }))
+      .sort(compareAggregatedRows)
+    point.sources = rows
   }
 
   const breakdownRows: UsageBreakdownRow[] = [...breakdown.values()]
@@ -248,12 +317,7 @@ export function queryUsage(
       ...row,
       totalTokens: totalTokensOf(row),
     }))
-    .sort((left, right) => {
-      if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd
-      if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens
-      if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1
-      return left.model < right.model ? -1 : left.model > right.model ? 1 : 0
-    })
+    .sort(compareAggregatedRows)
 
   const promptTokens = summaryCounts.inputTokens + summaryCounts.cacheReadTokens + summaryCounts.cacheWriteTokens
   const summary: UsageSummary = {
@@ -261,6 +325,7 @@ export function queryUsage(
     totalTokens: totalTokensOf(summaryCounts),
     costUsd: summaryCost,
     cacheHitRate: promptTokens > 0 ? summaryCounts.cacheReadTokens / promptTokens : 0,
+    costParts: summaryCostParts,
   }
 
   return {

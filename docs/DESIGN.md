@@ -138,6 +138,8 @@ Client 通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 调�
 | `pricing.refresh` | `{ force?: boolean }` | `{ ok, modelCount, fetchedAt, fromCache }` | 手动触发刷新 `models.dev/api.json`（带 `If-None-Match`） |
 | `indexer.status` | `{}` | `{ ready, scannedSessions, bucketCount, lastEventAt }` | 获取账本索引状态 |
 
+`series[].sources` 仅返回该时段实际出现的 Provider 与模型组合，包含计数、总 Token、金额和报价状态，不返回会话标识。每柱来源之和须与时段总计一致。`summary.costParts` 按 input、output、cacheRead、cacheWrite 分拆已知金额，推理费用归入输出。旧版无字段时仅显示能从现有数据核实的内容。
+
 ---
 
 ## 6. Client UI 设计
@@ -146,10 +148,10 @@ Client 通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 调�
   - `sidebar.panellist`：`{ id: 'ai-usage', order: 20, label: () => t('nav.title') }`
   - `main`：`{ key: 'ai-usage' }`
 - **页面结构**（参考 `@deepseek-ai/dsh-client-ui-schedule` 与 `@deepseek-ai/dsh-client-ui-plugin-manager` 的留白、标题栏与卡片层级）：
-  1. **顶部栏**：仅放标题、价格表入口和刷新数据按钮。价格更新时间、模型数和更新操作收进价格表详情。
+  1. **顶部栏**：仅放标题、「更新价格」和「刷新数据」。单击直接更新价格，不弹面板；更新中禁止重复触发，成功短暂显示「已更新」，失败可重试。更新时间和模型数仅作辅助提示。
   2. **筛选栏**：快捷时间区间（近 24 小时 / 近 7 天 / 近 30 天 / 自定义起止日期）+ 粒度切换（按小时 / 按天）+ Provider 下拉 + Model 下拉。
-  3. **摘要条**：总 Token、预估费用（USD）、请求次数、缓存命中率共用一个容器，窄屏两列。按需展开 Token 拆分与命中率计算明细。无报价和部分报价提示始终可见。
-  4. **柱状图**：以 Token / 费用切换代替单独的标题。原生 React + SVG，每小时或每天一根柱，统一从零基线起绘，零值留空。悬停、触摸或键盘聚焦时显示该时段明细。
+  3. **摘要条**：Token、费用、请求、命中率整格可点。共用一个展开区，再点收起。标签在上、数值在下；Token 和费用按输入、输出、缓存读写拆分，请求按 Provider 汇总，命中率展示命中、未命中和总输入。无报价和部分报价提示始终可见。
+  4. **柱状图**：Token / $ 切换。按时段堆叠 Provider 与模型组合，当前指标全区间前四名独立着色，其余合并，不随单柱重排颜色。点击查看该时段完整来源，包含「其他」中的各项。零值不虚增，未知金额不当成免费。支持触摸和键盘操作。
   5. **Provider / Model 明细表**：展示每个 `(provider, model)` 的请求数、输入/输出/缓存 Token、预估费用、以及匹配状态徽标（已匹配 / 参考官方价 / 免费 / 无价格 / 未匹配）。
 - **主题与多语言**：
   - 全部样式加 `.dsh-ai-usage-*` 前缀，使用 `--dsw-*` CSS 变量适配浅色/深色主题。

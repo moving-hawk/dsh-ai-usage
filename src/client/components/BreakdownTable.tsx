@@ -29,6 +29,27 @@ const STATUS_TONES: Record<PricingStatus, string> = {
   unmatched: 'error',
 }
 
+interface ColHeaderProps {
+  /** Concise visible label. */
+  short: string
+  /** Full accessible/tooltip meaning. */
+  full: string
+  numeric?: boolean
+}
+
+function colHeader({ short, full, numeric = false }: ColHeaderProps) {
+  return (
+    <th
+      scope="col"
+      className={numeric ? 'dsh-ai-usage-num' : undefined}
+      title={full}
+      aria-label={full}
+    >
+      {short}
+    </th>
+  )
+}
+
 /**
  * Render the provider/model breakdown panel.
  * @param props - aggregated rows and translator.
@@ -49,14 +70,14 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
               <table className="dsh-ai-usage-table">
                 <thead>
                   <tr>
-                    <th scope="col">{t('table.provider')}</th>
-                    <th scope="col">{t('table.model')}</th>
-                    <th scope="col" className="dsh-ai-usage-num">{t('table.requests')}</th>
-                    <th scope="col" className="dsh-ai-usage-num">{t('table.inputTokens')}</th>
-                    <th scope="col" className="dsh-ai-usage-num">{t('table.outputTokens')}</th>
-                    <th scope="col" className="dsh-ai-usage-num">{t('table.cacheTokens')}</th>
-                    <th scope="col" className="dsh-ai-usage-num">{t('table.cost')}</th>
-                    <th scope="col">{t('table.status')}</th>
+                    {colHeader({ short: t('table.provider'), full: t('table.provider') })}
+                    {colHeader({ short: t('table.model'), full: t('table.model') })}
+                    {colHeader({ short: t('table.short.requests'), full: t('table.requests'), numeric: true })}
+                    {colHeader({ short: t('table.short.input'), full: t('table.inputTokens'), numeric: true })}
+                    {colHeader({ short: t('table.short.output'), full: t('table.outputTokens'), numeric: true })}
+                    {colHeader({ short: t('table.short.cache'), full: t('table.cacheTokens'), numeric: true })}
+                    {colHeader({ short: t('table.short.cost'), full: t('table.cost'), numeric: true })}
+                    {colHeader({ short: t('table.short.status'), full: t('table.status') })}
                   </tr>
                 </thead>
                 <tbody>

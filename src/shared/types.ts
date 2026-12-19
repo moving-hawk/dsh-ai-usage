@@ -115,12 +115,35 @@ export interface UsageQueryParams {
   model?: string
 }
 
+/** One raw `(provider, model)` source contributing to a series point. */
+export interface UsageSource extends TokenCounts {
+  provider: string
+  model: string
+  totalTokens: number
+  costUsd: number
+  pricingStatus: PricingStatus
+}
+
+/** USD cost split by token category; `output` includes reasoning billing. */
+export interface UsageCostParts {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+}
+
 /** One time-series point; empty periods are emitted with zero counts and cost. */
 export interface UsageSeriesPoint extends TokenCounts {
   /** Start of the local hour/day period in epoch milliseconds. */
   bucketMs: number
   totalTokens: number
   costUsd: number
+  /**
+   * Raw provider/model sources contributing to this point (sparse: only
+   * sources with recorded activity; empty points carry `[]`). New query
+   * results always include this field; it never contains session details.
+   */
+  sources?: UsageSource[]
 }
 
 /** One aggregated `(provider, model)` breakdown row. */
@@ -144,6 +167,12 @@ export interface UsageSummary extends TokenCounts {
   costUsd: number
   /** cacheRead / (input + cacheRead + cacheWrite), 0 when no prompt tokens exist. */
   cacheHitRate: number
+  /**
+   * USD cost split into input/output/cacheRead/cacheWrite parts; `output`
+   * includes reasoning and unknown pricing contributes 0. New query results
+   * always include this field.
+   */
+  costParts?: UsageCostParts
 }
 
 /** Filter choices available in the queried time range (before provider/model filtering). */

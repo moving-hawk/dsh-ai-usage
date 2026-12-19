@@ -6574,7 +6574,7 @@ function safeCount(value) {
 	return value;
 }
 /**
-* Estimate the USD cost of one token-count aggregate under a match result.
+* Shared pricing implementation behind both public calculators.
 *
 * Rules (docs/DESIGN.md §4.2):
 * - no match or an entry without `cost` yields `0` with `unmatched` / `no-price`;
@@ -6584,17 +6584,25 @@ function safeCount(value) {
 *   folded into the normal output price.
 * @param counts - token counts to price.
 * @param match - match result from the current pricing catalog.
-* @returns estimated USD cost and the pricing status for UI badges.
+* @returns total cost, status, and per-category USD cost parts.
 */
-function calculateTokenCost(counts, match) {
+function computeTokenCost(counts, match) {
+	const zeroParts = () => ({
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0
+	});
 	if (match === null || match === void 0 || match.matchType === "unmatched" || match.entry === void 0) return {
 		costUsd: 0,
-		pricingStatus: "unmatched"
+		pricingStatus: "unmatched",
+		costParts: zeroParts()
 	};
 	const cost = match.entry.cost;
 	if (cost === void 0) return {
 		costUsd: 0,
-		pricingStatus: "no-price"
+		pricingStatus: "no-price",
+		costParts: zeroParts()
 	};
 	const costInput = safeCount(cost.input);
 	const costOutput = safeCount(cost.output);
@@ -6614,8 +6622,24 @@ function calculateTokenCost(counts, match) {
 	else outputCost = outputTokens * costOutput / MILLION;
 	return {
 		costUsd: inputCost + cacheReadCost + cacheWriteCost + outputCost,
-		pricingStatus: costInput === 0 && costOutput === 0 ? "free" : match.isReferencePrice || match.matchType === "canonical" || match.matchType === "keyword" ? "reference" : "matched"
+		pricingStatus: costInput === 0 && costOutput === 0 && costCacheRead === 0 && costCacheWrite === 0 && (costReasoning === void 0 || costReasoning === 0) ? "free" : match.isReferencePrice || match.matchType === "canonical" || match.matchType === "keyword" ? "reference" : "matched",
+		costParts: {
+			input: inputCost,
+			output: outputCost,
+			cacheRead: cacheReadCost,
+			cacheWrite: cacheWriteCost
+		}
 	};
+}
+/**
+* Same cost calculation as {@link calculateTokenCost}, additionally exposing
+* the USD parts that sum to the total. `output` includes reasoning billing.
+* @param counts - token counts to price.
+* @param match - match result from the current pricing catalog.
+* @returns total cost, status, and USD cost parts.
+*/
+function calculateTokenCostBreakdown(counts, match) {
+	return computeTokenCost(counts, match);
 }
 
 // src/host/query.ts
@@ -6678,6 +6702,16 @@ function matchedOf(entry) {
 		matchedModelId: entry.modelId
 	};
 }
+function compareAggregatedRows(left, right) {
+	if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd;
+	if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens;
+	if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
+	return left.model < right.model ? -1 : left.model > right.model ? 1 : 0;
+}
+/** Whether a bucket contributes anything worth listing as a point source. */
+function hasSourceContribution(bucket, costUsd) {
+	return bucket.requests > 0 || bucket.inputTokens !== 0 || bucket.outputTokens !== 0 || bucket.cacheReadTokens !== 0 || bucket.cacheWriteTokens !== 0 || bucket.reasoningTokens !== 0 || costUsd !== 0;
+}
 /**
 * Aggregate buckets into summary totals, a zero-filled time series, and a
 * provider/model breakdown.
@@ -6737,11 +6771,19 @@ function queryUsage(buckets, matcher, pricingMeta, params) {
 		bucketMs: startPeriod + index * periodMs,
 		...emptyCounts(),
 		totalTokens: 0,
-		costUsd: 0
+		costUsd: 0,
+		sources: []
 	});
 	const breakdown = /* @__PURE__ */ new Map();
+	const sourceMaps = /* @__PURE__ */ new Map();
 	const summaryCounts = emptyCounts();
 	let summaryCost = 0;
+	const summaryCostParts = {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0
+	};
 	const matchCache = /* @__PURE__ */ new Map();
 	for (const { bucket, period } of rangeBuckets) {
 		if (providerFilter !== void 0 && bucket.provider !== providerFilter) continue;
@@ -6752,10 +6794,31 @@ function queryUsage(buckets, matcher, pricingMeta, params) {
 			match = matcher.match(bucket.provider, bucket.model);
 			matchCache.set(key, match);
 		}
-		const { costUsd, pricingStatus } = calculateTokenCost(bucket, match);
-		const point = series[Math.floor((period - startPeriod) / periodMs)];
+		const { costUsd, pricingStatus, costParts } = calculateTokenCostBreakdown(bucket, match);
+		const seriesIndex = Math.floor((period - startPeriod) / periodMs);
+		const point = series[seriesIndex];
 		addCounts(point, bucket);
 		point.costUsd += costUsd;
+		if (hasSourceContribution(bucket, costUsd)) {
+			let sources = sourceMaps.get(seriesIndex);
+			if (sources === void 0) {
+				sources = /* @__PURE__ */ new Map();
+				sourceMaps.set(seriesIndex, sources);
+			}
+			let source = sources.get(key);
+			if (source === void 0) {
+				source = {
+					provider: bucket.provider,
+					model: bucket.model,
+					...emptyCounts(),
+					costUsd: 0,
+					pricingStatus
+				};
+				sources.set(key, source);
+			}
+			addCounts(source, bucket);
+			source.costUsd += costUsd;
+		}
 		let row = breakdown.get(key);
 		if (row === void 0) {
 			row = {
@@ -6774,24 +6837,36 @@ function queryUsage(buckets, matcher, pricingMeta, params) {
 		row.costUsd += costUsd;
 		addCounts(summaryCounts, bucket);
 		summaryCost += costUsd;
+		summaryCostParts.input += costParts.input;
+		summaryCostParts.output += costParts.output;
+		summaryCostParts.cacheRead += costParts.cacheRead;
+		summaryCostParts.cacheWrite += costParts.cacheWrite;
 	}
-	for (const point of series) point.totalTokens = totalTokensOf(point);
+	for (let index = 0; index < series.length; index += 1) {
+		const point = series[index];
+		point.totalTokens = totalTokensOf(point);
+		const sources = sourceMaps.get(index);
+		if (sources === void 0) {
+			point.sources = [];
+			continue;
+		}
+		point.sources = [...sources.values()].map((source) => ({
+			...source,
+			totalTokens: totalTokensOf(source)
+		})).sort(compareAggregatedRows);
+	}
 	const breakdownRows = [...breakdown.values()].map((row) => ({
 		...row,
 		totalTokens: totalTokensOf(row)
-	})).sort((left, right) => {
-		if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd;
-		if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens;
-		if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
-		return left.model < right.model ? -1 : left.model > right.model ? 1 : 0;
-	});
+	})).sort(compareAggregatedRows);
 	const promptTokens = summaryCounts.inputTokens + summaryCounts.cacheReadTokens + summaryCounts.cacheWriteTokens;
 	return {
 		summary: {
 			...summaryCounts,
 			totalTokens: totalTokensOf(summaryCounts),
 			costUsd: summaryCost,
-			cacheHitRate: promptTokens > 0 ? summaryCounts.cacheReadTokens / promptTokens : 0
+			cacheHitRate: promptTokens > 0 ? summaryCounts.cacheReadTokens / promptTokens : 0,
+			costParts: summaryCostParts
 		},
 		series,
 		breakdown: breakdownRows,

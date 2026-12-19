@@ -15,8 +15,8 @@
   },
   "action": {
     "updatePricing": "Update pricing",
-    "refreshPricing": "Refresh pricing",
-    "refreshingPricing": "Refreshing pricing…",
+    "updatingPricing": "Updating…",
+    "updatedPricing": "Updated",
     "refreshData": "Refresh data",
     "refreshingData": "Refreshing…",
     "retry": "Retry"
@@ -50,7 +50,12 @@
     "cost": "Estimated cost (USD)",
     "requests": "Requests",
     "cacheHitRate": "Cache hit rate",
-    "details": "Details",
+    "short": {
+      "tokens": "Tokens",
+      "cost": "Cost",
+      "requests": "Requests",
+      "cacheHitRate": "Hit rate"
+    },
     "input": "Input",
     "output": "Output",
     "cacheRead": "Cache read",
@@ -58,21 +63,31 @@
     "pricingUpdated": "Pricing updated {time}",
     "pricingNotFetched": "Pricing catalog not loaded",
     "pricingModels": "Models: {count}",
-    "cacheDetail": "{read} read / {prompt} prompt",
     "knownOnly": "Known prices only",
+    "hit": "Hit",
+    "miss": "Miss",
+    "totalInput": "Total input",
+    "hitTitle": "Cache hit tokens (cache read)",
+    "missTitle": "Cache miss tokens (input + cache write)",
+    "totalInputTitle": "Total input tokens (input + cache read + cache write)",
+    "noRequests": "No requests",
     "costUnknown": "No pricing available"
   },
   "chart": {
     "ariaLabel": "Usage bar chart",
     "slotAria": "Usage at {time}",
-    "tokens": "Token usage",
-    "cost": "Estimated cost (USD)",
+    "tokens": "Token",
+    "cost": "$",
     "empty": "No usage in this range.",
     "emptyCost": "No estimated cost in this range.",
     "totalTokens": "Total tokens",
     "tooltipCost": "Estimated cost",
     "noPricing": "No pricing available",
-    "allFree": "Estimated cost for this period: $0.00"
+    "allFree": "Estimated cost for this period: $0.00",
+    "other": "Other",
+    "sources": "Sources",
+    "sourceDetails": "Source details",
+    "close": "Close"
   },
   "table": {
     "title": "Breakdown",
@@ -85,6 +100,14 @@
     "cacheTokens": "Cache tokens (read / write)",
     "cost": "Estimated cost (USD)",
     "status": "Pricing status",
+    "short": {
+      "requests": "Requests",
+      "input": "Input",
+      "output": "Output",
+      "cache": "Read · Write",
+      "cost": "$",
+      "status": "Status"
+    },
     "empty": "No usage matches the current filters.",
     "statusValue": {
       "matched": "Matched",
