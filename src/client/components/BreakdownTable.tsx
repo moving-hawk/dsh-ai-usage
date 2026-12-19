@@ -5,7 +5,7 @@
  */
 import type { PricingStatus, UsageBreakdownRow } from '../../shared/types.ts'
 import { formatBreakdownCost } from '../cost-coverage.ts'
-import { formatInteger, formatTokens, formatUnitPricing } from '../format.ts'
+import { formatCompactCount, formatTokens, formatUnitPricing } from '../format.ts'
 import type { Translate } from '../locales.ts'
 import { sortBreakdownRows } from '../table-order.ts'
 import { HintBubble } from './HintBubble.tsx'
@@ -57,8 +57,19 @@ function colHeader({ short, full, numeric = false }: ColHeaderProps) {
  * @param props - aggregated rows and translator.
  * @returns breakdown panel element.
  */
+function isHiddenUnknownRow(row: UsageBreakdownRow): boolean {
+  return row.provider === 'unknown'
+    && row.model === 'unknown'
+    && row.totalTokens === 0
+    && row.costUsd === 0
+}
+
 export function BreakdownTable({ rows, t }: BreakdownTableProps) {
-  const orderedRows = sortBreakdownRows(rows)
+  // The Host emits an `unknown / unknown` zero-usage placeholder row for a
+  // range with nothing to attribute; keep non-zero unknown rows and drop only
+  // the fully empty placeholder before sorting and counting displayed rows.
+  const visibleRows = rows.filter(row => !isHiddenUnknownRow(row))
+  const orderedRows = sortBreakdownRows(visibleRows)
   const hasCacheWrite = orderedRows.some(row => row.cacheWriteTokens > 0)
   return (
     <section className="dsh-ai-usage-panel dsh-ai-usage-tablePanel">
@@ -113,7 +124,7 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                             </span>
                           </span>
                         </td>
-                        <td className="dsh-ai-usage-num">{formatInteger(row.requests)}</td>
+                        <td className="dsh-ai-usage-num">{formatCompactCount(row.requests)}</td>
                         <td className="dsh-ai-usage-num">{formatTokens(row.inputTokens)}</td>
                         <td className="dsh-ai-usage-num">{formatTokens(row.outputTokens)}</td>
                         <td className="dsh-ai-usage-num">

@@ -1,11 +1,13 @@
 /**
  * Compact filter controls: time range, granularity, provider, and model are
- * all compact dropdowns. The custom dates are only revealed below the toolbar
- * while the custom range is selected.
+ * all custom compact dropdowns (not native selects). The custom dates are only
+ * revealed below the toolbar while the custom range is selected.
  */
+import { useState } from 'react'
 import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts'
 import type { Translate } from '../locales.ts'
 import { customRangeProblem, defaultGranularity, type QuickRange } from '../range.ts'
+import { SelectMenu } from './SelectMenu.tsx'
 
 export interface FilterBarValue {
   range: QuickRange
@@ -26,12 +28,20 @@ export interface FilterBarProps {
 const RANGES: readonly QuickRange[] = ['24h', '7d', '30d', 'all', 'custom']
 const GRANULARITIES: readonly UsageGranularity[] = ['hour', 'day']
 
+const MENU_RANGE = 'dsh-ai-usage-filter-range'
+const MENU_GRANULARITY = 'dsh-ai-usage-filter-granularity'
+const MENU_PROVIDER = 'dsh-ai-usage-filter-provider'
+const MENU_MODEL = 'dsh-ai-usage-filter-model'
+
 /**
  * Render the filter dropdowns for the usage query.
  * @param props - current value, available options, change callback, translator.
  * @returns filter controls and, only for the custom range, the date row.
  */
 export function FilterBar({ value, filters, onChange, t }: FilterBarProps) {
+  // One menu may be open at a time; the open id lives here so each SelectMenu
+  // stays a stateless controlled trigger.
+  const [openMenu, setOpenMenu] = useState<string | null>(null)
   const rangeProblem = customRangeProblem(value)
   const rangeProblemKey = rangeProblem === 'missing'
     ? 'filter.customRangeMissing'
@@ -48,6 +58,20 @@ export function FilterBar({ value, filters, onChange, t }: FilterBarProps) {
     ? [value.model, ...modelOptions]
     : modelOptions
 
+  const rangeChoices = RANGES.map(range => ({ value: range, label: t(`filter.range.${range}`) }))
+  const granularityChoices = GRANULARITIES.map(granularity => ({
+    value: granularity,
+    label: t(`filter.granularity.${granularity}`),
+  }))
+  const providerOptions = [
+    { value: '', label: t('filter.providerAll') },
+    ...providerChoices.map(provider => ({ value: provider, label: provider })),
+  ]
+  const modelMenuOptions = [
+    { value: '', label: t('filter.modelAll') },
+    ...modelChoices.map(model => ({ value: model, label: model })),
+  ]
+
   const selectRange = (range: QuickRange): void => {
     onChange({ ...value, range, granularity: defaultGranularity(range) })
   }
@@ -58,51 +82,49 @@ export function FilterBar({ value, filters, onChange, t }: FilterBarProps) {
     onChange({ ...value, provider, model })
   }
 
+  const openOnly = (menuId: string) => (nextOpen: boolean): void => {
+    setOpenMenu(current => (nextOpen ? menuId : current === menuId ? null : current))
+  }
+
   return (
     <>
       <div className="dsh-ai-usage-filters">
-        <select
-          className="dsh-ai-usage-select dsh-ai-usage-filterSelect"
-          aria-label={t('filter.rangeLabel')}
+        <SelectMenu
+          id={MENU_RANGE}
+          ariaLabel={t('filter.rangeLabel')}
           value={value.range}
-          onChange={(event) => { selectRange(event.target.value as QuickRange) }}
-        >
-          {RANGES.map(range => (
-            <option key={range} value={range}>{t(`filter.range.${range}`)}</option>
-          ))}
-        </select>
-        <select
-          className="dsh-ai-usage-select dsh-ai-usage-filterSelect"
-          aria-label={t('filter.granularityLabel')}
+          options={rangeChoices}
+          onChange={(next) => { selectRange(next as QuickRange) }}
+          open={openMenu === MENU_RANGE}
+          onOpenChange={openOnly(MENU_RANGE)}
+        />
+        <SelectMenu
+          id={MENU_GRANULARITY}
+          ariaLabel={t('filter.granularityLabel')}
           value={value.granularity}
-          onChange={(event) => { onChange({ ...value, granularity: event.target.value as UsageGranularity }) }}
-        >
-          {GRANULARITIES.map(granularity => (
-            <option key={granularity} value={granularity}>{t(`filter.granularity.${granularity}`)}</option>
-          ))}
-        </select>
-        <select
-          className="dsh-ai-usage-select dsh-ai-usage-filterSelect"
-          aria-label={t('filter.providerLabel')}
+          options={granularityChoices}
+          onChange={(next) => { onChange({ ...value, granularity: next as UsageGranularity }) }}
+          open={openMenu === MENU_GRANULARITY}
+          onOpenChange={openOnly(MENU_GRANULARITY)}
+        />
+        <SelectMenu
+          id={MENU_PROVIDER}
+          ariaLabel={t('filter.providerLabel')}
           value={value.provider}
-          onChange={(event) => { selectProvider(event.target.value) }}
-        >
-          <option value="">{t('filter.providerAll')}</option>
-          {providerChoices.map(provider => (
-            <option key={provider} value={provider}>{provider}</option>
-          ))}
-        </select>
-        <select
-          className="dsh-ai-usage-select dsh-ai-usage-filterSelect"
-          aria-label={t('filter.modelLabel')}
+          options={providerOptions}
+          onChange={selectProvider}
+          open={openMenu === MENU_PROVIDER}
+          onOpenChange={openOnly(MENU_PROVIDER)}
+        />
+        <SelectMenu
+          id={MENU_MODEL}
+          ariaLabel={t('filter.modelLabel')}
           value={value.model}
-          onChange={(event) => { onChange({ ...value, model: event.target.value }) }}
-        >
-          <option value="">{t('filter.modelAll')}</option>
-          {modelChoices.map(model => (
-            <option key={model} value={model}>{model}</option>
-          ))}
-        </select>
+          options={modelMenuOptions}
+          onChange={(next) => { onChange({ ...value, model: next }) }}
+          open={openMenu === MENU_MODEL}
+          onOpenChange={openOnly(MENU_MODEL)}
+        />
       </div>
       {value.range === 'custom'
         ? (

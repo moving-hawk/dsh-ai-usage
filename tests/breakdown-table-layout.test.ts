@@ -23,6 +23,7 @@ const MESSAGES: Record<string, string> = {
   'table.cacheReadTokens': 'Cache read tokens',
   'table.cacheTokens': 'Cache tokens (read / write)',
   'table.cost': 'Cost',
+  'table.empty': 'No usage matches the current filters.',
   'table.short.requests': 'Requests',
   'table.short.input': 'Input',
   'table.short.output': 'Output',
@@ -230,4 +231,42 @@ test('cache write column appears only when at least one row has non-zero cache w
   const rows = findAllElements(withWrite, element => element.type === 'tr').slice(1)
   assert.equal(collectText(findAllElements(rows[0]!, element => element.type === 'td')[4]!), '200 / 50')
   assert.equal(collectText(findAllElements(rows[1]!, element => element.type === 'td')[4]!), '10 / 0')
+})
+
+test('hides only the empty unknown/unknown placeholder row and counts displayed rows after filtering', () => {
+  const tree = renderTable([
+    row({ provider: 'unknown', model: 'unknown', totalTokens: 0, costUsd: 0, requests: 0, pricingStatus: 'unmatched' }),
+    row({ provider: 'unknown', model: 'unknown', totalTokens: 120, costUsd: 0, pricingStatus: 'unmatched' }),
+    row({ provider: 'unknown', model: 'unknown', totalTokens: 0, costUsd: 0.4, pricingStatus: 'matched' }),
+    row({ provider: 'unknown', model: 'gpt-4o', totalTokens: 0, costUsd: 0, pricingStatus: 'unmatched' }),
+    row({ provider: 'openai', model: 'unknown', totalTokens: 0, costUsd: 0, pricingStatus: 'unmatched' }),
+  ])
+  const modelCells = byClass(tree, 'dsh-ai-usage-tdModel')
+  assert.equal(modelCells.length, 4, 'only the fully empty unknown/unknown row is hidden')
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-panelMeta').map(node => collectText(node)),
+    ['Rows: 4'],
+  )
+  const tableRows = findAllElements(tree, element => element.type === 'tr').slice(1)
+  assert.equal(tableRows.length, 4)
+  const names = tableRows.map(tr => collectText(byClass(tr, 'dsh-ai-usage-modelName')[0]!))
+  assert.ok(names.includes('unknown'), 'non-zero unknown/unknown rows are kept')
+  assert.equal(names.filter(name => name === 'unknown').length, 3,
+    'the two non-zero unknown/unknown rows plus the openai/unknown row remain')
+  assert.ok(names.includes('gpt-4o'), 'the unknown-provider row with a real model remains')
+  assert.match(collectText(tree), /\$0\.40/)
+})
+
+test('all placeholder rows render the empty state with a zero row count', () => {
+  const tree = renderTable([
+    row({ provider: 'unknown', model: 'unknown', totalTokens: 0, costUsd: 0, requests: 0, pricingStatus: 'unmatched' }),
+  ])
+  assert.equal(byClass(tree, 'dsh-ai-usage-tdModel').length, 0)
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-panelMeta').map(node => collectText(node)),
+    ['Rows: 0'],
+  )
+  const empty = byClass(tree, 'dsh-ai-usage-empty')[0]
+  assert.ok(empty)
+  assert.equal(collectText(empty!), 'No usage matches the current filters.')
 })

@@ -141,7 +141,7 @@ function byClass(node: unknown, className: string) {
   })
 }
 
-test('header is one compact toolbar with a single secondary refresh button and a hint bubble', async () => {
+test('header splits into a title/refresh row and a filter/summary row with a hint bubble', async () => {
   const page = setupPage()
   let tree = page.render()
   assert.equal(page.calls.length, 1)
@@ -149,6 +149,18 @@ test('header is one compact toolbar with a single secondary refresh button and a
   tree = page.render()
   const header = headerOf(tree)
   assert.ok(header)
+  const headingRow = byClass(header!, 'dsh-ai-usage-headingRow')[0]
+  assert.ok(headingRow, 'header has a dedicated title/refresh row')
+  assert.equal(findAllElements(headingRow!, element => element.type === 'h1').length, 1)
+  assert.equal(collectText(findAllElements(headingRow!, element => element.type === 'h1')[0]!), 'AI Usage')
+  assert.equal(findElement(headingRow!, 'FilterBar'), undefined, 'filters are not in the title/refresh row')
+  assert.equal(findElement(headingRow!, 'SummaryPills'), undefined, 'pills are not in the title/refresh row')
+  assert.equal(findAllElements(headingRow!, element => element.type === 'button').length, 1)
+  const toolbar = byClass(header!, 'dsh-ai-usage-toolbar')[0]
+  assert.ok(toolbar, 'second row holds filters and summary pills')
+  assert.ok(findElement(toolbar!, 'FilterBar'))
+  assert.equal(findAllElements(toolbar!, element => element.type === 'button').length, 0,
+    'the refresh button stays in the title row')
   const refresh = refreshButtonOf(tree)
   assert.equal(collectText(refresh), 'Refresh')
   assert.match(String(refresh.props.className), /dsh-ai-usage-refreshButton/)
@@ -170,6 +182,12 @@ test('header is one compact toolbar with a single secondary refresh button and a
   const pills = findElement(tree, 'SummaryPills')
   assert.ok(pills, 'summary pills replace the old four-cell summary card')
   assert.equal((pills!.props.summary as { totalTokens: number }).totalTokens, 150)
+  const loadedHeader = headerOf(tree)!
+  const loadedToolbar = byClass(loadedHeader, 'dsh-ai-usage-toolbar')[0]!
+  const loadedHeadingRow = byClass(loadedHeader, 'dsh-ai-usage-headingRow')[0]!
+  assert.ok(findElement(loadedToolbar, 'SummaryPills'), 'summary pills render in the second row')
+  assert.equal(findElement(loadedHeadingRow, 'SummaryPills'), undefined,
+    'summary pills stay out of the title/refresh row')
   const layout = byClass(tree, 'dsh-ai-usage-layout')[0]
   assert.ok(layout, 'chart and table sit in one layout container')
   assert.ok(findElement(layout!, 'UsageBarChart'))

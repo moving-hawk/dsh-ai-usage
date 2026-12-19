@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { UsageSummary } from '../../shared/types.ts'
 import { formatCoverageCost, type CostCoverage } from '../cost-coverage.ts'
-import { formatInteger, formatPercent, formatTokens, formatUsd } from '../format.ts'
+import { formatCompactCount, formatPercent, formatTokens, formatUsd } from '../format.ts'
 import type { Translate } from '../locales.ts'
 
 export const TOKENS_POPOVER_ID = 'dsh-ai-usage-tokens-popover'
@@ -49,9 +49,9 @@ const tokenIcon = () => (
     aria-hidden="true"
     focusable="false"
   >
-    <path d="M3 13V8" />
-    <path d="M8 13V4" />
-    <path d="M13 13V6" />
+    <ellipse cx="8" cy="3.5" rx="4.5" ry="1.8" />
+    <path d="M3.5 3.5v9c0 1 2.01 1.8 4.5 1.8s4.5-.8 4.5-1.8v-9" />
+    <path d="M3.5 8c0 1 2.01 1.8 4.5 1.8s4.5-.8 4.5-1.8" />
   </svg>
 )
 
@@ -69,8 +69,8 @@ const costIcon = () => (
     aria-hidden="true"
     focusable="false"
   >
-    <path d="M8 2v12" />
-    <path d="M11 4.8c-.6-.9-1.6-1.4-2.8-1.4-1.8 0-3 1-3 2.4 0 3 6 1.4 6 4.2 0 1.4-1.2 2.4-3 2.4-1.3 0-2.3-.5-3-1.5" />
+    <circle cx="8" cy="8" r="5.25" />
+    <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
   </svg>
 )
 
@@ -119,7 +119,7 @@ export function SummaryPills({ summary, costCoverage, t }: SummaryPillsProps) {
   const hitRateText = formatPercent(summary.cacheHitRate)
   const totalTokensText = formatTokens(summary.totalTokens)
   const costText = formatCoverageCost(summary.costUsd, costCoverage)
-  const requestsText = formatInteger(summary.requests)
+  const requestsText = formatCompactCount(summary.requests)
 
   const tokenPillText = t('summary.pill.tokens', { tokens: totalTokensText, rate: hitRateText })
   const costPillText = t('summary.pill.cost', { cost: costText, requests: requestsText })
@@ -160,15 +160,15 @@ export function SummaryPills({ summary, costCoverage, t }: SummaryPillsProps) {
                 <>
                   <div className="dsh-ai-usage-popoverHead">
                     <span className="dsh-ai-usage-popoverTitle">{t('summary.tokensTitle')}</span>
-                    <span className="dsh-ai-usage-popoverTotal">{formatInteger(summary.totalTokens)}</span>
+                    <span className="dsh-ai-usage-popoverTotal">{formatTokens(summary.totalTokens)}</span>
                   </div>
                   <div className="dsh-ai-usage-popoverDivider" aria-hidden="true" />
                   {popoverRow({ label: t('summary.cacheHit'), value: hitRateText })}
-                  {popoverRow({ label: t('summary.uncachedInput'), value: formatInteger(summary.inputTokens) })}
-                  {popoverRow({ label: t('summary.cacheRead'), value: formatInteger(summary.cacheReadTokens) })}
-                  {popoverRow({ label: t('summary.output'), value: formatInteger(summary.outputTokens) })}
+                  {popoverRow({ label: t('summary.uncachedInput'), value: formatTokens(summary.inputTokens) })}
+                  {popoverRow({ label: t('summary.cacheRead'), value: formatTokens(summary.cacheReadTokens) })}
+                  {popoverRow({ label: t('summary.output'), value: formatTokens(summary.outputTokens) })}
                   {summary.cacheWriteTokens > 0
-                    ? popoverRow({ label: t('summary.cacheWrite'), value: formatInteger(summary.cacheWriteTokens) })
+                    ? popoverRow({ label: t('summary.cacheWrite'), value: formatTokens(summary.cacheWriteTokens) })
                     : null}
                 </>
               )

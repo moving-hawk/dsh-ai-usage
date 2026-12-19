@@ -43,12 +43,22 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-heading {
+  position: relative;
+  z-index: 20;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
+  flex-direction: column;
+  gap: 8px;
   padding-top: 16px;
   margin-bottom: 12px;
+  overflow: visible;
+}
+
+.dsh-ai-usage-headingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
 }
 
 .dsh-ai-usage-heading h1 {
@@ -63,10 +73,10 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-toolbar {
   display: flex;
-  flex: 1 1 0;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 6px 8px;
   min-width: 0;
 }
@@ -100,8 +110,7 @@ export const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-input,
-.dsh-ai-usage-select {
+.dsh-ai-usage-input {
   box-sizing: border-box;
   height: 28px;
   padding: 0 8px;
@@ -115,23 +124,140 @@ export const USAGE_PAGE_CSS = `
   accent-color: var(--dsw-alias-state-business-primary);
 }
 
-.dsh-ai-usage-select {
-  max-width: 180px;
-  cursor: pointer;
-}
-
 @media (hover: hover) {
-  .dsh-ai-usage-input:hover,
-  .dsh-ai-usage-select:hover {
+  .dsh-ai-usage-input:hover {
     border-color: var(--dsw-alias-border-l2);
     color: var(--dsw-alias-label-primary);
   }
 }
 
-.dsh-ai-usage-input:focus,
-.dsh-ai-usage-select:focus {
+.dsh-ai-usage-input:focus {
   border-color: var(--dsw-alias-state-business-primary);
   outline: none;
+}
+
+.dsh-ai-usage-selectWrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+.dsh-ai-usage-selectTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  max-width: 180px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-selectTrigger:hover {
+    border-color: var(--dsw-alias-border-l2);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-selectTrigger[aria-expanded='true'] {
+  border-color: var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-selectValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsh-ai-usage-selectCaret {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.dsh-ai-usage-selectPanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  min-width: 140px;
+  max-width: min(260px, calc(100vw - 32px));
+  max-height: 320px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, #2b2d31);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.dsh-ai-usage-selectPanel[hidden] {
+  display: none;
+}
+
+.dsh-ai-usage-selectOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dsh-ai-usage-selectOptionLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-selectOption:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-selectOptionActive,
+.dsh-ai-usage-selectOption[aria-selected='true'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-selectOptionActive {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.dsh-ai-usage-selectCheck {
+  flex: none;
+  color: var(--dsw-alias-label-primary);
+  font-size: 11px;
+  line-height: 1;
 }
 
 .dsh-ai-usage-input[aria-invalid='true'] {
@@ -183,7 +309,7 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-button:focus-visible,
 .dsh-ai-usage-pill:focus-visible,
 .dsh-ai-usage-input:focus-visible,
-.dsh-ai-usage-select:focus-visible,
+.dsh-ai-usage-selectTrigger:focus-visible,
 .dsh-ai-usage-statusDot:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
@@ -215,6 +341,7 @@ export const USAGE_PAGE_CSS = `
   align-items: center;
   gap: 6px;
   min-width: 0;
+  margin-left: auto;
 }
 
 .dsh-ai-usage-pillWrap {
@@ -230,10 +357,10 @@ export const USAGE_PAGE_CSS = `
   box-sizing: border-box;
   height: 28px;
   padding: 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 0;
   border-radius: 999px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 12px;
   line-height: 18px;
@@ -243,7 +370,7 @@ export const USAGE_PAGE_CSS = `
 
 @media (hover: hover) {
   .dsh-ai-usage-pill:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
+    background: color-mix(in srgb, var(--dsw-alias-label-primary) 11%, transparent);
     color: var(--dsw-alias-label-primary);
   }
 }
@@ -359,16 +486,16 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-hintBubble {
   position: absolute;
   left: 50%;
-  z-index: 40;
+  z-index: 60;
   box-sizing: border-box;
   width: max-content;
   max-width: 240px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: #1f2937;
-  color: #f8fafc;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  padding: 5px 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--dsh-tooltip-bg, #3f4248);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
   font-size: 11px;
   font-weight: 400;
   line-height: 16px;
@@ -398,6 +525,7 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-refreshHint > .dsh-ai-usage-hintBubble {
+  top: calc(100% + 6px);
   right: 0;
   left: auto;
   transform: none;
@@ -807,6 +935,10 @@ export const USAGE_PAGE_CSS = `
 
   .dsh-ai-usage-toolbar {
     justify-content: flex-start;
+  }
+
+  .dsh-ai-usage-pills {
+    margin-left: 0;
   }
 }
 ${CHART_CSS}`

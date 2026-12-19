@@ -40,6 +40,31 @@ export function formatInteger(n: number): string {
 }
 
 /**
+ * Format a count for compact display: below 1000 as a plain integer, and from
+ * 1000 upward with K/M/B suffixes (for example `28,884` -> `28.9K`,
+ * `1,660` -> `1.66K`). Used for request counts in pills, popovers, and rows.
+ * @param n - non-negative count (fractions are rounded).
+ * @returns compact count string.
+ */
+export function formatCompactCount(n: number): string {
+  if (!Number.isFinite(n)) return '0'
+  const abs = Math.abs(n)
+  const sign = n < 0 ? '-' : ''
+  if (abs < 1_000) return `${sign}${Math.round(abs)}`
+  const kilo = abs / 1_000
+  if (abs < 1_000_000 && kilo < 1_000) {
+    const decimals = kilo < 10 ? 2 : 1
+    const rounded = Number(kilo.toFixed(decimals))
+    if (rounded < 1_000) return `${sign}${trimZeroFraction(rounded.toFixed(decimals))}K`
+  }
+  const mega = Number((abs / 1_000_000).toFixed(2))
+  if (abs < 1_000_000_000 && mega < 1_000) {
+    return `${sign}${trimZeroFraction(mega.toFixed(2))}M`
+  }
+  return `${sign}${trimZeroFraction((abs / 1_000_000_000).toFixed(2))}B`
+}
+
+/**
  * Format a USD estimate, retaining extra precision for sub-cent amounts while
  * avoiding a misleading `$0.00` for non-zero costs.
  * @param n - amount in USD.

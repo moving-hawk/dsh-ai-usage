@@ -45,7 +45,7 @@ function summaryData(overrides: Record<string, unknown> = {}) {
     cacheReadTokens: 429_270_000,
     cacheWriteTokens: 0,
     reasoningTokens: 0,
-    requests: 2_935,
+    requests: 28_884,
     totalTokens: 441_270_000,
     costUsd: 167.8,
     cacheHitRate: 0.972,
@@ -91,7 +91,7 @@ test('two compact summary pills show tokens/rate and cost/requests with accessib
   assert.equal(buttons.length, 2)
   assert.deepEqual(buttons.map(button => collectText(button)), [
     '441.27M tok · 97.2%',
-    '$167.80 · 2,935 req',
+    '$167.80 · 28.9K req',
   ])
   assert.deepEqual(buttons.map(button => button.props['aria-expanded']), [false, false])
   assert.deepEqual(buttons.map(button => button.props['aria-controls']), [
@@ -101,10 +101,19 @@ test('two compact summary pills show tokens/rate and cost/requests with accessib
   assert.deepEqual(buttons.map(button => button.props['aria-haspopup']), ['dialog', 'dialog'])
   assert.deepEqual(buttons.map(button => collectText(button)), [
     '441.27M tok · 97.2%',
-    '$167.80 · 2,935 req',
+    '$167.80 · 28.9K req',
   ])
   assert.match(String(buttons[0]!.props['aria-label']), /441\.27M.*97\.2%/)
-  assert.match(String(buttons[1]!.props['aria-label']), /\$167\.80.*2,935/)
+  assert.match(String(buttons[1]!.props['aria-label']), /\$167\.80.*28\.9K/)
+  // The cost pill must show a single dollar sign (coin icon, not a `$` glyph).
+  const costPillText = collectText(buttons[1]!)
+  assert.equal((costPillText.match(/\$/g) ?? []).length, 1)
+  assert.doesNotMatch(costPillText, /\$\s*\$/)
+  assert.equal(findAllElements(buttons[1]!, element => element.type === 'path').length, 0)
+  assert.equal(findAllElements(buttons[1]!, element => element.type === 'circle').length, 2)
+  // The token pill uses a compact database/cylinder icon.
+  assert.equal(findAllElements(buttons[0]!, element => element.type === 'ellipse').length, 1)
+  assert.equal(findAllElements(buttons[0]!, element => element.type === 'path').length, 2)
   const popovers = byClass(tree, 'dsh-ai-usage-popover')
   assert.equal(popovers.length, 2)
   assert.deepEqual(popovers.map(popover => popover.props.id), [
@@ -130,18 +139,18 @@ test('token pill popover shows exact total and cache breakdown, omitting cache w
   assert.equal(popovers[1]!.props.hidden, true)
   const tokenText = collectText(popovers[0]!)
   assert.match(tokenText, /Token usage/)
-  assert.match(tokenText, /441,270,000/)
+  assert.match(tokenText, /441\.27M/)
   assert.match(tokenText, /Cache hit97\.2%/)
-  assert.match(tokenText, /Uncached input10,000,000/)
-  assert.match(tokenText, /Cache read429,270,000/)
-  assert.match(tokenText, /Output2,000,000/)
+  assert.match(tokenText, /Uncached input10M/)
+  assert.match(tokenText, /Cache read429\.27M/)
+  assert.match(tokenText, /Output2M/)
   assert.doesNotMatch(tokenText, /Cache write/)
   const rows = byClass(popovers[0]!, 'dsh-ai-usage-popoverRow')
   assert.deepEqual(rows.map(row => collectText(row)), [
     'Cache hit97.2%',
-    'Uncached input10,000,000',
-    'Cache read429,270,000',
-    'Output2,000,000',
+    'Uncached input10M',
+    'Cache read429.27M',
+    'Output2M',
   ])
 
   // Non-zero cache write adds the fifth detail row.
@@ -167,7 +176,7 @@ test('cost pill popover shows USD parts and requests, hides zero write cost, and
   assert.match(costText, /Input\$10\.50/)
   assert.match(costText, /Output\$120\.30/)
   assert.match(costText, /Cache read\$37\.00/)
-  assert.match(costText, /Requests2,935/)
+  assert.match(costText, /Requests28\.9K/)
   assert.doesNotMatch(costText, /Cache write/)
 
   const withWrite = setupSummary({
@@ -191,14 +200,14 @@ test('cost pill popover shows USD parts and requests, hides zero write cost, and
   popovers = byClass(tree, 'dsh-ai-usage-popover')
   assert.deepEqual(
     byClass(popovers[1]!, 'dsh-ai-usage-popoverRow').map(row => collectText(row)),
-    ['Requests2,935'],
+    ['Requests28.9K'],
   )
   assert.doesNotMatch(collectText(popovers[1]!), /Input|Output|Cache/)
 
   // Fully unknown coverage prints a dash as the total but keeps request count.
   const none = setupSummary({ costCoverage: 'none' })
   tree = none.render()
-  assert.equal(collectText(pillButtons(tree)[1]!), '— · 2,935 req')
+  assert.equal(collectText(pillButtons(tree)[1]!), '— · 28.9K req')
   pillButtons(tree)[1]!.props.onClick()
   tree = none.render()
   popovers = byClass(tree, 'dsh-ai-usage-popover')
@@ -238,15 +247,40 @@ test('pills are mutually exclusive, toggle closed on second click, and close on 
   assert.deepEqual(byClass(tree, 'dsh-ai-usage-popover').map(node => node.props.hidden), [true, true])
 })
 
-test('styles define the single-row toolbar, two-column container layout, pill/bubble surfaces, and soft palette', () => {
+test('styles define the two-row header toolbar, custom select menu, two-column container layout, pill/bubble surfaces, and soft palette', () => {
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading\s*\{[^}]*flex-direction:\s*column/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading\s*\{[^}]*overflow:\s*visible/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headingRow\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headingRow\s*\{[^}]*align-items:\s*center/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headingRow\s*\{[^}]*justify-content:\s*space-between/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*display:\s*flex/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*auto/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pill\s*\{[^}]*border-radius:\s*999px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pill\s*\{[^}]*background:\s*color-mix\(/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-popover\s*\{[^}]*position:\s*absolute/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-popover\[hidden\]\s*\{[^}]*display:\s*none/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*border-radius:\s*6px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*background:\s*#1f2937/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*display:\s*inline-flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectTrigger\s*\{[^}]*height:\s*28px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*z-index:\s*60/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*border-radius:\s*12px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*max-height:\s*320px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*overflow-y:\s*auto/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\[hidden\]\s*\{[^}]*display:\s*none/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectOption\s*\{[^}]*border-radius:\s*8px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectOptionActive/)
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-select {'), false)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*z-index:\s*60/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*padding:\s*5px 10px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*border:\s*none/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*border-radius:\s*8px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*background:\s*var\(--dsh-tooltip-bg,\s*#3f4248\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*color:\s*#ffffff/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*box-shadow:/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-refreshHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*top:\s*calc\(100% \+ 6px\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-refreshHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*right:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hint:hover\s*>\s*\.dsh-ai-usage-hintBubble/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hint:has\(>\s*:focus-visible\)\s*>\s*\.dsh-ai-usage-hintBubble/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusDot\[data-tone='success'\]/)

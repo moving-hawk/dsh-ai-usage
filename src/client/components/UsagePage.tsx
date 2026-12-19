@@ -185,23 +185,8 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       <div className="dsh-ai-usage-scroll">
         <div className="dsh-ai-usage-content">
           <header className="dsh-ai-usage-heading">
-            <h1>{t('page.title')}</h1>
-            <div className="dsh-ai-usage-toolbar">
-              <FilterBar
-                value={filter}
-                filters={filterOptions}
-                onChange={setFilter}
-                t={t}
-              />
-              {visible === null
-                ? null
-                : (
-                    <SummaryPills
-                      summary={visible.result.summary}
-                      costCoverage={costCoverage}
-                      t={t}
-                    />
-                  )}
+            <div className="dsh-ai-usage-headingRow">
+              <h1>{t('page.title')}</h1>
               {HintBubble({
                 label: pricingInfo,
                 placement: 'bottom',
@@ -221,6 +206,23 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                   </button>
                 ),
               })}
+            </div>
+            <div className="dsh-ai-usage-toolbar">
+              <FilterBar
+                value={filter}
+                filters={filterOptions}
+                onChange={setFilter}
+                t={t}
+              />
+              {visible === null
+                ? null
+                : (
+                    <SummaryPills
+                      summary={visible.result.summary}
+                      costCoverage={costCoverage}
+                      t={t}
+                    />
+                  )}
             </div>
           </header>
 

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  formatCompactCount,
   formatDateTimeLocal,
   formatInteger,
   formatPercent,
@@ -28,6 +29,21 @@ test('formatInteger keeps exact counts with grouping', () => {
   assert.equal(formatInteger(0), '0')
   assert.equal(formatInteger(12_345), '12,345')
   assert.equal(formatInteger(12_345.6), '12,346')
+})
+
+test('formatCompactCount keeps small counts integral and abbreviates 1000+ with K/M/B', () => {
+  assert.equal(formatCompactCount(0), '0')
+  assert.equal(formatCompactCount(999), '999')
+  assert.equal(formatCompactCount(999.4), '999')
+  assert.equal(formatCompactCount(1_000), '1K')
+  assert.equal(formatCompactCount(1_660), '1.66K')
+  assert.equal(formatCompactCount(28_884), '28.9K')
+  assert.equal(formatCompactCount(538_490), '538.5K')
+  assert.equal(formatCompactCount(23_127_796), '23.13M')
+  assert.equal(formatCompactCount(2_500_000_000), '2.5B')
+  assert.equal(formatCompactCount(999_999), '1M')
+  assert.equal(formatCompactCount(-1_660), '-1.66K')
+  assert.equal(formatCompactCount(Number.NaN), '0')
 })
 
 test('formatUsd keeps precision for sub-cent estimates', () => {

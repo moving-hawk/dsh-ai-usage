@@ -60,13 +60,26 @@ function formatTokens(n) {
 	return `${sign}${trimZeroFraction((abs / 1e9).toFixed(2))}B`;
 }
 /**
-* Format an exact integer count such as requests with grouping separators.
-* @param n - count to format.
-* @returns comma-grouped integer string.
+* Format a count for compact display: below 1000 as a plain integer, and from
+* 1000 upward with K/M/B suffixes (for example `28,884` -> `28.9K`,
+* `1,660` -> `1.66K`). Used for request counts in pills, popovers, and rows.
+* @param n - non-negative count (fractions are rounded).
+* @returns compact count string.
 */
-function formatInteger(n) {
+function formatCompactCount(n) {
 	if (!Number.isFinite(n)) return "0";
-	return Math.round(n).toLocaleString("en-US");
+	const abs = Math.abs(n);
+	const sign = n < 0 ? "-" : "";
+	if (abs < 1e3) return `${sign}${Math.round(abs)}`;
+	const kilo = abs / 1e3;
+	if (abs < 1e6 && kilo < 1e3) {
+		const decimals = kilo < 10 ? 2 : 1;
+		const rounded = Number(kilo.toFixed(decimals));
+		if (rounded < 1e3) return `${sign}${trimZeroFraction(rounded.toFixed(decimals))}K`;
+	}
+	const mega = Number((abs / 1e6).toFixed(2));
+	if (abs < 1e9 && mega < 1e3) return `${sign}${trimZeroFraction(mega.toFixed(2))}M`;
+	return `${sign}${trimZeroFraction((abs / 1e9).toFixed(2))}B`;
 }
 /**
 * Format a USD estimate, retaining extra precision for sub-cent amounts while
@@ -635,8 +648,12 @@ function colHeader({ short, full, numeric = false }) {
 * @param props - aggregated rows and translator.
 * @returns breakdown panel element.
 */
+function isHiddenUnknownRow(row) {
+	return row.provider === "unknown" && row.model === "unknown" && row.totalTokens === 0 && row.costUsd === 0;
+}
 function BreakdownTable({ rows, t }) {
-	const orderedRows = sortBreakdownRows(rows);
+	const visibleRows = rows.filter((row) => !isHiddenUnknownRow(row));
+	const orderedRows = sortBreakdownRows(visibleRows);
 	const hasCacheWrite = orderedRows.some((row) => row.cacheWriteTokens > 0);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel",
@@ -725,7 +742,7 @@ function BreakdownTable({ rows, t }) {
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num",
-							children: formatInteger(row.requests)
+							children: formatCompactCount(row.requests)
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num",
@@ -757,7 +774,177 @@ function BreakdownTable({ rows, t }) {
 	});
 }
 
+// src/client/components/SelectMenu.tsx
+/**
+* Custom compact dropdown replicating the Host's select menu style.
+*
+* The trigger is a small bordered button with a down caret; the panel is a
+* rounded floating surface with rounded option rows and a check mark on the
+* selected row. Open state is controlled by the parent so only one menu in a
+* filter bar can be open at a time. Keyboard support covers open/close,
+* arrow/home/end navigation, Enter/Space selection, Escape, and Tab close.
+*/
+/**
+* Render one custom select dropdown.
+* @param props - id, label, value, options, and controlled open callbacks.
+* @returns select menu wrapper element.
+*/
+function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChange }) {
+	const selectedIndex = options.findIndex((option) => option.value === value);
+	const [activeIndex, setActiveIndex] = (0, react.useState)(() => selectedIndex >= 0 ? selectedIndex : 0);
+	const rootRef = (0, react.useRef)(null);
+	const triggerRef = (0, react.useRef)(null);
+	(0, react.useEffect)(() => {
+		if (!open || typeof document === "undefined") return;
+		const handlePointerDown = (event) => {
+			const root = rootRef.current;
+			if (root !== null && root.contains(event.target)) return;
+			onOpenChange(false);
+		};
+		const handleKeyDown = (event) => {
+			if (event.key === "Escape") onOpenChange(false);
+		};
+		document.addEventListener("pointerdown", handlePointerDown);
+		document.addEventListener("mousedown", handlePointerDown);
+		document.addEventListener("click", handlePointerDown);
+		document.addEventListener("keydown", handleKeyDown);
+		return () => {
+			document.removeEventListener("pointerdown", handlePointerDown);
+			document.removeEventListener("mousedown", handlePointerDown);
+			document.removeEventListener("click", handlePointerDown);
+			document.removeEventListener("keydown", handleKeyDown);
+		};
+	}, [open, onOpenChange]);
+	const active = activeIndex >= 0 && activeIndex < options.length ? activeIndex : selectedIndex >= 0 ? selectedIndex : 0;
+	const selected = selectedIndex >= 0 ? options[selectedIndex] : void 0;
+	const triggerText = selected === void 0 ? value : selected.label;
+	const listboxId = `${id}-listbox`;
+	const openAt = (index) => {
+		setActiveIndex(index);
+		onOpenChange(true);
+	};
+	const choose = (nextValue) => {
+		onChange(nextValue);
+		onOpenChange(false);
+		triggerRef.current?.focus();
+	};
+	const moveActive = (delta) => {
+		if (options.length === 0) return;
+		const next = (active + delta + options.length) % options.length;
+		setActiveIndex(next);
+	};
+	const handleTriggerKeyDown = (event) => {
+		if (!open) {
+			if (event.key === "ArrowDown") {
+				event.preventDefault();
+				openAt(selectedIndex >= 0 ? selectedIndex : 0);
+			} else if (event.key === "ArrowUp") {
+				event.preventDefault();
+				openAt(options.length > 0 ? options.length - 1 : 0);
+			} else if (event.key === "Enter" || event.key === " ") {
+				event.preventDefault();
+				openAt(selectedIndex >= 0 ? selectedIndex : 0);
+			}
+			return;
+		}
+		switch (event.key) {
+			case "ArrowDown":
+				event.preventDefault();
+				moveActive(1);
+				break;
+			case "ArrowUp":
+				event.preventDefault();
+				moveActive(-1);
+				break;
+			case "Home":
+				event.preventDefault();
+				setActiveIndex(0);
+				break;
+			case "End":
+				event.preventDefault();
+				setActiveIndex(options.length > 0 ? options.length - 1 : 0);
+				break;
+			case "Enter":
+			case " ":
+				event.preventDefault();
+				if (options[active] !== void 0) choose(options[active].value);
+				break;
+			case "Escape":
+				event.preventDefault();
+				onOpenChange(false);
+				break;
+			case "Tab": onOpenChange(false);
+		}
+	};
+	const handleTriggerClick = () => {
+		if (open) {
+			onOpenChange(false);
+			return;
+		}
+		openAt(selectedIndex >= 0 ? selectedIndex : 0);
+	};
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		ref: rootRef,
+		className: "dsh-ai-usage-selectWrap",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			ref: triggerRef,
+			type: "button",
+			id: `${id}-trigger`,
+			className: "dsh-ai-usage-selectTrigger",
+			"aria-label": ariaLabel,
+			"aria-haspopup": "listbox",
+			"aria-expanded": open,
+			"aria-controls": listboxId,
+			onClick: handleTriggerClick,
+			onKeyDown: handleTriggerKeyDown,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-selectValue",
+				children: triggerText
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-selectCaret",
+				"aria-hidden": "true",
+				children: "▾"
+			})]
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			id: listboxId,
+			role: "listbox",
+			"aria-label": ariaLabel,
+			"aria-activedescendant": open && options.length > 0 ? `${id}-option-${active}` : void 0,
+			className: "dsh-ai-usage-selectPanel",
+			hidden: !open,
+			children: open ? options.map((option, index) => {
+				const isActive = index === active;
+				const isSelected = option.value === value;
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+					type: "button",
+					id: `${id}-option-${index}`,
+					role: "option",
+					"aria-selected": isSelected,
+					tabIndex: -1,
+					className: `dsh-ai-usage-selectOption${isActive ? " dsh-ai-usage-selectOptionActive" : ""}`,
+					onClick: () => {
+						choose(option.value);
+					},
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "dsh-ai-usage-selectOptionLabel",
+						children: option.label
+					}), isSelected ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "dsh-ai-usage-selectCheck",
+						"aria-hidden": "true",
+						children: "✓"
+					}) : null]
+				}, option.value);
+			}) : null
+		})]
+	});
+}
+
 // src/client/components/FilterBar.tsx
+/**
+* Compact filter controls: time range, granularity, provider, and model are
+* all custom compact dropdowns (not native selects). The custom dates are only
+* revealed below the toolbar while the custom range is selected.
+*/
 const RANGES = [
 	"24h",
 	"7d",
@@ -766,17 +953,44 @@ const RANGES = [
 	"custom"
 ];
 const GRANULARITIES = ["hour", "day"];
+const MENU_RANGE = "dsh-ai-usage-filter-range";
+const MENU_GRANULARITY = "dsh-ai-usage-filter-granularity";
+const MENU_PROVIDER = "dsh-ai-usage-filter-provider";
+const MENU_MODEL = "dsh-ai-usage-filter-model";
 /**
 * Render the filter dropdowns for the usage query.
 * @param props - current value, available options, change callback, translator.
 * @returns filter controls and, only for the custom range, the date row.
 */
 function FilterBar({ value, filters, onChange, t }) {
+	const [openMenu, setOpenMenu] = (0, react.useState)(null);
 	const rangeProblem = customRangeProblem(value);
 	const rangeProblemKey = rangeProblem === "missing" ? "filter.customRangeMissing" : rangeProblem === "order" ? "filter.customRangeOrder" : "filter.customRangeInvalid";
 	const modelOptions = value.provider !== "" ? filters.modelsByProvider[value.provider] ?? [] : filters.models;
 	const providerChoices = value.provider !== "" && !filters.providers.includes(value.provider) ? [value.provider, ...filters.providers] : filters.providers;
 	const modelChoices = value.model !== "" && !modelOptions.includes(value.model) ? [value.model, ...modelOptions] : modelOptions;
+	const rangeChoices = RANGES.map((range) => ({
+		value: range,
+		label: t(`filter.range.${range}`)
+	}));
+	const granularityChoices = GRANULARITIES.map((granularity) => ({
+		value: granularity,
+		label: t(`filter.granularity.${granularity}`)
+	}));
+	const providerOptions = [{
+		value: "",
+		label: t("filter.providerAll")
+	}, ...providerChoices.map((provider) => ({
+		value: provider,
+		label: provider
+	}))];
+	const modelMenuOptions = [{
+		value: "",
+		label: t("filter.modelAll")
+	}, ...modelChoices.map((model) => ({
+		value: model,
+		label: model
+	}))];
 	const selectRange = (range) => {
 		onChange({
 			...value,
@@ -793,68 +1007,59 @@ function FilterBar({ value, filters, onChange, t }) {
 			model
 		});
 	};
+	const openOnly = (menuId) => (nextOpen) => {
+		setOpenMenu((current) => nextOpen ? menuId : current === menuId ? null : current);
+	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "dsh-ai-usage-filters",
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
-				"aria-label": t("filter.rangeLabel"),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
+				id: MENU_RANGE,
+				ariaLabel: t("filter.rangeLabel"),
 				value: value.range,
-				onChange: (event) => {
-					selectRange(event.target.value);
+				options: rangeChoices,
+				onChange: (next) => {
+					selectRange(next);
 				},
-				children: RANGES.map((range) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-					value: range,
-					children: t(`filter.range.${range}`)
-				}, range))
+				open: openMenu === MENU_RANGE,
+				onOpenChange: openOnly(MENU_RANGE)
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
-				"aria-label": t("filter.granularityLabel"),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
+				id: MENU_GRANULARITY,
+				ariaLabel: t("filter.granularityLabel"),
 				value: value.granularity,
-				onChange: (event) => {
+				options: granularityChoices,
+				onChange: (next) => {
 					onChange({
 						...value,
-						granularity: event.target.value
+						granularity: next
 					});
 				},
-				children: GRANULARITIES.map((granularity) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-					value: granularity,
-					children: t(`filter.granularity.${granularity}`)
-				}, granularity))
+				open: openMenu === MENU_GRANULARITY,
+				onOpenChange: openOnly(MENU_GRANULARITY)
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
-				"aria-label": t("filter.providerLabel"),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
+				id: MENU_PROVIDER,
+				ariaLabel: t("filter.providerLabel"),
 				value: value.provider,
-				onChange: (event) => {
-					selectProvider(event.target.value);
-				},
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-					value: "",
-					children: t("filter.providerAll")
-				}), providerChoices.map((provider) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-					value: provider,
-					children: provider
-				}, provider))]
+				options: providerOptions,
+				onChange: selectProvider,
+				open: openMenu === MENU_PROVIDER,
+				onOpenChange: openOnly(MENU_PROVIDER)
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
-				"aria-label": t("filter.modelLabel"),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
+				id: MENU_MODEL,
+				ariaLabel: t("filter.modelLabel"),
 				value: value.model,
-				onChange: (event) => {
+				options: modelMenuOptions,
+				onChange: (next) => {
 					onChange({
 						...value,
-						model: event.target.value
+						model: next
 					});
 				},
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-					value: "",
-					children: t("filter.modelAll")
-				}), modelChoices.map((model) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-					value: model,
-					children: model
-				}, model))]
+				open: openMenu === MENU_MODEL,
+				onOpenChange: openOnly(MENU_MODEL)
 			})
 		]
 	}), value.range === "custom" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -936,9 +1141,14 @@ const tokenIcon = () => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
 	"aria-hidden": "true",
 	focusable: "false",
 	children: [
-		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3 13V8" }),
-		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 13V4" }),
-		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M13 13V6" })
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("ellipse", {
+			cx: "8",
+			cy: "3.5",
+			rx: "4.5",
+			ry: "1.8"
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3.5 3.5v9c0 1 2.01 1.8 4.5 1.8s4.5-.8 4.5-1.8v-9" }),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3.5 8c0 1 2.01 1.8 4.5 1.8s4.5-.8 4.5-1.8" })
 	]
 });
 const costIcon = () => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
@@ -953,7 +1163,17 @@ const costIcon = () => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
 	strokeLinejoin: "round",
 	"aria-hidden": "true",
 	focusable: "false",
-	children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 2v12" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M11 4.8c-.6-.9-1.6-1.4-2.8-1.4-1.8 0-3 1-3 2.4 0 3 6 1.4 6 4.2 0 1.4-1.2 2.4-3 2.4-1.3 0-2.3-.5-3-1.5" })]
+	children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("circle", {
+		cx: "8",
+		cy: "8",
+		r: "5.25"
+	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("circle", {
+		cx: "8",
+		cy: "8",
+		r: "1",
+		fill: "currentColor",
+		stroke: "none"
+	})]
 });
 /**
 * Render the compact summary pills and their mutually exclusive popovers.
@@ -996,7 +1216,7 @@ function SummaryPills({ summary, costCoverage, t }) {
 	const hitRateText = formatPercent(summary.cacheHitRate);
 	const totalTokensText = formatTokens(summary.totalTokens);
 	const costText = formatCoverageCost(summary.costUsd, costCoverage);
-	const requestsText = formatInteger(summary.requests);
+	const requestsText = formatCompactCount(summary.requests);
 	const tokenPillText = t("summary.pill.tokens", {
 		tokens: totalTokensText,
 		rate: hitRateText
@@ -1049,7 +1269,7 @@ function SummaryPills({ summary, costCoverage, t }) {
 							children: t("summary.tokensTitle")
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "dsh-ai-usage-popoverTotal",
-							children: formatInteger(summary.totalTokens)
+							children: formatTokens(summary.totalTokens)
 						})]
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -1062,19 +1282,19 @@ function SummaryPills({ summary, costCoverage, t }) {
 					}),
 					popoverRow({
 						label: t("summary.uncachedInput"),
-						value: formatInteger(summary.inputTokens)
+						value: formatTokens(summary.inputTokens)
 					}),
 					popoverRow({
 						label: t("summary.cacheRead"),
-						value: formatInteger(summary.cacheReadTokens)
+						value: formatTokens(summary.cacheReadTokens)
 					}),
 					popoverRow({
 						label: t("summary.output"),
-						value: formatInteger(summary.outputTokens)
+						value: formatTokens(summary.outputTokens)
 					}),
 					summary.cacheWriteTokens > 0 ? popoverRow({
 						label: t("summary.cacheWrite"),
-						value: formatInteger(summary.cacheWriteTokens)
+						value: formatTokens(summary.cacheWriteTokens)
 					}) : null
 				] }) : null
 			})]
@@ -2302,38 +2522,37 @@ function UsagePage({ t, connection }) {
 				children: [
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 						className: "dsh-ai-usage-heading",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", { children: t("page.title") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-toolbar",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FilterBar, {
-									value: filter,
-									filters: filterOptions,
-									onChange: setFilter,
-									t
-								}),
-								visible === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryPills, {
-									summary: visible.result.summary,
-									costCoverage,
-									t
-								}),
-								HintBubble({
-									label: pricingInfo,
-									placement: "bottom",
-									id: REFRESH_HINT_ID,
-									className: "dsh-ai-usage-refreshHint",
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-										type: "button",
-										className: "dsh-ai-usage-button dsh-ai-usage-refreshButton",
-										onClick: () => {
-											handleRefresh();
-										},
-										disabled: refreshDisabled,
-										"aria-busy": refreshing || pending,
-										"aria-describedby": REFRESH_HINT_ID,
-										children: [RefreshIcon(), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: refreshLabel })]
-									})
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "dsh-ai-usage-headingRow",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", { children: t("page.title") }), HintBubble({
+								label: pricingInfo,
+								placement: "bottom",
+								id: REFRESH_HINT_ID,
+								className: "dsh-ai-usage-refreshHint",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+									type: "button",
+									className: "dsh-ai-usage-button dsh-ai-usage-refreshButton",
+									onClick: () => {
+										handleRefresh();
+									},
+									disabled: refreshDisabled,
+									"aria-busy": refreshing || pending,
+									"aria-describedby": REFRESH_HINT_ID,
+									children: [RefreshIcon(), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: refreshLabel })]
 								})
-							]
+							})]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "dsh-ai-usage-toolbar",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FilterBar, {
+								value: filter,
+								filters: filterOptions,
+								onChange: setFilter,
+								t
+							}), visible === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryPills, {
+								summary: visible.result.summary,
+								costCoverage,
+								t
+							})]
 						})]
 					}),
 					loadError === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -2941,12 +3160,22 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-heading {
+  position: relative;
+  z-index: 20;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
+  flex-direction: column;
+  gap: 8px;
   padding-top: 16px;
   margin-bottom: 12px;
+  overflow: visible;
+}
+
+.dsh-ai-usage-headingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
 }
 
 .dsh-ai-usage-heading h1 {
@@ -2961,10 +3190,10 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-toolbar {
   display: flex;
-  flex: 1 1 0;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 6px 8px;
   min-width: 0;
 }
@@ -2998,8 +3227,7 @@ const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-input,
-.dsh-ai-usage-select {
+.dsh-ai-usage-input {
   box-sizing: border-box;
   height: 28px;
   padding: 0 8px;
@@ -3013,23 +3241,140 @@ const USAGE_PAGE_CSS = `
   accent-color: var(--dsw-alias-state-business-primary);
 }
 
-.dsh-ai-usage-select {
-  max-width: 180px;
-  cursor: pointer;
-}
-
 @media (hover: hover) {
-  .dsh-ai-usage-input:hover,
-  .dsh-ai-usage-select:hover {
+  .dsh-ai-usage-input:hover {
     border-color: var(--dsw-alias-border-l2);
     color: var(--dsw-alias-label-primary);
   }
 }
 
-.dsh-ai-usage-input:focus,
-.dsh-ai-usage-select:focus {
+.dsh-ai-usage-input:focus {
   border-color: var(--dsw-alias-state-business-primary);
   outline: none;
+}
+
+.dsh-ai-usage-selectWrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+.dsh-ai-usage-selectTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  max-width: 180px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-selectTrigger:hover {
+    border-color: var(--dsw-alias-border-l2);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-selectTrigger[aria-expanded='true'] {
+  border-color: var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-selectValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsh-ai-usage-selectCaret {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.dsh-ai-usage-selectPanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  min-width: 140px;
+  max-width: min(260px, calc(100vw - 32px));
+  max-height: 320px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, #2b2d31);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.dsh-ai-usage-selectPanel[hidden] {
+  display: none;
+}
+
+.dsh-ai-usage-selectOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dsh-ai-usage-selectOptionLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-selectOption:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-selectOptionActive,
+.dsh-ai-usage-selectOption[aria-selected='true'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-selectOptionActive {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.dsh-ai-usage-selectCheck {
+  flex: none;
+  color: var(--dsw-alias-label-primary);
+  font-size: 11px;
+  line-height: 1;
 }
 
 .dsh-ai-usage-input[aria-invalid='true'] {
@@ -3081,7 +3426,7 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-button:focus-visible,
 .dsh-ai-usage-pill:focus-visible,
 .dsh-ai-usage-input:focus-visible,
-.dsh-ai-usage-select:focus-visible,
+.dsh-ai-usage-selectTrigger:focus-visible,
 .dsh-ai-usage-statusDot:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
@@ -3113,6 +3458,7 @@ const USAGE_PAGE_CSS = `
   align-items: center;
   gap: 6px;
   min-width: 0;
+  margin-left: auto;
 }
 
 .dsh-ai-usage-pillWrap {
@@ -3128,10 +3474,10 @@ const USAGE_PAGE_CSS = `
   box-sizing: border-box;
   height: 28px;
   padding: 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 0;
   border-radius: 999px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 12px;
   line-height: 18px;
@@ -3141,7 +3487,7 @@ const USAGE_PAGE_CSS = `
 
 @media (hover: hover) {
   .dsh-ai-usage-pill:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
+    background: color-mix(in srgb, var(--dsw-alias-label-primary) 11%, transparent);
     color: var(--dsw-alias-label-primary);
   }
 }
@@ -3257,16 +3603,16 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-hintBubble {
   position: absolute;
   left: 50%;
-  z-index: 40;
+  z-index: 60;
   box-sizing: border-box;
   width: max-content;
   max-width: 240px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: #1f2937;
-  color: #f8fafc;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  padding: 5px 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--dsh-tooltip-bg, #3f4248);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
   font-size: 11px;
   font-weight: 400;
   line-height: 16px;
@@ -3296,6 +3642,7 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-refreshHint > .dsh-ai-usage-hintBubble {
+  top: calc(100% + 6px);
   right: 0;
   left: auto;
   transform: none;
@@ -3705,6 +4052,10 @@ const USAGE_PAGE_CSS = `
 
   .dsh-ai-usage-toolbar {
     justify-content: flex-start;
+  }
+
+  .dsh-ai-usage-pills {
+    margin-left: 0;
   }
 }
 ${CHART_CSS}`;

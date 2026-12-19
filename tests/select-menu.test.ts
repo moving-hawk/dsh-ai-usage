@@ -1,0 +1,220 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  collectText,
+  createHooks,
+  createJsxRuntime,
+  createLoader,
+  findAllElements,
+  type JsxElement,
+} from './support/tsx-harness.ts'
+
+const projectRoot = fileURLToPath(new URL('..', import.meta.url))
+
+const OPTIONS = [
+  { value: '24h', label: '24h' },
+  { value: '7d', label: '7d' },
+  { value: '30d', label: '30d' },
+  { value: 'all', label: 'All' },
+  { value: 'custom', label: 'Custom' },
+]
+
+function byClass(node: unknown, className: string): JsxElement[] {
+  return findAllElements(node, (element) => {
+    const value = element.props.className
+    return typeof value === 'string' && value.split(/\s+/).includes(className)
+  })
+}
+
+function keyEvent(key: string) {
+  return {
+    key,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true },
+  }
+}
+
+function setupMenu(overrides: Record<string, unknown> = {}) {
+  const hooks = createHooks()
+  const load = createLoader(hooks.react, createJsxRuntime())
+  const { SelectMenu } = load(path.join(projectRoot, 'src/client/components/SelectMenu.tsx')).exports as {
+    SelectMenu: (props: unknown) => unknown
+  }
+  const changes: string[] = []
+  const openCalls: boolean[] = []
+  const props: Record<string, any> = {
+    id: 'dsh-ai-usage-filter-range',
+    ariaLabel: 'Time range',
+    value: '24h',
+    options: OPTIONS,
+    onChange: (next: string) => {
+      changes.push(next)
+      props.value = next
+    },
+    open: false,
+    onOpenChange: (next: boolean) => {
+      openCalls.push(next)
+      props.open = next
+    },
+    ...overrides,
+  }
+  return {
+    hooks,
+    props,
+    changes,
+    openCalls,
+    render: () => hooks.render(SelectMenu, props),
+  }
+}
+
+function triggerOf(tree: unknown): JsxElement {
+  return byClass(tree, 'dsh-ai-usage-selectTrigger')[0]!
+}
+
+function panelOf(tree: unknown): JsxElement {
+  return byClass(tree, 'dsh-ai-usage-selectPanel')[0]!
+}
+
+function optionElements(tree: unknown): JsxElement[] {
+  return findAllElements(tree, element => element.props.role === 'option')
+}
+
+test('trigger is a compact button with text, caret, and listbox aria wiring', () => {
+  const { render } = setupMenu()
+  const tree = render()
+  const trigger = triggerOf(tree)
+  assert.equal(trigger.type, 'button')
+  assert.equal(trigger.props['aria-haspopup'], 'listbox')
+  assert.equal(trigger.props['aria-expanded'], false)
+  assert.equal(trigger.props['aria-controls'], 'dsh-ai-usage-filter-range-listbox')
+  assert.equal(trigger.props['aria-label'], 'Time range')
+  assert.equal(collectText(trigger), '24h▾')
+
+  const panel = panelOf(tree)
+  assert.equal(panel.props.role, 'listbox')
+  assert.equal(panel.props.id, 'dsh-ai-usage-filter-range-listbox')
+  assert.equal(panel.props.hidden, true)
+  assert.equal(optionElements(tree).length, 0, 'closed menus render no options')
+  assert.equal(findAllElements(tree, element => element.type === 'select').length, 0)
+})
+
+test('opening shows rounded option buttons, marks the selected option with a check, and selecting closes', () => {
+  const { render, props, changes, openCalls } = setupMenu({ value: '7d' })
+  let tree = render()
+  triggerOf(tree).props.onClick()
+  tree = render()
+  assert.equal(openCalls.at(-1), true)
+  assert.equal(props.open, true)
+  assert.equal(triggerOf(tree).props['aria-expanded'], true)
+  const panel = panelOf(tree)
+  assert.equal(panel.props.hidden, false)
+  const options = optionElements(tree)
+  assert.equal(options.length, 5)
+  assert.deepEqual(options.map(option => option.type), ['button', 'button', 'button', 'button', 'button'])
+  assert.deepEqual(options.map(option => option.props['aria-selected']), [false, true, false, false, false])
+  assert.deepEqual(options.map(option => collectText(option)), ['24h', '7d✓', '30d', 'All', 'Custom'])
+  assert.match(String(options[1]!.props.className), /dsh-ai-usage-selectOptionActive/)
+  assert.equal(panel.props['aria-activedescendant'], 'dsh-ai-usage-filter-range-option-1')
+
+  options[2]!.props.onClick()
+  tree = render()
+  assert.equal(changes.at(-1), '30d')
+  assert.equal(openCalls.at(-1), false)
+  assert.equal(triggerOf(tree).props['aria-expanded'], false)
+  assert.equal(collectText(triggerOf(tree)), '30d▾')
+  assert.equal(panelOf(tree).props.hidden, true)
+})
+
+test('keyboard navigation moves the active option and Enter selects it; Escape closes', () => {
+  const { render, props, changes } = setupMenu({ value: '24h' })
+  let tree = render()
+  triggerOf(tree).props.onKeyDown(keyEvent('ArrowDown'))
+  tree = render()
+  assert.equal(props.open, true)
+  assert.equal(triggerOf(tree).props['aria-expanded'], true)
+
+  triggerOf(tree).props.onKeyDown(keyEvent('ArrowDown'))
+  tree = render()
+  let options = optionElements(tree)
+  assert.match(String(options[1]!.props.className), /dsh-ai-usage-selectOptionActive/)
+  assert.equal(panelOf(tree).props['aria-activedescendant'], 'dsh-ai-usage-filter-range-option-1')
+
+  triggerOf(tree).props.onKeyDown(keyEvent('ArrowUp'))
+  tree = render()
+  options = optionElements(tree)
+  assert.match(String(options[0]!.props.className), /dsh-ai-usage-selectOptionActive/)
+
+  triggerOf(tree).props.onKeyDown(keyEvent('End'))
+  tree = render()
+  options = optionElements(tree)
+  assert.match(String(options[4]!.props.className), /dsh-ai-usage-selectOptionActive/)
+
+  triggerOf(tree).props.onKeyDown(keyEvent('Enter'))
+  tree = render()
+  assert.equal(changes.at(-1), 'custom')
+  assert.equal(props.open, false)
+  assert.equal(triggerOf(tree).props['aria-expanded'], false)
+
+  // Reopen with ArrowUp (highlights the last option) and close with Escape.
+  triggerOf(tree).props.onKeyDown(keyEvent('ArrowUp'))
+  tree = render()
+  assert.equal(props.open, true)
+  assert.match(String(optionElements(tree)[4]!.props.className), /dsh-ai-usage-selectOptionActive/)
+  triggerOf(tree).props.onKeyDown(keyEvent('Escape'))
+  tree = render()
+  assert.equal(props.open, false)
+  assert.equal(triggerOf(tree).props['aria-expanded'], false)
+})
+
+test('Enter or Space opens a closed trigger without changing the value', () => {
+  for (const key of ['Enter', ' ']) {
+    const menu = setupMenu()
+    let tree = menu.render()
+    triggerOf(tree).props.onKeyDown(keyEvent(key))
+    tree = menu.render()
+    assert.equal(menu.props.open, true, `${key} opens the menu`)
+    assert.deepEqual(menu.changes, [], `${key} does not select immediately`)
+    assert.equal(triggerOf(tree).props['aria-expanded'], true)
+  }
+})
+
+test('an open menu registers outside-click and Escape listeners on the document and cleans them up', () => {
+  type Listener = (event: { key?: string; target?: unknown }) => void
+  const listeners = new Map<string, Set<Listener>>()
+  const fakeDocument = {
+    addEventListener(type: string, listener: Listener) {
+      const set = listeners.get(type) ?? new Set<Listener>()
+      set.add(listener)
+      listeners.set(type, set)
+    },
+    removeEventListener(type: string, listener: Listener) {
+      listeners.get(type)?.delete(listener)
+    },
+  }
+  const original = (globalThis as { document?: unknown }).document
+  ;(globalThis as { document?: unknown }).document = fakeDocument
+  try {
+    const menu = setupMenu({ open: true })
+    menu.render()
+    assert.ok((listeners.get('pointerdown')?.size ?? 0) > 0)
+    assert.ok((listeners.get('keydown')?.size ?? 0) > 0)
+
+    for (const listener of listeners.get('pointerdown') ?? []) listener({ target: null })
+    assert.equal(menu.props.open, false)
+    assert.equal(menu.openCalls.at(-1), false)
+
+    menu.props.open = true
+    menu.render()
+    for (const listener of listeners.get('keydown') ?? []) listener({ key: 'Escape' })
+    assert.equal(menu.props.open, false)
+    assert.equal(menu.openCalls.at(-1), false)
+
+    menu.hooks.dispose()
+    for (const set of listeners.values()) assert.equal(set.size, 0, 'listeners are removed on unmount')
+  } finally {
+    if (original === undefined) delete (globalThis as { document?: unknown }).document
+    else (globalThis as { document?: unknown }).document = original
+  }
+})
