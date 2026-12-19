@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "AI Usage",
+    "description": "Tracks token consumption and estimated API cost across providers and models, with hourly and daily trend charts and filters.",
+    "detail": "docs/DETAIL.md"
+  },
+  "nav": {
+    "title": "AI Usage"
+  }
+}

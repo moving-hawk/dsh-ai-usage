@@ -1,0 +1,262 @@
+/**
+ * Range/granularity/filter aggregation over the hour-bucket ledger.
+ *
+ * Costs are applied at query time from the current matcher, so a catalog
+ * refresh immediately re-prices historical buckets.
+ */
+
+import type {
+  HourBucket,
+  MatchResult,
+  PricingModelEntry,
+  TokenCounts,
+  UsageBreakdownRow,
+  UsageFilterOptions,
+  UsageGranularity,
+  UsagePricingMeta,
+  UsageQueryParams,
+  UsageQueryResult,
+  UsageSeriesPoint,
+  UsageSummary,
+} from '../shared/types.ts'
+import { calculateTokenCost } from './calculator.ts'
+import type { ModelMatcher } from './matcher.ts'
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+const MINUTE_MS = 60_000
+/** Upper bound on emitted series points (guards huge RPC ranges). */
+export const MAX_SERIES_POINTS = 20_000
+
+function periodMsOf(granularity: UsageGranularity): number {
+  return granularity === 'hour' ? HOUR_MS : DAY_MS
+}
+
+/**
+ * Align an instant to the start of its local period for a fixed UTC offset.
+ * @param epochMs - UTC instant in milliseconds.
+ * @param offsetMs - offset east of UTC in milliseconds.
+ * @param periodMs - period length (hour or day).
+ * @returns the period start as a UTC epoch millisecond value.
+ */
+export function alignToLocalPeriod(epochMs: number, offsetMs: number, periodMs: number): number {
+  return Math.floor((epochMs + offsetMs) / periodMs) * periodMs - offsetMs
+}
+
+function emptyCounts(): TokenCounts {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    requests: 0,
+  }
+}
+
+function totalTokensOf(counts: Pick<TokenCounts, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>): number {
+  return counts.inputTokens + counts.outputTokens + counts.cacheReadTokens + counts.cacheWriteTokens
+}
+
+function addCounts(target: TokenCounts, source: TokenCounts): void {
+  target.inputTokens += source.inputTokens
+  target.outputTokens += source.outputTokens
+  target.cacheReadTokens += source.cacheReadTokens
+  target.cacheWriteTokens += source.cacheWriteTokens
+  target.reasoningTokens += source.reasoningTokens
+  target.requests += source.requests
+}
+
+function validateParams(params: UsageQueryParams): void {
+  if (
+    typeof params.startMs !== 'number'
+    || typeof params.endMs !== 'number'
+    || !Number.isFinite(params.startMs)
+    || !Number.isFinite(params.endMs)
+  ) {
+    throw new RangeError('usage.query requires finite startMs and endMs')
+  }
+  if (params.endMs < params.startMs) {
+    throw new RangeError('usage.query requires endMs >= startMs')
+  }
+  if (params.granularity !== 'hour' && params.granularity !== 'day') {
+    throw new RangeError(`usage.query granularity must be 'hour' or 'day'`)
+  }
+  if (
+    typeof params.tzOffsetMinutes !== 'number'
+    || !Number.isFinite(params.tzOffsetMinutes)
+    || Math.abs(params.tzOffsetMinutes) > 14 * 60
+  ) {
+    throw new RangeError('usage.query tzOffsetMinutes must be a finite offset within ±14 hours')
+  }
+}
+
+interface BreakdownAccumulator extends TokenCounts {
+  provider: string
+  model: string
+  costUsd: number
+  matchType: UsageBreakdownRow['matchType']
+  pricingStatus: UsageBreakdownRow['pricingStatus']
+  isReferencePrice: boolean
+  matchedProviderId?: string
+  matchedModelId?: string
+}
+
+function matchKey(provider: string, model: string): string {
+  return `${provider}\u0000${model}`
+}
+
+function matchedOf(entry: PricingModelEntry | undefined): { matchedProviderId?: string; matchedModelId?: string } {
+  if (entry === undefined) return {}
+  return { matchedProviderId: entry.providerId, matchedModelId: entry.modelId }
+}
+
+/**
+ * Aggregate buckets into summary totals, a zero-filled time series, and a
+ * provider/model breakdown.
+ *
+ * Periods are aligned to the client's fixed UTC offset (UTC+8 =
+ * `tzOffsetMinutes: 480`): a bucket joins the query when its aligned period
+ * falls between the aligned range start and end, and every period in that span
+ * is emitted, including empty ones with zero tokens and cost.
+ * @param buckets - hour buckets from the ledger (unfiltered).
+ * @param matcher - current pricing matcher.
+ * @param pricingMeta - catalog freshness metadata copied into the result.
+ * @param params - range, granularity, timezone offset, and provider/model filters.
+ * @returns summary, series, breakdown, available filters, and pricing metadata.
+ */
+export function queryUsage(
+  buckets: readonly HourBucket[],
+  matcher: ModelMatcher,
+  pricingMeta: UsagePricingMeta,
+  params: UsageQueryParams,
+): UsageQueryResult {
+  validateParams(params)
+
+  const offsetMs = params.tzOffsetMinutes * MINUTE_MS
+  const periodMs = periodMsOf(params.granularity)
+  const startPeriod = alignToLocalPeriod(params.startMs, offsetMs, periodMs)
+  const endPeriod = alignToLocalPeriod(params.endMs, offsetMs, periodMs)
+  const periodCount = Math.floor((endPeriod - startPeriod) / periodMs) + 1
+  if (periodCount > MAX_SERIES_POINTS) {
+    throw new RangeError(`usage.query range spans ${periodCount} periods; narrow the range or use a coarser granularity`)
+  }
+
+  const providerFilter = params.provider === '' ? undefined : params.provider
+  const modelFilter = params.model === '' ? undefined : params.model
+
+  // Available filter options come from every bucket overlapping the range,
+  // before provider/model narrowing, so the UI can keep its dropdowns stable.
+  const providerSet = new Set<string>()
+  const modelSet = new Set<string>()
+  const modelsByProvider = new Map<string, Set<string>>()
+  const rangeBuckets: Array<{ bucket: HourBucket; period: number }> = []
+  for (const bucket of buckets) {
+    const period = alignToLocalPeriod(bucket.hourEpochMs, offsetMs, periodMs)
+    if (period < startPeriod || period > endPeriod) continue
+    rangeBuckets.push({ bucket, period })
+    providerSet.add(bucket.provider)
+    modelSet.add(bucket.model)
+    let models = modelsByProvider.get(bucket.provider)
+    if (models === undefined) {
+      models = new Set<string>()
+      modelsByProvider.set(bucket.provider, models)
+    }
+    models.add(bucket.model)
+  }
+
+  const filters: UsageFilterOptions = {
+    providers: [...providerSet].sort(),
+    models: [...modelSet].sort(),
+    modelsByProvider: Object.fromEntries(
+      [...modelsByProvider.entries()]
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([provider, models]) => [provider, [...models].sort()]),
+    ),
+  }
+
+  const series: UsageSeriesPoint[] = []
+  for (let index = 0; index < periodCount; index += 1) {
+    series.push({
+      bucketMs: startPeriod + index * periodMs,
+      ...emptyCounts(),
+      totalTokens: 0,
+      costUsd: 0,
+    })
+  }
+
+  const breakdown = new Map<string, BreakdownAccumulator>()
+  const summaryCounts = emptyCounts()
+  let summaryCost = 0
+  const matchCache = new Map<string, MatchResult>()
+
+  for (const { bucket, period } of rangeBuckets) {
+    if (providerFilter !== undefined && bucket.provider !== providerFilter) continue
+    if (modelFilter !== undefined && bucket.model !== modelFilter) continue
+
+    const key = matchKey(bucket.provider, bucket.model)
+    let match = matchCache.get(key)
+    if (match === undefined) {
+      match = matcher.match(bucket.provider, bucket.model)
+      matchCache.set(key, match)
+    }
+    const { costUsd, pricingStatus } = calculateTokenCost(bucket, match)
+
+    const seriesIndex = Math.floor((period - startPeriod) / periodMs)
+    const point = series[seriesIndex] as UsageSeriesPoint
+    addCounts(point, bucket)
+    point.costUsd += costUsd
+
+    let row = breakdown.get(key)
+    if (row === undefined) {
+      row = {
+        provider: bucket.provider,
+        model: bucket.model,
+        ...emptyCounts(),
+        costUsd: 0,
+        matchType: match.matchType,
+        pricingStatus,
+        isReferencePrice: match.isReferencePrice,
+        ...matchedOf(match.entry),
+      }
+      breakdown.set(key, row)
+    }
+    addCounts(row, bucket)
+    row.costUsd += costUsd
+
+    addCounts(summaryCounts, bucket)
+    summaryCost += costUsd
+  }
+
+  for (const point of series) {
+    point.totalTokens = totalTokensOf(point)
+  }
+
+  const breakdownRows: UsageBreakdownRow[] = [...breakdown.values()]
+    .map((row) => ({
+      ...row,
+      totalTokens: totalTokensOf(row),
+    }))
+    .sort((left, right) => {
+      if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd
+      if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens
+      if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1
+      return left.model < right.model ? -1 : left.model > right.model ? 1 : 0
+    })
+
+  const promptTokens = summaryCounts.inputTokens + summaryCounts.cacheReadTokens + summaryCounts.cacheWriteTokens
+  const summary: UsageSummary = {
+    ...summaryCounts,
+    totalTokens: totalTokensOf(summaryCounts),
+    costUsd: summaryCost,
+    cacheHitRate: promptTokens > 0 ? summaryCounts.cacheReadTokens / promptTokens : 0,
+  }
+
+  return {
+    summary,
+    series,
+    breakdown: breakdownRows,
+    filters,
+    pricingMeta: { fetchedAt: pricingMeta.fetchedAt, modelCount: pricingMeta.modelCount },
+  }
+}

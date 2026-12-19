@@ -1,0 +1,154 @@
+# `@moving-hawk/dsh-ai-usage` 架构设计文档
+
+## 1. 目标与范围
+
+本插件为 DeepSeek Harness (DSH) 提供跨会话的 AI 模型 Token 消耗与 API 费用统计能力：
+- 从 `https://models.dev/api.json` 获取模型与定价信息，并做本地裁剪缓存。
+- 通过 4 级字典/归一化/关键字匹配引擎，将 DSH 实际使用的 `(provider, model)` 映射到 `models.dev` 定价条目。
+- 基于 DSH 内置的 `TokenUsage` 事件流实时累加计量，**独立持久化账本，不受 Session 文件删除影响**。
+- 提供符合 DSH 官方 UI 规范的独立页面（`sidebar.panellist` + `main`），支持按小时/按天、自定义时间区间、Provider 与 Model 筛选，展示趋势折线图与总计明细。
+
+---
+
+## 2. 核心数据模型
+
+### 2.1 小时聚合桶（`HourBucket`）
+持久化于 `ctx.storageDomain` 的 `buckets` 表，主键为 `${hourEpochMs}|${provider}|${model}`（`hourEpochMs` 为 UTC 整点毫秒时间戳，`Math.floor(time / 3_600_000) * 3_600_000`）：
+
+```ts
+export interface TokenCounts {
+  inputTokens: number;       // 未命中缓存的输入
+  outputTokens: number;      // 输出（含 reasoningTokens）
+  cacheReadTokens: number;   // 缓存读取
+  cacheWriteTokens: number;  // 缓存写入
+  reasoningTokens: number;   // 推理 token（outputTokens 子集）
+  requests: number;          // 计费请求/尝试次数
+}
+
+export interface HourBucket extends TokenCounts {
+  hourEpochMs: number;
+  provider: string;
+  model: string;
+  updatedAt: number;
+}
+```
+
+### 2.2 会话游标（`SessionCursor`）
+持久化于 `ctx.storageDomain` 的 `cursors` 表，主键为 `sessionId`，用于幂等去重与断点续扫：
+
+```ts
+export interface SessionCursor {
+  sessionId: string;
+  lastSeq: number;           // 已入账的最大 SessionEvent.seq
+  lastProvider?: string;     // 最近一次观测到的 provider（用于补齐 assistant/attempt）
+  lastModel?: string;        // 最近一次观测到的 model
+  updatedAt: number;
+}
+```
+
+> **不删除策略**：当某 Session 文件被用户删除时，`buckets` 中的历史计数**永不扣减**；`cursors` 仅作为已处理游标留存，不影响账本。
+
+### 2.3 裁剪后的定价缓存（`PricingCatalogCache`）
+`https://models.dev/api.json` 原始体积约 6.8 MB。Host 拉取后立即裁剪，只保留计费与匹配所需字段并存入 `ctx.storageDomain` 的 `global` 键 `pricingCatalog`：
+
+```ts
+export interface ModelCost {
+  input: number;             // USD per 1M tokens
+  output: number;            // USD per 1M tokens
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
+}
+
+export interface PricingModelEntry {
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  name: string;
+  family?: string;
+  canonicalModelId?: string; // 如 "deepseek/deepseek-v4-pro-0813"
+  cost?: ModelCost;          // undefined 表示未知价格；cost.input === 0 表示明确免费
+}
+
+export interface PricingCatalogCache {
+  etag?: string;
+  fetchedAt: number;
+  models: PricingModelEntry[];
+}
+```
+
+---
+
+## 3. 数据采集与实时累加机制（`UsageIndexer`）
+
+### 3.1 事件口径
+与 `@deepseek-ai/dsh-token-meter` 保持一致，处理两类事件：
+1. **`assistant/message`**：
+   - `usage`：优先取 `event.data.usage`，缺失时取 `event.data.stream` 中最后一个 `chunk.type === 'usage'` 的 `chunk.usage`。
+   - `provider / model`：取 `event.data.message.source` 中的 `{ provider, model }`，同时更新该 `sessionId` 游标的 `lastProvider / lastModel`。
+2. **`assistant/attempt`**（重试/中断的计费尝试）：
+   - `usage`：取 `event.data.stream` 中最后一个 `chunk.type === 'usage'` 的 `chunk.usage`。
+   - `provider / model`：优先沿用同 Session 最近的 `lastProvider / lastModel`；若仍未知则记为 `unknown`。
+
+### 3.2 幂等与增量流程
+- **冷启动回溯**：插件启动后异步执行一次 `ctx.sessionQuery.listSessions()`，对每个 Session 读取 `readSession(id)`，跳过 `event.seq <= cursor.lastSeq` 的事件，仅将新事件累加进 `HourBucket` 并推进 `cursor.lastSeq`。
+- **实时增量**：监听 `ctx.on('session/event', (session, event) => ...)`，当收到 `assistant/message` 或 `assistant/attempt` 时，检查 `event.seq > cursor.lastSeq`，立即累加到对应 `HourBucket` 并持久化。
+
+---
+
+## 4. 模型匹配引擎（`ModelMatcher`）与计费公式
+
+### 4.1 4 级匹配策略
+输入 `(provider, model)`，输出 `MatchResult`（含 `matchType`: `'exact' | 'normalized' | 'canonical' | 'keyword' | 'unmatched'`、命中的 `PricingModelEntry` 及是否“参考官方价”）：
+
+1. **L1 精确匹配**：`(provider, model)` 忽略大小写精确命中 `PricingModelEntry`。
+2. **L2 别名与归一化匹配**：
+   - Provider 别名映射：`gemini -> google`、`bedrock -> amazon-bedrock`、`vertex -> google-vertex`、`zhipu -> zhipuai`、`moonshot -> moonshotai`、`qwen/dashscope -> alibaba` 等。
+   - Model 名归一化：转小写、剥离 `<vendor>/` 前缀（OpenRouter）、剥离区域前缀（`us.`/`eu.`/`global.`）、剥离尾缀（`@default`、`@YYYYMMDD`、`:0`、`-YYYY-MM-DD`、`-YYYYMMDD`、`-latest`）。
+3. **L3 跨 Provider Canonical / 关键字打分匹配**：
+   - 当 Provider 为自定义中转（如 `openai-compatible`、自建网关）或 L1/L2 未命中时，按归一化后的 `canonicalModelId` 或关键字/版本号 token（如 `claude`, `sonnet`, `4`, `6` / `deepseek`, `v4`, `pro` / `gpt`, `4o`, `mini`）跨 Provider 匹配第一方官方条目，标记 `isReferencePrice: true`。
+4. **L4 未命中降级**：
+   - 返回 `matchType: 'unmatched'`，费用记为 `0`，UI 明细表中标注未匹配状态。
+
+### 4.2 费用计算公式（`calculator.ts`）
+所有 `cost` 单位为 **USD / 1M tokens**：
+- 若 `entry?.cost === undefined`：返回 `costUsd: 0, pricingStatus: 'unmatched' | 'no-price'`。
+- 若 `entry.cost` 存在：
+  - `inputCost = (inputTokens * cost.input) / 1e6`
+  - `cacheReadCost = (cacheReadTokens * (cost.cacheRead ?? cost.input)) / 1e6`
+  - `cacheWriteCost = (cacheWriteTokens * (cost.cacheWrite ?? cost.input)) / 1e6`
+  - `outputCost`：
+    - 若 `cost.reasoning !== undefined && reasoningTokens > 0`：
+      `normalOut = Math.max(0, outputTokens - reasoningTokens)`
+      `outputCost = (normalOut * cost.output + reasoningTokens * cost.reasoning) / 1e6`
+    - 否则：`outputCost = (outputTokens * cost.output) / 1e6`
+  - `totalCostUsd = inputCost + cacheReadCost + cacheWriteCost + outputCost`
+
+---
+
+## 5. Host ↔ Client RPC 契约
+
+Client 通过 `host.call(method, args)` 调用 Host：
+
+| Method | 入参 | 返回值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `usage.query` | `{ startMs, endMs, granularity: 'hour' \| 'day', tzOffsetMinutes, provider?, model? }` | `{ summary, series, breakdown, filters, pricingMeta }` | 核心查询接口：返回区间总计、时间序列点、按 Provider/Model 分组明细、可用筛选项及价格表刷新时间 |
+| `pricing.refresh` | `{ force?: boolean }` | `{ ok, modelCount, fetchedAt, fromCache }` | 手动触发刷新 `models.dev/api.json`（带 `If-None-Match`） |
+| `indexer.status` | `{}` | `{ ready, scannedSessions, bucketCount, lastEventAt }` | 获取账本索引状态 |
+
+---
+
+## 6. Client UI 设计
+
+- **入口注册**：
+  - `sidebar.panellist`：`{ id: 'ai-usage', order: 20, label: () => t('nav.title') }`
+  - `main`：`{ key: 'ai-usage' }`
+- **页面结构**（参考 `@deepseek-ai/dsh-client-ui-schedule` 与 `@deepseek-ai/dsh-client-ui-plugin-manager` 的留白、标题栏与卡片层级）：
+  1. **顶部栏**：页面标题 + 价格表状态/刷新按钮。
+  2. **筛选栏**：快捷时间区间（近 24 小时 / 近 7 天 / 近 30 天 / 自定义起止日期）+ 粒度切换（按小时 / 按天）+ Provider 下拉 + Model 下拉。
+  3. **总计卡片区**：总 Token（含输入/输出/缓存拆分）、总预估费用（USD）、请求次数、缓存命中率。
+  4. **趋势折线图**：原生 React + SVG，支持在「Token 消耗」与「预估费用 (USD)」双视角间切换，支持鼠标悬停 Tooltip 展示该时间点明细。
+  5. **Provider / Model 明细表**：展示每个 `(provider, model)` 的请求数、输入/输出/缓存 Token、预估费用、以及匹配状态徽标（精确匹配 / 参考官方价 / 免费 / 未匹配）。
+- **主题与多语言**：
+  - 全部样式加 `.dsh-ai-usage-*` 前缀，使用 `--dsw-*` CSS 变量适配浅色/深色主题。
+  - 通过 `ctx.locale.register` / `ctx.locale.bind` 支持 `en` 与 `zh`。

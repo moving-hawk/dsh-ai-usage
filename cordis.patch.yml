@@ -1,0 +1,4 @@
+- insert:
+    - id: ai-usage
+      name: '@moving-hawk/dsh-ai-usage'
+      config: {}

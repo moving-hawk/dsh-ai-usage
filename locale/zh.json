@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "AI 用量",
+    "description": "统计不同 Provider 与模型的 Token 消耗量及 API 预估费用，提供按小时/按天筛选与趋势图表。",
+    "detail": "docs/DETAIL.md"
+  },
+  "nav": {
+    "title": "AI 用量"
+  }
+}
