@@ -93,11 +93,17 @@ test('range-wide top four are chosen by the active metric, the rest is folded in
   assert.deepEqual(plan.topKeys, sources.slice(0, 4).map(source => sourceKey(source.provider, source.model)))
   assert.equal(plan.legend.length, 5)
   assert.deepEqual(plan.legend.slice(0, 4).map(entry => entry.label), ['m1', 'm2', 'm3', 'm4'])
+  assert.deepEqual(
+    plan.legend.slice(0, 4).map(entry => entry.provider),
+    ['p1', 'p2', 'p3', 'p4'],
+    'every top source exposes its provider for the two-line legend',
+  )
   const otherLegend = plan.legend[4]!
   assert.equal(otherLegend.kind, 'other')
   assert.equal(otherLegend.label, 'Other')
   assert.equal(otherLegend.value, 10)
   assert.equal(otherLegend.colorSlot, 'other')
+  assert.equal(otherLegend.provider, undefined)
 
   const bucket = plan.buckets[0]!
   assert.equal(bucket.hasSources, true)
@@ -135,7 +141,7 @@ test('top sources and folded other are computed per range, not per bucket', () =
   assert.equal(plan.buckets[2]!.groups.reduce((sum, group) => sum + group.value, 0), 80)
 })
 
-test('same short model names across providers keep the short label and expose the provider separately', () => {
+test('every source exposes the short model label and provider separately, including unique names', () => {
   const openai = makeSource('openai', 'acme/gpt-4o', 50, 1)
   const azure = makeSource('azure', 'other/gpt-4o', 40, 1)
   const unique = makeSource('anthropic', 'vendor/claude', 30, 1)
@@ -145,8 +151,8 @@ test('same short model names across providers keep the short label and expose th
   assert.deepEqual(labels, ['gpt-4o', 'gpt-4o', 'claude'])
   assert.deepEqual(
     plan.legend.map(entry => entry.provider),
-    ['openai', 'azure', undefined],
-    'only duplicate short model names carry a provider for muted disambiguation',
+    ['openai', 'azure', 'anthropic'],
+    'all source entries carry a provider for the muted second legend line',
   )
   assert.deepEqual(
     plan.legend.map(entry => entry.model),

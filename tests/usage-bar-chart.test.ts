@@ -388,7 +388,16 @@ test('stacked bars color the range-wide top four sources, fold the rest into oth
   assert.equal(legend.props['aria-label'], 'Sources')
   const items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
   assert.equal(items.length, 5)
-  assert.deepEqual(items.map(item => collectText(item)), ['model-a', 'model-b', 'model-c', 'model-d', 'Other'])
+  assert.deepEqual(
+    items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendModel')[0]!)),
+    ['model-a', 'model-b', 'model-c', 'model-d', 'Other'],
+  )
+  assert.deepEqual(
+    items.slice(0, 4).map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendProvider')[0]!)),
+    ['p1', 'p2', 'p3', 'p4'],
+  )
+  assert.equal(byClass(items[4]!, 'dsh-ai-usage-chartLegendProvider').length, 0,
+    'the folded other legend entry has no provider line')
 
   // Legend swatches and stacked segments share the same stable source color class.
   for (let index = 0; index < 4; index += 1) {
@@ -520,12 +529,18 @@ test('legend and tooltip source order follow the active metric while the source 
 
   let tree = render()
   let items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
-  assert.deepEqual(items.map(item => collectText(item)), ['m-tokens-heavy', 'm-cost-heavy'])
+  assert.deepEqual(
+    items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendModel')[0]!)),
+    ['m-tokens-heavy', 'm-cost-heavy'],
+  )
   const tokensSwatches = items.map(item => String(byClass(item, 'dsh-ai-usage-chartLegendSwatch')[0]!.props.className))
 
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
   items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
-  assert.deepEqual(items.map(item => collectText(item)), ['m-cost-heavy', 'm-tokens-heavy'])
+  assert.deepEqual(
+    items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendModel')[0]!)),
+    ['m-cost-heavy', 'm-tokens-heavy'],
+  )
   const costSwatches = items.map(item => String(byClass(item, 'dsh-ai-usage-chartLegendSwatch')[0]!.props.className))
   assert.deepEqual(costSwatches, [tokensSwatches[1], tokensSwatches[0]])
 
@@ -795,11 +810,14 @@ test('short-bar tooltips rest above the X-axis baseline and never cover time lab
   assert.ok(top + maxHeight <= 252 - 8, 'time labels keep their clearance')
 })
 
-test('metric switch and legend share one header row, with muted providers only for duplicate short names', () => {
+test('metric switch and legend share one header row, and every source shows its muted provider on a second line', () => {
   const { render } = setup([
     makeSourcePoint(0, [
       makeSource('openai', 'vendor/gpt-4o', 50, 1),
       makeSource('azure', 'other/gpt-4o', 40, 1),
+      makeSource('anthropic', 'vendor/claude', 30, 1),
+      makeSource('google', 'vendor/gemini', 20, 1),
+      makeSource('p5', 'vendor/other', 10, 1),
     ]),
   ])
   const tree = render()
@@ -817,18 +835,26 @@ test('metric switch and legend share one header row, with muted providers only f
   assert.equal(byClass(container, 'dsh-ai-usage-chartLegend').length, 0,
     'the legend no longer takes a separate line above the plot')
   const items = byClass(legend!, 'dsh-ai-usage-chartLegendItem')
+  assert.equal(items.length, 5)
   assert.deepEqual(
     items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendModel')[0]!)),
-    ['gpt-4o', 'gpt-4o'],
+    ['gpt-4o', 'gpt-4o', 'claude', 'gemini', 'Other'],
   )
   assert.deepEqual(
-    items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendProvider')[0]!)),
-    ['openai', 'azure'],
+    items.slice(0, 4).map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendProvider')[0]!)),
+    ['openai', 'azure', 'anthropic', 'google'],
   )
+  assert.equal(byClass(items[4]!, 'dsh-ai-usage-chartLegendProvider').length, 0,
+    'the folded other entry keeps a single label line')
   for (const item of items) assert.doesNotMatch(collectText(item), /\//)
 
-  const unique = setup([makeSourcePoint(0, [makeSource('openai', 'gpt-4o', 50, 1)])])
-  const uniqueTree = unique.render()
-  assert.equal(byClass(uniqueTree, 'dsh-ai-usage-chartLegendProvider').length, 0,
-    'a unique short model name does not repeat its provider')
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendItem\s*\{[^}]*align-items:\s*flex-start/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*margin-top:\s*3px/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*border-radius:\s*50%/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendLabel\s*\{[^}]*display:\s*flex/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendLabel\s*\{[^}]*flex-direction:\s*column/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendLabel\s*\{[^}]*line-height:\s*1\.2/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendProvider\s*\{[^}]*font-size:\s*(?:10|11)px/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceSwatch\s*\{[^}]*border-radius:\s*50%/)
+  assert.doesNotMatch(CHART_CSS, /\.dsh-ai-usage-(?:chartLegendSwatch|sourceSwatch)\s*\{[^}]*border-radius:(?!\s*50%)/)
 })

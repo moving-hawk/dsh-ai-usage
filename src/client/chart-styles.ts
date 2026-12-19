@@ -29,7 +29,7 @@ export const CHART_CSS = `
 
 .dsh-ai-usage-chartLegendItem {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   min-width: 0;
   max-width: 100%;
@@ -39,15 +39,18 @@ export const CHART_CSS = `
   flex: none;
   width: 7px;
   height: 7px;
+  margin-top: 3px;
   border-radius: 50%;
   background-color: var(--dsh-ai-usage-source-color);
 }
 
 .dsh-ai-usage-chartLegendLabel {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
   min-width: 0;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
@@ -58,10 +61,9 @@ export const CHART_CSS = `
 }
 
 .dsh-ai-usage-chartLegendProvider {
-  flex: none;
   color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
-  line-height: 14px;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
@@ -144,7 +146,7 @@ export const CHART_CSS = `
   width: 8px;
   height: 8px;
   margin-top: 3px;
-  border-radius: 2px;
+  border-radius: 50%;
   background-color: var(--dsh-ai-usage-source-color);
 }
 

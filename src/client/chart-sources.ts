@@ -73,9 +73,9 @@ export interface ChartSourceGroup {
 
 /**
  * One legend entry; `other` is present only when more than the top sources
- * exist. A source entry's `provider` is set only when duplicate short model
- * names need it to disambiguate, so the UI can render it as muted secondary
- * text instead of baking it into the model label.
+ * exist. Every source entry exposes its `provider` separately so the UI can
+ * always render it as a muted second line instead of baking it into the model
+ * label; the folded `other` entry has no provider.
  */
 export interface ChartLegendEntry {
   key: string
@@ -250,22 +250,12 @@ function legendLabels(entries: ReadonlyArray<{ key: string; provider: string; mo
   label: string
   provider?: string
 }> {
-  const shortCounts = new Map<string, number>()
-  for (const entry of entries) {
-    const short = shortModelName(entry.model)
-    shortCounts.set(short, (shortCounts.get(short) ?? 0) + 1)
-  }
-  const labels = new Map<string, { label: string; provider?: string }>()
-  for (const entry of entries) {
-    const short = shortModelName(entry.model) || entry.model
-    // Same short model name across providers: keep the short model label and
-    // expose the provider separately so the legend can mute it instead of
-    // gluing a slash-qualified string onto the model name.
-    labels.set(entry.key, (shortCounts.get(short) ?? 0) > 1
-      ? { label: short, provider: entry.provider }
-      : { label: short })
-  }
-  return labels
+  return new Map(entries.map(entry => [entry.key, {
+    label: shortModelName(entry.model) || entry.model,
+    // Keep the short model label and expose the provider separately so the
+    // legend can consistently show it as muted secondary text.
+    provider: entry.provider,
+  }]))
 }
 
 function sourceRow(source: ChartSource, isTop: boolean, colorSlot: SourceColorSlot, metric: ChartMetric): ChartSourceRow {
