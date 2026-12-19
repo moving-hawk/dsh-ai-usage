@@ -6,5 +6,88 @@
   },
   "nav": {
     "title": "AI 用量"
+  },
+  "page": {
+    "title": "AI 用量",
+    "subtitle": "按 Provider 与模型统计 Token 消耗量及 API 预估费用。",
+    "loading": "正在加载用量数据…",
+    "loadError": "无法加载用量数据。",
+    "pricingError": "无法刷新价格表。"
+  },
+  "action": {
+    "refreshPricing": "刷新价格表",
+    "refreshingPricing": "正在刷新价格表…",
+    "refreshData": "刷新数据",
+    "refreshingData": "正在刷新…",
+    "retry": "重试"
+  },
+  "filter": {
+    "rangeLabel": "时间范围",
+    "range": {
+      "24h": "24h",
+      "7d": "7d",
+      "30d": "30d",
+      "custom": "自定义"
+    },
+    "granularityLabel": "粒度",
+    "granularity": {
+      "hour": "按小时",
+      "day": "按天"
+    },
+    "providerLabel": "Provider",
+    "providerAll": "全部 Provider",
+    "modelLabel": "模型",
+    "modelAll": "全部模型",
+    "startDate": "开始日期",
+    "endDate": "结束日期",
+    "customRangeMissing": "请选择开始日期和结束日期。",
+    "customRangeInvalid": "请选择有效的开始日期和结束日期。",
+    "customRangeOrder": "开始日期不能晚于结束日期。"
+  },
+  "summary": {
+    "aria": "用量概览",
+    "totalTokens": "总 Token",
+    "cost": "预估费用 (USD)",
+    "requests": "请求次数",
+    "cacheHitRate": "缓存命中率",
+    "input": "输入",
+    "output": "输出",
+    "cacheRead": "缓存读",
+    "cacheWrite": "缓存写",
+    "pricingUpdated": "价格表更新于 {time}",
+    "pricingNotFetched": "价格表尚未加载",
+    "pricingModels": "模型数：{count}",
+    "requestsHint": "计费请求与尝试次数",
+    "cacheDetail": "缓存读 {read} / 输入总量 {prompt}"
+  },
+  "chart": {
+    "title": "趋势",
+    "ariaLabel": "用量趋势图",
+    "tokens": "Token 消耗",
+    "cost": "预估费用 (USD)",
+    "empty": "该时间范围内暂无用量。",
+    "emptyCost": "该时间范围内暂无预估费用。",
+    "totalTokens": "总 Token",
+    "tooltipCost": "预估费用"
+  },
+  "table": {
+    "title": "明细",
+    "rowCount": "共 {count} 行",
+    "provider": "Provider",
+    "model": "模型",
+    "requests": "请求数",
+    "inputTokens": "输入 Token",
+    "outputTokens": "输出 Token",
+    "cacheTokens": "缓存 Token（读 / 写）",
+    "cost": "预估费用 (USD)",
+    "status": "定价状态",
+    "empty": "当前筛选条件下暂无用量数据。",
+    "statusValue": {
+      "matched": "已匹配",
+      "reference": "参考官方价",
+      "free": "免费",
+      "noPrice": "无价格",
+      "unmatched": "未匹配"
+    }
   }
 }

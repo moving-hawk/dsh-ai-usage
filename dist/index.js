@@ -6244,6 +6244,10 @@ function periodMsOf(granularity) {
 function alignToLocalPeriod(epochMs, offsetMs, periodMs) {
 	return Math.floor((epochMs + offsetMs) / periodMs) * periodMs - offsetMs;
 }
+/** Floor an instant to the start of its UTC hour bucket. */
+function floorUtcHour(epochMs) {
+	return Math.floor(epochMs / HOUR_MS) * HOUR_MS;
+}
 function emptyCounts() {
 	return {
 		inputTokens: 0,
@@ -6285,10 +6289,13 @@ function matchedOf(entry) {
 * Aggregate buckets into summary totals, a zero-filled time series, and a
 * provider/model breakdown.
 *
-* Periods are aligned to the client's fixed UTC offset (UTC+8 =
-* `tzOffsetMinutes: 480`): a bucket joins the query when its aligned period
-* falls between the aligned range start and end, and every period in that span
-* is emitted, including empty ones with zero tokens and cost.
+* Granularity only controls display grouping and never changes which buckets
+* are selected: the range is the closed UTC-hour interval
+* `[floorHour(startMs), floorHour(endMs)]`, so switching between hourly and
+* daily views keeps totals and breakdown rows identical. Selected buckets are
+* then grouped by the local hour/day aligned to the client's fixed UTC offset
+* (UTC+8 = `tzOffsetMinutes: 480`), and every period from the first to the last
+* selected bucket is emitted, including empty ones with zero tokens and cost.
 * @param buckets - hour buckets from the ledger (unfiltered).
 * @param matcher - current pricing matcher.
 * @param pricingMeta - catalog freshness metadata copied into the result.
@@ -6299,8 +6306,10 @@ function queryUsage(buckets, matcher, pricingMeta, params) {
 	validateParams(params);
 	const offsetMs = params.tzOffsetMinutes * MINUTE_MS;
 	const periodMs = periodMsOf(params.granularity);
-	const startPeriod = alignToLocalPeriod(params.startMs, offsetMs, periodMs);
-	const endPeriod = alignToLocalPeriod(params.endMs, offsetMs, periodMs);
+	const rangeStartHour = floorUtcHour(params.startMs);
+	const rangeEndHour = floorUtcHour(params.endMs);
+	const startPeriod = alignToLocalPeriod(rangeStartHour, offsetMs, periodMs);
+	const endPeriod = alignToLocalPeriod(rangeEndHour, offsetMs, periodMs);
 	const periodCount = Math.floor((endPeriod - startPeriod) / periodMs) + 1;
 	if (periodCount > 2e4) throw new RangeError(`usage.query range spans ${periodCount} periods; narrow the range or use a coarser granularity`);
 	const providerFilter = params.provider === "" ? void 0 : params.provider;
@@ -6310,8 +6319,8 @@ function queryUsage(buckets, matcher, pricingMeta, params) {
 	const modelsByProvider = /* @__PURE__ */ new Map();
 	const rangeBuckets = [];
 	for (const bucket of buckets) {
+		if (bucket.hourEpochMs < rangeStartHour || bucket.hourEpochMs > rangeEndHour) continue;
 		const period = alignToLocalPeriod(bucket.hourEpochMs, offsetMs, periodMs);
-		if (period < startPeriod || period > endPeriod) continue;
 		rangeBuckets.push({
 			bucket,
 			period

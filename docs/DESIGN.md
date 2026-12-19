@@ -128,7 +128,9 @@ export interface PricingCatalogCache {
 
 ## 5. Host ↔ Client RPC 契约
 
-Client 通过 `host.call(method, args)` 调用 Host：
+Client 通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 调用 Host，仅允许 owner。传输成功不等于价格刷新成功；返回值 `ok: false` 时保留缓存并提示重试。
+
+查询先按 UTC 小时桶过滤，首尾所在小时均包含，再按客户端偏移归并。「近 24 小时」指当前 UTC 小时桶及之前 23 个桶（当前桶尚未结束），不使用本地时间取整。粒度只改变曲线分组，不改变总计和明细。非整小时时区无法拆分跨本地日界的 UTC 小时桶，以桶起点归日。页面仅展示与当前查询参数一致的结果，明细按 Provider、Model 依次升序排列。
 
 | Method | 入参 | 返回值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -148,7 +150,7 @@ Client 通过 `host.call(method, args)` 调用 Host：
   2. **筛选栏**：快捷时间区间（近 24 小时 / 近 7 天 / 近 30 天 / 自定义起止日期）+ 粒度切换（按小时 / 按天）+ Provider 下拉 + Model 下拉。
   3. **总计卡片区**：总 Token（含输入/输出/缓存拆分）、总预估费用（USD）、请求次数、缓存命中率。
   4. **趋势折线图**：原生 React + SVG，支持在「Token 消耗」与「预估费用 (USD)」双视角间切换，支持鼠标悬停 Tooltip 展示该时间点明细。
-  5. **Provider / Model 明细表**：展示每个 `(provider, model)` 的请求数、输入/输出/缓存 Token、预估费用、以及匹配状态徽标（精确匹配 / 参考官方价 / 免费 / 未匹配）。
+  5. **Provider / Model 明细表**：展示每个 `(provider, model)` 的请求数、输入/输出/缓存 Token、预估费用、以及匹配状态徽标（已匹配 / 参考官方价 / 免费 / 无价格 / 未匹配）。
 - **主题与多语言**：
   - 全部样式加 `.dsh-ai-usage-*` 前缀，使用 `--dsw-*` CSS 变量适配浅色/深色主题。
   - 通过 `ctx.locale.register` / `ctx.locale.bind` 支持 `en` 与 `zh`。

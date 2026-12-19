@@ -1,0 +1,213 @@
+/**
+ * Pure state and transition helpers for the usage dashboard query lifecycle.
+ *
+ * The page binds every successful result to the query key it was requested
+ * with. A result is only visible while that key matches the current filter,
+ * while the latest successful filter options stay available during loading or
+ * failures. Request sequence numbers make stale responses unrepresentable as
+ * new state.
+ */
+import type {
+  PricingRefreshResult,
+  UsageFilterOptions,
+  UsageGranularity,
+  UsageQueryParams,
+  UsageQueryResult,
+} from '../shared/types.ts'
+import { resolveQueryRange, type QuickRange } from './range.ts'
+
+/** Filter fields that determine one query request. */
+export interface UsageFilterInput {
+  range: QuickRange
+  granularity: UsageGranularity
+  startDate: string
+  endDate: string
+  provider: string
+  model: string
+}
+
+/**
+ * Serialize the query-defining filter fields plus the timezone offset. Quick
+ * ranges deliberately omit the date inputs, which only apply to `custom`.
+ * @param filter - current filter state.
+ * @param tzOffsetMinutes - client timezone offset east of UTC in minutes.
+ * @returns stable request key for snapshot binding.
+ */
+export function usageQueryKey(filter: UsageFilterInput, tzOffsetMinutes: number): string {
+  return JSON.stringify({
+    range: filter.range,
+    granularity: filter.granularity,
+    ...(filter.range === 'custom' ? { startDate: filter.startDate, endDate: filter.endDate } : {}),
+    provider: filter.provider,
+    model: filter.model,
+    tzOffsetMinutes,
+  })
+}
+
+/**
+ * Build the Host RPC parameters for a filter at a point in time.
+ * @param filter - current filter state.
+ * @param now - reference epoch milliseconds for quick ranges.
+ * @param tzOffsetMinutes - client timezone offset east of UTC in minutes.
+ * @returns `usage.query` params, or `null` when custom dates are invalid and no request may be sent.
+ */
+export function buildUsageQueryParams(
+  filter: UsageFilterInput,
+  now: number,
+  tzOffsetMinutes: number,
+): UsageQueryParams | null {
+  const range = resolveQueryRange(filter, now)
+  if (!range.ok) return null
+  return {
+    startMs: range.startMs,
+    endMs: range.endMs,
+    granularity: filter.granularity,
+    tzOffsetMinutes,
+    ...(filter.provider === '' ? {} : { provider: filter.provider }),
+    ...(filter.model === '' ? {} : { model: filter.model }),
+  }
+}
+
+export interface QuerySnapshot {
+  key: string
+  params: UsageQueryParams
+  result: UsageQueryResult
+}
+
+export interface QueryStatus {
+  key: string
+  phase: 'loading' | 'ready' | 'error'
+  message: string
+}
+
+export interface UsageQueryState {
+  snapshot: QuerySnapshot | null
+  status: QueryStatus
+  latestSeq: number
+  refreshingPricing: boolean
+  pricingError: string | null
+}
+
+export type UsageQueryAction =
+  | { type: 'query/start'; key: string; seq: number }
+  | {
+      type: 'query/success'
+      key: string
+      seq: number
+      params: UsageQueryParams
+      result: UsageQueryResult
+    }
+  | { type: 'query/failure'; key: string; seq: number; message: string }
+  | { type: 'pricing/start' }
+  | { type: 'pricing/success' }
+  | { type: 'pricing/failure'; message: string }
+
+/** Empty filter options shown before the first successful query. */
+export const EMPTY_USAGE_FILTERS: UsageFilterOptions = { providers: [], models: [], modelsByProvider: {} }
+
+/**
+ * Create the initial query state before any request has been issued.
+ * @returns fresh state with an empty snapshot and pending status key.
+ */
+export function createUsageQueryState(): UsageQueryState {
+  return {
+    snapshot: null,
+    status: { key: '', phase: 'loading', message: '' },
+    latestSeq: 0,
+    refreshingPricing: false,
+    pricingError: null,
+  }
+}
+
+/**
+ * Apply one lifecycle action. Late responses from superseded requests are
+ * ignored so they can never overwrite a newer snapshot or status.
+ * @param state - current state.
+ * @param action - lifecycle action.
+ * @returns next state (or the same object when an action is ignored).
+ */
+export function usageQueryReducer(state: UsageQueryState, action: UsageQueryAction): UsageQueryState {
+  switch (action.type) {
+    case 'query/start':
+      if (action.seq <= state.latestSeq) return state
+      return {
+        ...state,
+        latestSeq: action.seq,
+        status: { key: action.key, phase: 'loading', message: '' },
+      }
+    case 'query/success':
+      if (action.seq !== state.latestSeq || action.key !== state.status.key) return state
+      return {
+        ...state,
+        snapshot: { key: action.key, params: action.params, result: action.result },
+        status: { key: action.key, phase: 'ready', message: '' },
+      }
+    case 'query/failure':
+      if (action.seq !== state.latestSeq || action.key !== state.status.key) return state
+      return {
+        ...state,
+        status: { key: action.key, phase: 'error', message: action.message },
+      }
+    case 'pricing/start':
+      return { ...state, refreshingPricing: true, pricingError: null }
+    case 'pricing/success':
+      return { ...state, refreshingPricing: false, pricingError: null }
+    case 'pricing/failure':
+      // Keep the existing snapshot: the previous cached catalog stays usable.
+      return { ...state, refreshingPricing: false, pricingError: action.message }
+    default:
+      return state
+  }
+}
+
+/**
+ * Filter options for the dropdowns. Kept from the latest successful snapshot
+ * even while a new query key is loading or has failed.
+ * @param state - current state.
+ * @returns available provider/model filters.
+ */
+export function selectFilterOptions(state: UsageQueryState): UsageFilterOptions {
+  return state.snapshot?.result.filters ?? EMPTY_USAGE_FILTERS
+}
+
+/**
+ * The successful snapshot visible for a query key. Results from a different
+ * key are withheld so stale data never renders beside new filters/granularity.
+ * @param state - current state.
+ * @param key - currently requested query key.
+ * @returns matching snapshot, or `null`.
+ */
+export function selectVisibleSnapshot(state: UsageQueryState, key: string): QuerySnapshot | null {
+  return state.snapshot !== null && state.snapshot.key === key ? state.snapshot : null
+}
+
+/**
+ * Load error message for the current key, if the latest attempt failed.
+ * @param state - current state.
+ * @param key - currently requested query key.
+ * @returns error message, or `null`.
+ */
+export function selectLoadError(state: UsageQueryState, key: string): string | null {
+  return state.status.key === key && state.status.phase === 'error' ? state.status.message : null
+}
+
+/**
+ * Whether the current key is waiting on a query. A status for another key is
+ * treated as pending until the effect starts the new request.
+ * @param state - current state.
+ * @param key - currently requested query key.
+ * @returns true while loading or awaiting the new request.
+ */
+export function selectPending(state: UsageQueryState, key: string): boolean {
+  return state.status.key !== key || state.status.phase === 'loading'
+}
+
+/**
+ * The Host wraps a failed catalog refresh in an RPC success envelope with an
+ * inner `ok: false`; only a truthy inner `ok` means the catalog refreshed.
+ * @param result - payload of `pricing.refresh`.
+ * @returns whether the refresh succeeded.
+ */
+export function pricingRefreshSucceeded(result: PricingRefreshResult): boolean {
+  return result.ok === true
+}

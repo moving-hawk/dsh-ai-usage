@@ -1,0 +1,218 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import type { PricingRefreshResult, UsageQueryParams, UsageQueryResult } from '../src/shared/types.ts'
+import {
+  buildUsageQueryParams,
+  createUsageQueryState,
+  pricingRefreshSucceeded,
+  selectFilterOptions,
+  selectLoadError,
+  selectPending,
+  selectVisibleSnapshot,
+  usageQueryKey,
+  usageQueryReducer,
+  type UsageFilterInput,
+  type UsageQueryState,
+} from '../src/client/usage-state.ts'
+import { queryUsage } from '../src/host/query.ts'
+import { ModelMatcher } from '../src/host/matcher.ts'
+
+const TZ = 480
+
+function filter(overrides: Partial<UsageFilterInput> = {}): UsageFilterInput {
+  return {
+    range: '24h',
+    granularity: 'hour',
+    startDate: '2025-01-01',
+    endDate: '2025-01-07',
+    provider: '',
+    model: '',
+    ...overrides,
+  }
+}
+
+function result(tag: string): UsageQueryResult {
+  return {
+    summary: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      requests: 0,
+      totalTokens: 0,
+      costUsd: 0,
+      cacheHitRate: 0,
+    },
+    series: [],
+    breakdown: [],
+    filters: {
+      providers: [`${tag}-provider`],
+      models: [`${tag}-model`],
+      modelsByProvider: { [`${tag}-provider`]: [`${tag}-model`] },
+    },
+    pricingMeta: { fetchedAt: null, modelCount: 0 },
+  }
+}
+
+function params(key: string): UsageQueryParams {
+  return {
+    startMs: 1,
+    endMs: 2,
+    granularity: 'hour',
+    tzOffsetMinutes: TZ,
+    provider: key,
+  }
+}
+
+function seededState(): { state: UsageQueryState; keyA: string; keyB: string } {
+  const keyA = usageQueryKey(filter({ provider: 'a' }), TZ)
+  const keyB = usageQueryKey(filter({ provider: 'b' }), TZ)
+  let state = createUsageQueryState()
+  state = usageQueryReducer(state, { type: 'query/start', key: keyA, seq: 1 })
+  state = usageQueryReducer(state, {
+    type: 'query/success',
+    key: keyA,
+    seq: 1,
+    params: params('a'),
+    result: result('a'),
+  })
+  return { state, keyA, keyB }
+}
+
+test('query key changes with every request-defining filter dimension', () => {
+  const base = filter({ range: 'custom', startDate: '2025-01-02', endDate: '2025-01-04' })
+  assert.equal(usageQueryKey(base, TZ), usageQueryKey({ ...base }, TZ))
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey({ ...base, range: '7d' }, TZ))
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey({ ...base, granularity: 'day' }, TZ))
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey({ ...base, provider: 'openai' }, TZ))
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey({ ...base, model: 'gpt-4o' }, TZ))
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey({ ...base, startDate: '2025-01-03' }, TZ))
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey({ ...base, endDate: '2025-01-05' }, TZ))
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey(base, 0))
+})
+
+test('24h preset passes UTC hour floor minus 23h and yields exactly 24 points', () => {
+  const now = new Date(2025, 0, 15, 12, 30, 10, 0).getTime()
+  const tzOffsetMinutes = -new Date(now).getTimezoneOffset()
+  const built = buildUsageQueryParams(filter({ range: '24h', granularity: 'hour' }), now, tzOffsetMinutes)
+  assert.ok(built !== null)
+  if (built === null) return
+  const hourMs = 3_600_000
+  assert.equal(built.startMs, Math.floor(now / hourMs) * hourMs - 23 * hourMs)
+  assert.equal(built.endMs, now)
+  assert.equal(built.granularity, 'hour')
+  const queried = queryUsage(
+    [],
+    new ModelMatcher([]),
+    { fetchedAt: null, modelCount: 0 },
+    built,
+  )
+  assert.equal(queried.series.length, 24)
+})
+
+test('buildUsageQueryParams omits empty filters and refuses invalid custom dates', () => {
+  const now = new Date(2025, 0, 15, 12, 30).getTime()
+  const plain = buildUsageQueryParams(filter(), now, TZ)
+  assert.ok(plain !== null)
+  if (plain === null) return
+  assert.equal('provider' in plain, false)
+  assert.equal('model' in plain, false)
+
+  const filtered = buildUsageQueryParams(filter({ provider: 'openai', model: 'gpt-4o' }), now, TZ)
+  assert.ok(filtered !== null)
+  if (filtered !== null) {
+    assert.equal(filtered.provider, 'openai')
+    assert.equal(filtered.model, 'gpt-4o')
+  }
+
+  const missing = filter({ range: 'custom', startDate: '', endDate: '2025-01-04' })
+  const inverted = filter({ range: 'custom', startDate: '2025-01-04', endDate: '2025-01-02' })
+  assert.equal(buildUsageQueryParams(missing, now, TZ), null)
+  assert.equal(buildUsageQueryParams(inverted, now, TZ), null)
+})
+
+test('successful snapshots bind to their query key and stay hidden for a different key', () => {
+  const { state: seeded, keyA, keyB } = seededState()
+  assert.equal(selectVisibleSnapshot(seeded, keyA)?.result.filters.providers[0], 'a-provider')
+  assert.deepEqual(selectFilterOptions(seeded).providers, ['a-provider'])
+
+  const loadingB = usageQueryReducer(seeded, { type: 'query/start', key: keyB, seq: 2 })
+  // Old data must not be rendered beside the new provider filter.
+  assert.equal(selectVisibleSnapshot(loadingB, keyB), null)
+  // Filter options stay available while B loads.
+  assert.deepEqual(selectFilterOptions(loadingB).providers, ['a-provider'])
+  assert.equal(selectPending(loadingB, keyB), true)
+  assert.equal(selectLoadError(loadingB, keyB), null)
+
+  // A response for an older request cannot overwrite or become visible.
+  const stale = usageQueryReducer(loadingB, {
+    type: 'query/success',
+    key: keyA,
+    seq: 1,
+    params: params('a'),
+    result: result('stale'),
+  })
+  assert.equal(stale, loadingB)
+  assert.equal(selectVisibleSnapshot(stale, keyB), null)
+
+  const successB = usageQueryReducer(loadingB, {
+    type: 'query/success',
+    key: keyB,
+    seq: 2,
+    params: { ...params('b'), granularity: 'day' },
+    result: result('b'),
+  })
+  const visibleB = selectVisibleSnapshot(successB, keyB)
+  assert.equal(visibleB?.result.filters.providers[0], 'b-provider')
+  assert.equal(visibleB?.params.granularity, 'day')
+  assert.equal(visibleB?.params.provider, 'b')
+  assert.equal(selectPending(successB, keyB), false)
+})
+
+test('a failed query for a new key keeps filter options but shows neither old data nor overwrite', () => {
+  const { state: seeded, keyA } = seededState()
+  const keyC = usageQueryKey(filter({ provider: 'c' }), TZ)
+  let state = usageQueryReducer(seeded, { type: 'query/start', key: keyC, seq: 2 })
+  const staleFailure = usageQueryReducer(state, { type: 'query/failure', key: keyA, seq: 1, message: 'old' })
+  assert.equal(staleFailure, state)
+  state = usageQueryReducer(state, { type: 'query/failure', key: keyC, seq: 2, message: 'boom' })
+  assert.equal(selectVisibleSnapshot(state, keyC), null)
+  assert.deepEqual(selectFilterOptions(state).providers, ['a-provider'])
+  assert.equal(selectLoadError(state, keyC), 'boom')
+  assert.equal(selectPending(state, keyC), false)
+  // The previous snapshot remains stored for its own key, not shown for C.
+  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+})
+
+test('pricing inner ok:false is treated as failure and keeps the old snapshot usable', () => {
+  const failed: PricingRefreshResult = { ok: false, modelCount: 1, fetchedAt: 100, fromCache: true }
+  const succeeded: PricingRefreshResult = { ok: true, modelCount: 2, fetchedAt: 200, fromCache: false }
+  assert.equal(pricingRefreshSucceeded(failed), false)
+  assert.equal(pricingRefreshSucceeded(succeeded), true)
+
+  const { state: seeded, keyA } = seededState()
+  let state = usageQueryReducer(seeded, { type: 'pricing/start' })
+  assert.equal(state.refreshingPricing, true)
+  assert.equal(state.pricingError, null)
+
+  // Inner `{ ok: false }` reports no detail; the page renders its localized message.
+  state = usageQueryReducer(state, { type: 'pricing/failure', message: '' })
+  assert.equal(state.refreshingPricing, false)
+  assert.notEqual(state.pricingError, null)
+  assert.equal(state.pricingError, '')
+  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+  assert.equal(selectPending(state, keyA), false)
+
+  state = usageQueryReducer(state, { type: 'pricing/start' })
+  assert.equal(state.pricingError, null)
+  state = usageQueryReducer(state, { type: 'pricing/failure', message: 'offline' })
+  assert.equal(state.pricingError, 'offline')
+  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+
+  state = usageQueryReducer(state, { type: 'pricing/start' })
+  state = usageQueryReducer(state, { type: 'pricing/success' })
+  assert.equal(state.refreshingPricing, false)
+  assert.equal(state.pricingError, null)
+  assert.equal(selectVisibleSnapshot(state, keyA)?.result.filters.providers[0], 'a-provider')
+})
