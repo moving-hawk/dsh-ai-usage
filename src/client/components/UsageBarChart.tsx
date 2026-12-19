@@ -61,6 +61,10 @@ function formatPointLabel(ms: number, granularity: UsageGranularity): string {
   return granularity === 'day' ? formatDateTimeLocal(ms).slice(0, 10) : formatDateTimeLocal(ms)
 }
 
+function isZeroUsage(point: UsageSeriesPoint): boolean {
+  return point.totalTokens === 0 && point.costUsd === 0
+}
+
 function buildXTicks(count: number, plotWidth: number): number[] {
   if (count <= 0) return []
   const maxLabels = Math.max(2, Math.floor(plotWidth / 90))
@@ -170,6 +174,7 @@ export function UsageBarChart({
   const xTicks = buildXTicks(series.length, plotWidth)
   const activeIndex = hoverIndex ?? focusIndex
   const activePoint = activeIndex !== null ? series[activeIndex] : undefined
+  const showTooltip = activePoint !== undefined && !isZeroUsage(activePoint)
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
   const frameHeight = actualWidth > 0 && width > 0
@@ -429,7 +434,7 @@ export function UsageBarChart({
                           tabIndex={index === effectiveRovingIndex ? 0 : -1}
                           role="img"
                           aria-label={t('chart.slotAria', { time: formatPointLabel(point.bucketMs, granularity) })}
-                          aria-describedby={active ? TOOLTIP_ID : undefined}
+                          aria-describedby={active && showTooltip ? TOOLTIP_ID : undefined}
                           onKeyDown={(event) => { handleSlotKeyDown(event, index) }}
                           onPointerEnter={() => { activate(index) }}
                           onPointerMove={() => { activate(index) }}
@@ -446,7 +451,7 @@ export function UsageBarChart({
                       )
                     })}
                   </svg>
-                  {activePoint !== undefined && activeIndex !== null
+                  {showTooltip
                     ? (
                         <div
                           id={TOOLTIP_ID}

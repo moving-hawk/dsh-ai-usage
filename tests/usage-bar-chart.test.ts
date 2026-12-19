@@ -626,17 +626,70 @@ test('tap and Enter/Space never open a pinned panel, and keyboard movement still
     assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
   }
 
-  // Arrow keys still move the single roving tabindex and update the tooltip.
+  // Arrow keys still move the single roving tabindex; zero-usage buckets show no tooltip.
   slots(tree)[0]!.props.onFocus()
   tree = render()
   slots(tree)[0]!.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
   tree = render()
   assert.equal(slots(tree)[1]!.props.tabIndex, 0)
   assert.equal(slots(tree)[0]!.props.tabIndex, -1)
+  assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+  slots(tree)[1]!.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
+  tree = render()
+  assert.equal(slots(tree)[2]!.props.tabIndex, 0)
   assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
+  slots(tree)[2]!.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} })
+  tree = render()
+  assert.equal(slots(tree)[1]!.props.tabIndex, 0)
   slots(tree)[1]!.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} })
   tree = render()
   assert.equal(slots(tree)[0]!.props.tabIndex, 0)
+})
+
+test('zero-usage buckets hide the tooltip and aria-describedby on hover and focus while buckets with usage keep them', () => {
+  const series = [
+    makePoint(0, 0, 0),
+    makePoint(1, 100, 0),
+    makePoint(2, 0, 2),
+    makePoint(3, 100, 2),
+  ]
+  const { render } = setup(series)
+  const describedSlots = (tree: unknown): number[] =>
+    byClass(tree, 'dsh-ai-usage-barSlot')
+      .map((slot, index) => slot.props['aria-describedby'] === 'dsh-ai-usage-bar-tooltip' ? index : -1)
+      .filter(index => index >= 0)
+
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+  assert.deepEqual(describedSlots(tree), [])
+
+  // Token-only and cost-only buckets both count as usage.
+  byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+  tree = render()
+  assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
+  assert.deepEqual(describedSlots(tree), [1])
+  byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onPointerEnter()
+  tree = render()
+  assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /\$2\.00/)
+  assert.deepEqual(describedSlots(tree), [2])
+
+  // Hovering back onto the zero-usage bucket clears the tooltip and its description link.
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+  assert.deepEqual(describedSlots(tree), [])
+
+  // Keyboard focus on the zero-usage bucket also hides both, and focusing a used bucket restores them.
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+  assert.deepEqual(describedSlots(tree), [])
+  byClass(tree, 'dsh-ai-usage-barSlot')[3]!.props.onFocus()
+  tree = render()
+  assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
+  assert.deepEqual(describedSlots(tree), [3])
 })
 
 test('tooltip source rows show swatch + model/provider on the left and right-aligned tokens/cost without repeated labels', () => {

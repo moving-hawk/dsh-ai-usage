@@ -2452,6 +2452,9 @@ function formatAxisTime(ms, granularity, spanMs) {
 function formatPointLabel(ms, granularity) {
 	return granularity === "day" ? formatDateTimeLocal(ms).slice(0, 10) : formatDateTimeLocal(ms);
 }
+function isZeroUsage(point) {
+	return point.totalTokens === 0 && point.costUsd === 0;
+}
 function buildXTicks(count, plotWidth) {
 	if (count <= 0) return [];
 	const maxLabels = Math.max(2, Math.floor(plotWidth / 90));
@@ -2553,6 +2556,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	const xTicks = buildXTicks(series.length, plotWidth);
 	const activeIndex = hoverIndex ?? focusIndex;
 	const activePoint = activeIndex !== null ? series[activeIndex] : void 0;
+	const showTooltip = activePoint !== void 0 && !isZeroUsage(activePoint);
 	const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : void 0;
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
 	const frameHeight = actualWidth > 0 && width > 0 ? CHART_HEIGHT * (actualWidth / width) : CHART_HEIGHT;
@@ -2768,7 +2772,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 							tabIndex: index === effectiveRovingIndex ? 0 : -1,
 							role: "img",
 							"aria-label": t("chart.slotAria", { time: formatPointLabel(point.bucketMs, granularity) }),
-							"aria-describedby": active ? TOOLTIP_ID : void 0,
+							"aria-describedby": active && showTooltip ? TOOLTIP_ID : void 0,
 							onKeyDown: (event) => {
 								handleSlotKeyDown(event, index);
 							},
@@ -2797,7 +2801,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 							}
 						}, `slot-${point.bucketMs}`);
 					})]
-				}), activePoint !== void 0 && activeIndex !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				}), showTooltip ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					id: TOOLTIP_ID,
 					className: "dsh-ai-usage-tooltip",
 					style: {
