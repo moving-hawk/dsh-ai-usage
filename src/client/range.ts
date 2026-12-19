@@ -4,7 +4,7 @@
  */
 import type { UsageGranularity } from '../shared/types.ts'
 
-export type QuickRange = '24h' | '7d' | '30d' | 'custom'
+export type QuickRange = '24h' | '7d' | '30d' | 'all' | 'custom'
 
 export interface QueryRange {
   startMs: number
@@ -114,6 +114,12 @@ export function resolveQueryRange(
   input: { range: QuickRange; startDate: string; endDate: string },
   now: number = Date.now(),
 ): QueryRangeResolution {
+  if (input.range === 'all') {
+    // The Host owns the "all history" bounds (earliest ledger bucket to now),
+    // so no client-side numeric bounds exist. Callers use the `range: 'all'`
+    // query parameter instead of this placeholder.
+    return { ok: true, startMs: 0, endMs: now }
+  }
   if (input.range === 'custom') {
     const problem = customRangeProblem(input)
     if (problem !== null) return { ok: false, problem }

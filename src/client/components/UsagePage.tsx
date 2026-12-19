@@ -1,6 +1,7 @@
 /**
- * The AI usage dashboard page: headings and refresh actions, filter bar,
- * summary cards, trend chart, and provider/model breakdown table.
+ * The AI usage dashboard page: one compact toolbar (filters, summary pills,
+ * refresh), a two-column trend chart + breakdown layout on wide screens, and
+ * one-screen fallback stacking on narrow ones.
  */
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { ChartMetric } from '../chart-scale.ts'
@@ -24,7 +25,8 @@ import {
 } from '../usage-state.ts'
 import { BreakdownTable } from './BreakdownTable.tsx'
 import { FilterBar, type FilterBarValue } from './FilterBar.tsx'
-import { SummaryCards } from './SummaryCards.tsx'
+import { HintBubble } from './HintBubble.tsx'
+import { SummaryPills } from './SummaryPills.tsx'
 import { UsageBarChart } from './UsageBarChart.tsx'
 
 export interface UsagePageProps {
@@ -34,8 +36,10 @@ export interface UsagePageProps {
   connection: RpcConnection
 }
 
-/** How long the inline "Updated" pricing confirmation stays visible. */
-export const PRICING_UPDATED_FEEDBACK_MS = 1200
+/** How long the inline "Refreshed" confirmation stays visible. */
+export const REFRESH_FEEDBACK_MS = 1200
+
+export const REFRESH_HINT_ID = 'dsh-ai-usage-refresh-hint'
 
 function createInitialFilterValue(): FilterBarValue {
   const dates = initialRangeDates()
@@ -54,6 +58,27 @@ function messageOf(cause: unknown): string {
   return typeof cause === 'string' ? cause : ''
 }
 
+function RefreshIcon() {
+  return (
+    <svg
+      className="dsh-ai-usage-refreshIcon"
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M13.5 8a5.5 5.5 0 1 1-1.7-4" />
+      <path d="M13.5 2.5V5H11" />
+    </svg>
+  )
+}
+
 /**
  * Render the AI usage dashboard.
  * @param props - injected translator and Host connection.
@@ -62,11 +87,12 @@ function messageOf(cause: unknown): string {
 export function UsagePage({ t, connection }: UsagePageProps) {
   const [filter, setFilter] = useState<FilterBarValue>(createInitialFilterValue)
   const [metric, setMetric] = useState<ChartMetric>('tokens')
-  const [pricingFeedback, setPricingFeedback] = useState<'idle' | 'updated'>('idle')
+  const [feedback, setFeedback] = useState<'idle' | 'refreshed'>('idle')
+  const [refreshing, setRefreshing] = useState(false)
   const [state, dispatch] = useReducer(usageQueryReducer, undefined, createUsageQueryState)
   const [reloadTick, setReloadTick] = useState(0)
   const requestSeq = useRef(0)
-  const pricingInFlight = useRef(false)
+  const refreshInFlight = useRef(false)
   const tzOffsetMinutes = -new Date().getTimezoneOffset()
 
   useEffect(() => {
@@ -94,39 +120,42 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     }
   }, [connection, filter, reloadTick, tzOffsetMinutes])
 
-  const handleRefreshPricing = async (): Promise<void> => {
-    if (pricingInFlight.current) return
-    pricingInFlight.current = true
-    setPricingFeedback('idle')
+  const handleRefresh = async (): Promise<void> => {
+    if (refreshInFlight.current) return
+    refreshInFlight.current = true
+    setRefreshing(true)
+    setFeedback('idle')
     dispatch({ type: 'pricing/start' })
+    let pricingOk = false
     try {
       const refreshed = await refreshPricing({ connection }, true)
       // The Host returns `{ ok: false }` inside a successful RPC envelope when
       // the fetch fails; keep the current snapshot (old cache) and report it.
-      if (!pricingRefreshSucceeded(refreshed)) {
+      if (pricingRefreshSucceeded(refreshed)) {
+        dispatch({
+          type: 'pricing/success',
+          meta: { fetchedAt: refreshed.fetchedAt, modelCount: refreshed.modelCount },
+        })
+        pricingOk = true
+      } else {
         dispatch({ type: 'pricing/failure', message: '' })
-        return
       }
-      // Consume the returned metadata directly instead of waiting for a query
-      // (which may be skipped for invalid dates or fail against the old cache).
-      dispatch({
-        type: 'pricing/success',
-        meta: { fetchedAt: refreshed.fetchedAt, modelCount: refreshed.modelCount },
-      })
-      setPricingFeedback('updated')
-      setReloadTick(tick => tick + 1)
     } catch (cause: unknown) {
       dispatch({ type: 'pricing/failure', message: messageOf(cause) })
-    } finally {
-      pricingInFlight.current = false
     }
+    refreshInFlight.current = false
+    setRefreshing(false)
+    // Even a failed catalog refresh still re-queries usage with the cached
+    // pricing so the dashboard data is refreshed either way.
+    setReloadTick(tick => tick + 1)
+    if (pricingOk) setFeedback('refreshed')
   }
 
   useEffect(() => {
-    if (pricingFeedback !== 'updated') return
-    const timer = setTimeout(() => { setPricingFeedback('idle') }, PRICING_UPDATED_FEEDBACK_MS)
+    if (feedback !== 'refreshed') return
+    const timer = setTimeout(() => { setFeedback('idle') }, REFRESH_FEEDBACK_MS)
     return () => { clearTimeout(timer) }
-  }, [pricingFeedback])
+  }, [feedback])
 
   const rangeProblem = customRangeProblem(filter)
   const currentKey = usageQueryKey(filter, tzOffsetMinutes)
@@ -143,14 +172,13 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     ? t('summary.pricingModels', { count: pricingMeta.modelCount })
     : null
   const pricingInfo = pricingDetail === null ? pricingText : `${pricingText} · ${pricingDetail}`
-  const pricingBusy = state.refreshingPricing
-  const pricingLabel = pricingBusy
-    ? t('action.updatingPricing')
-    : pricingFeedback === 'updated'
-      ? t('action.updatedPricing')
-      : t('action.updatePricing')
-  const pricingAriaLabel = pricingInfo === '' ? pricingLabel : `${pricingLabel}: ${pricingInfo}`
   const pricingError = state.pricingError
+  const refreshLabel = refreshing
+    ? t('action.refreshing')
+    : feedback === 'refreshed'
+      ? t('action.refreshed')
+      : t('action.refresh')
+  const refreshDisabled = refreshing || pending
 
   return (
     <div className="dsh-ai-usage-page">
@@ -158,26 +186,41 @@ export function UsagePage({ t, connection }: UsagePageProps) {
         <div className="dsh-ai-usage-content">
           <header className="dsh-ai-usage-heading">
             <h1>{t('page.title')}</h1>
-            <div className="dsh-ai-usage-actions">
-              <button
-                type="button"
-                className="dsh-ai-usage-button"
-                onClick={() => { void handleRefreshPricing() }}
-                disabled={pricingBusy}
-                aria-busy={pricingBusy}
-                aria-label={pricingAriaLabel}
-                title={pricingInfo}
-              >
-                {pricingLabel}
-              </button>
-              <button
-                type="button"
-                className="dsh-ai-usage-button dsh-ai-usage-buttonPrimary"
-                onClick={() => { setReloadTick(tick => tick + 1) }}
-                disabled={pending || rangeProblem !== null}
-              >
-                {pending ? t('action.refreshingData') : t('action.refreshData')}
-              </button>
+            <div className="dsh-ai-usage-toolbar">
+              <FilterBar
+                value={filter}
+                filters={filterOptions}
+                onChange={setFilter}
+                t={t}
+              />
+              {visible === null
+                ? null
+                : (
+                    <SummaryPills
+                      summary={visible.result.summary}
+                      costCoverage={costCoverage}
+                      t={t}
+                    />
+                  )}
+              {HintBubble({
+                label: pricingInfo,
+                placement: 'bottom',
+                id: REFRESH_HINT_ID,
+                className: 'dsh-ai-usage-refreshHint',
+                children: (
+                  <button
+                    type="button"
+                    className="dsh-ai-usage-button dsh-ai-usage-refreshButton"
+                    onClick={() => { void handleRefresh() }}
+                    disabled={refreshDisabled}
+                    aria-busy={refreshing || pending}
+                    aria-describedby={REFRESH_HINT_ID}
+                  >
+                    {RefreshIcon()}
+                    <span>{refreshLabel}</span>
+                  </button>
+                ),
+              })}
             </div>
           </header>
 
@@ -214,19 +257,12 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                   <button
                     type="button"
                     className="dsh-ai-usage-button"
-                    onClick={() => { void handleRefreshPricing() }}
+                    onClick={() => { void handleRefresh() }}
                   >
                     {t('action.retry')}
                   </button>
                 </div>
               )}
-
-          <FilterBar
-            value={filter}
-            filters={filterOptions}
-            onChange={setFilter}
-            t={t}
-          />
 
           <div className="dsh-ai-usage-body" aria-busy={pending}>
             {visible === null
@@ -234,22 +270,17 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                   ? <div className="dsh-ai-usage-loading" role="status">{t('page.loading')}</div>
                   : null)
               : (
-                  <>
-                    <SummaryCards
-                      summary={visible.result.summary}
-                      costCoverage={costCoverage}
-                      t={t}
-                    />
+                  <div className="dsh-ai-usage-layout">
                     <UsageBarChart
                       series={visible.result.series}
-                      granularity={visible.params.granularity}
+                      granularity={visible.params.granularity ?? filter.granularity}
                       metric={metric}
                       onMetricChange={setMetric}
                       costCoverage={costCoverage}
                       t={t}
                     />
                     <BreakdownTable rows={visible.result.breakdown} t={t} />
-                  </>
+                  </div>
                 )}
           </div>
         </div>

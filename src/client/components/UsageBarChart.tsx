@@ -12,9 +12,12 @@ import type { UsageGranularity, UsageSeriesPoint } from '../../shared/types.ts'
 import { buildChartTicks, chartHasData, formatChartAxisValue, type ChartMetric } from '../chart-scale.ts'
 import {
   buildChartSourcePlan,
+  estimateTooltipHeight,
   fitTooltipSources,
-  projectTooltipLayout,
+  placeSideTooltip,
   sourceCostLabel,
+  tooltipTopForBar,
+  TOOLTIP_EDGE_MARGIN,
   type ChartSourceGroup,
   type SourceColorSlot,
 } from '../chart-sources.ts'
@@ -81,27 +84,18 @@ interface SourceRowProps {
   provider?: string
   tokens: string
   cost: string
-  t: Translate
 }
 
-function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost, t }: SourceRowProps) {
+function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost }: SourceRowProps) {
   return (
     <div key={rowKey} className="dsh-ai-usage-sourceRow">
       <span className={`dsh-ai-usage-sourceSwatch ${sourceColorClass(colorSlot)}`} aria-hidden="true" />
       <span className="dsh-ai-usage-sourceModel">{model}</span>
-      <span className="dsh-ai-usage-sourceMeta">
-        {provider === undefined
-          ? null
-          : <span className="dsh-ai-usage-sourceProvider">{provider}</span>}
-        <span className="dsh-ai-usage-sourceTokens">
-          <span className="dsh-ai-usage-sourceMetricLabel">{t('chart.tokens')}</span>
-          <span className="dsh-ai-usage-sourceMetricValue">{tokens}</span>
-        </span>
-        <span className="dsh-ai-usage-sourceCost">
-          <span className="dsh-ai-usage-sourceMetricLabel">{t('chart.cost')}</span>
-          <span className="dsh-ai-usage-sourceMetricValue">{cost}</span>
-        </span>
-      </span>
+      {provider === undefined
+        ? null
+        : <span className="dsh-ai-usage-sourceProvider">{provider}</span>}
+      <span className="dsh-ai-usage-sourceTokens">{tokens}</span>
+      <span className="dsh-ai-usage-sourceCost">{cost}</span>
     </div>
   )
 }
@@ -184,29 +178,44 @@ export function UsageBarChart({
   const activeCoverage = activeBucket?.coverage ?? costCoverage
   const pinnedPoint = validPinnedIndex !== null ? series[validPinnedIndex] : undefined
   const pinnedBucket = validPinnedIndex !== null ? sourcePlan.buckets[validPinnedIndex] : undefined
-  const activeSlotCenter = activeIndex !== null
-    ? PADDING.left + (activeIndex + 0.5) * slotWidth
-    : 0
-  const { x: tooltipX, maxWidth: tooltipMaxWidth } = projectTooltipLayout(
-    activeSlotCenter,
-    width,
-    actualWidth,
-  )
   const frameHeight = actualWidth > 0 && width > 0
     ? CHART_HEIGHT * (actualWidth / width)
     : CHART_HEIGHT
+  const scale = width > 0 ? actualWidth / width : 1
+  const activeBarLeft = activeIndex !== null ? barX(activeIndex) * scale : 0
+  const activeBarRight = activeIndex !== null ? (barX(activeIndex) + barWidth) * scale : 0
+  const activeBarTop = activeIndex !== null
+    ? (baseY - barHeight(values[activeIndex] ?? 0)) * scale
+    : 0
+  const sideTooltip = placeSideTooltip({
+    barLeft: activeBarLeft,
+    barRight: activeBarRight,
+    frameWidth: actualWidth,
+  })
   const tooltipSourceRows = activeBucket?.hasSources === true
     ? activeBucket.groups.map(group => ({
         label: group.kind === 'other' ? t('chart.other') : (group.model ?? ''),
         provider: group.kind === 'other' ? undefined : group.provider,
       }))
     : []
+  const tooltipSourceCount = activeBucket?.hasSources === true ? activeBucket.groups.length : 0
   const tooltipSourceBudget = fitTooltipSources(
-    activeBucket?.hasSources === true ? activeBucket.groups.length : 0,
-    tooltipMaxWidth,
+    tooltipSourceCount,
+    sideTooltip.width,
     frameHeight,
     tooltipSourceRows,
   )
+  const tooltipHeight = estimateTooltipHeight(
+    tooltipSourceCount,
+    sideTooltip.width,
+    tooltipSourceBudget,
+    tooltipSourceRows,
+  )
+  const tooltipTop = tooltipTopForBar({
+    barTop: activeBarTop,
+    cardHeight: tooltipHeight,
+    frameHeight,
+  })
   const lastIndex = Math.max(0, series.length - 1)
   const effectiveRovingIndex = Math.min(rovingIndex, lastIndex)
   const emptyMessage = metric === 'tokens'
@@ -293,7 +302,6 @@ export function UsageBarChart({
     provider: group.kind === 'other' ? undefined : group.provider,
     tokens: formatTokens(group.totalTokens),
     cost: sourceCostLabel(group),
-    t,
   })
 
   return (
@@ -479,9 +487,11 @@ export function UsageBarChart({
                           id={TOOLTIP_ID}
                           className="dsh-ai-usage-tooltip"
                           style={{
-                            left: `${tooltipX}px`,
-                            width: `${tooltipMaxWidth}px`,
-                            maxWidth: `${tooltipMaxWidth}px`,
+                            left: `${sideTooltip.left}px`,
+                            top: `${tooltipTop}px`,
+                            width: `${sideTooltip.width}px`,
+                            maxWidth: `${sideTooltip.width}px`,
+                            maxHeight: `${Math.max(0, frameHeight - TOOLTIP_EDGE_MARGIN - tooltipTop)}px`,
                             minWidth: 0,
                             boxSizing: 'border-box',
                           }}
@@ -593,7 +603,6 @@ export function UsageBarChart({
                     provider: row.provider,
                     tokens: formatTokens(row.totalTokens),
                     cost: sourceCostLabel(row),
-                    t,
                   }))}
                 </div>
               </div>

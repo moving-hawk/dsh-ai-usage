@@ -14,11 +14,9 @@
     "pricingError": "无法刷新价格表。"
   },
   "action": {
-    "updatePricing": "更新价格",
-    "updatingPricing": "更新中…",
-    "updatedPricing": "已更新",
-    "refreshData": "刷新数据",
-    "refreshingData": "正在刷新…",
+    "refresh": "刷新",
+    "refreshing": "刷新中…",
+    "refreshed": "已刷新",
     "retry": "重试"
   },
   "filter": {
@@ -27,6 +25,7 @@
       "24h": "24h",
       "7d": "7d",
       "30d": "30d",
+      "all": "全部",
       "custom": "自定义"
     },
     "granularityLabel": "粒度",
@@ -45,28 +44,24 @@
     "customRangeOrder": "开始日期不能晚于结束日期。"
   },
   "summary": {
-    "aria": "用量概览",
-    "totalTokens": "总 Token",
+    "tokensTitle": "Token 用量",
     "cost": "金额",
     "requests": "请求次数",
-    "cacheHitRate": "缓存命中率",
-    "short": {
-      "tokens": "Token",
-      "cost": "金额",
-      "requests": "请求",
-      "cacheHitRate": "命中率"
-    },
     "input": "输入",
     "output": "输出",
-    "cacheRead": "缓存读",
-    "cacheWrite": "缓存写",
+    "cacheRead": "缓存读取",
+    "cacheWrite": "缓存写入",
+    "cacheHit": "缓存命中",
+    "uncachedInput": "未缓存输入",
     "pricingUpdated": "价格表更新于 {time}",
     "pricingNotFetched": "价格表尚未加载",
     "pricingModels": "模型数：{count}",
-    "hit": "命中",
-    "miss": "未命中",
-    "read": "读",
-    "write": "写"
+    "pill": {
+      "tokens": "{tokens} tok · {rate}",
+      "cost": "{cost} · {requests} 次",
+      "tokensAria": "Token {tokens}，缓存命中率 {rate}",
+      "costAria": "金额 {cost}，请求 {requests} 次"
+    }
   },
   "chart": {
     "ariaLabel": "用量柱状图",
@@ -86,22 +81,22 @@
   "table": {
     "title": "明细",
     "rowCount": "共 {count} 行",
-    "provider": "Provider",
     "model": "模型",
     "requests": "请求数",
     "inputTokens": "输入 Token",
     "outputTokens": "输出 Token",
+    "cacheReadTokens": "缓存读取 Token",
     "cacheTokens": "缓存 Token（读 / 写）",
     "cost": "金额",
-    "status": "定价状态",
     "short": {
       "requests": "请求",
       "input": "输入",
       "output": "输出",
-      "cache": "读·写",
-      "cost": "金额",
-      "status": "状态"
+      "cache": "读 / 写",
+      "cacheRead": "缓存读",
+      "cost": "金额"
     },
+    "unitPricingAria": "标准 API 单价（$/1M）：{prices}",
     "empty": "当前筛选条件下暂无用量数据。",
     "statusValue": {
       "matched": "已匹配",

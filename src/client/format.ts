@@ -64,6 +64,45 @@ export function formatPercent(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`
 }
 
+/**
+ * Format one standard API unit price (USD per 1M tokens) with a leading `$`
+ * and without trailing zeros, e.g. `$2.5`, `$10`, `$0.25`.
+ * @param rate - USD per 1M tokens.
+ * @returns compact unit-price string.
+ */
+export function formatUnitPrice(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) return '$0'
+  const rounded = Number(rate.toFixed(6))
+  return `$${String(rounded)}`
+}
+
+/** Catalog standard unit prices in USD per 1M tokens. */
+export interface UnitPricingLike {
+  input: number
+  output: number
+  cacheRead?: number
+  cacheWrite?: number
+}
+
+/**
+ * Format standard API unit prices as `input / output / cacheRead`, appending
+ * an independent `cacheWrite` price only when it differs from the input price.
+ * A missing cache-read quote falls back to the input price, matching billing.
+ * @param pricing - catalog unit prices from a breakdown row.
+ * @returns compact `$a / $b / $c` string.
+ */
+export function formatUnitPricing(pricing: UnitPricingLike): string {
+  const parts = [
+    formatUnitPrice(pricing.input),
+    formatUnitPrice(pricing.output),
+    formatUnitPrice(pricing.cacheRead ?? pricing.input),
+  ]
+  if (pricing.cacheWrite !== undefined && pricing.cacheWrite !== pricing.input) {
+    parts.push(formatUnitPrice(pricing.cacheWrite))
+  }
+  return parts.join(' / ')
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, '0')
 }

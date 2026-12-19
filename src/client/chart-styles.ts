@@ -1,9 +1,9 @@
 /**
  * Scoped chart additions for source stacking, the compact legend, and the
- * expandable source detail panel. `impl-phase2-client` concatenates `CHART_CSS`
- * into `USAGE_PAGE_CSS`; every rule keeps the `.dsh-ai-usage-*` prefix and
- * derives its colors from host `--dsw-*` theme variables so light and dark
- * themes share the same stable source palette.
+ * expandable source detail panel. `styles.ts` concatenates `CHART_CSS` into
+ * `USAGE_PAGE_CSS`; every rule keeps the `.dsh-ai-usage-*` prefix and uses a
+ * restrained low-saturation palette so stacked sources stay distinguishable
+ * without being glaring in either light or dark themes.
  */
 
 const MONO_FONT = 'var(--dsw-font-mono, var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace))'
@@ -43,23 +43,23 @@ export const CHART_CSS = `
 }
 
 .dsh-ai-usage-source0 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-business-primary);
+  --dsh-ai-usage-source-color: #60a5fa;
 }
 
 .dsh-ai-usage-source1 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-success-primary);
+  --dsh-ai-usage-source-color: #34d399;
 }
 
 .dsh-ai-usage-source2 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-warn-primary);
+  --dsh-ai-usage-source-color: #fbbf24;
 }
 
 .dsh-ai-usage-source3 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-error-primary);
+  --dsh-ai-usage-source-color: #f87171;
 }
 
 .dsh-ai-usage-sourceOther {
-  --dsh-ai-usage-source-color: var(--dsw-alias-label-tertiary);
+  --dsh-ai-usage-source-color: #94a3b8;
 }
 
 .dsh-ai-usage-bar.dsh-ai-usage-source0,
@@ -100,14 +100,14 @@ export const CHART_CSS = `
 
 .dsh-ai-usage-sourceRow {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr);
+  grid-template-columns: 8px minmax(0, 1fr) auto auto;
   column-gap: 6px;
-  row-gap: 1px;
+  row-gap: 0;
   align-items: start;
   min-width: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  line-height: 17px;
+  line-height: 16px;
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceRow {
@@ -116,9 +116,11 @@ export const CHART_CSS = `
 }
 
 .dsh-ai-usage-sourceSwatch {
+  grid-column: 1;
+  grid-row: 1 / span 2;
   width: 8px;
   height: 8px;
-  margin-top: 4px;
+  margin-top: 3px;
   border-radius: 2px;
   background-color: var(--dsh-ai-usage-source-color);
 }
@@ -135,48 +137,46 @@ export const CHART_CSS = `
   overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-sourceMeta {
+.dsh-ai-usage-sourceProvider {
   grid-column: 2;
   grid-row: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
   min-width: 0;
   color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 10px;
+  line-height: 14px;
+  overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-sourceProvider {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.dsh-ai-usage-tooltip .dsh-ai-usage-sourceProvider {
+  line-height: 13px;
 }
 
 .dsh-ai-usage-sourceTokens,
 .dsh-ai-usage-sourceCost {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
   min-width: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
-  line-height: 15px;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-sourceMetricLabel {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10px;
-  line-height: 15px;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-sourceMetricValue {
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
+  font-size: 11px;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
+}
+
+.dsh-ai-usage-sourceTokens {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.dsh-ai-usage-sourceCost {
+  grid-column: 4;
+  grid-row: 1;
+}
+
+.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceTokens,
+.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceCost {
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .dsh-ai-usage-tooltipMore {

@@ -669,7 +669,7 @@ test('empty buckets and legacy points cannot be pinned, and keyboard movement of
   assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
 })
 
-test('tooltip source rows render readable full model names on line one and provider/Token/Cost on line two', () => {
+test('tooltip source rows show swatch + model/provider on the left and right-aligned tokens/cost without repeated labels', () => {
   const point = makeSourcePoint(0, [
     makeSource('deepseek', 'deepseek-v4-flash', 1_000, 0.123),
     makeSource('google', 'gemini-4-neon', 900, 0.456),
@@ -692,20 +692,23 @@ test('tooltip source rows render readable full model names on line one and provi
     rows.map(row => collectText(byClass(row, 'dsh-ai-usage-sourceProvider')[0]!)),
     ['deepseek', 'google', 'openai', 'anthropic'],
   )
+  assert.deepEqual(
+    rows.map(row => collectText(byClass(row, 'dsh-ai-usage-sourceTokens')[0]!)),
+    ['1,000', '900', '800', '700'],
+  )
+  assert.deepEqual(
+    rows.map(row => collectText(byClass(row, 'dsh-ai-usage-sourceCost')[0]!)),
+    ['$0.12', '$0.46', '$0.79', '$1.23'],
+  )
   for (const row of rows) {
-    assert.deepEqual(
-      byClass(row, 'dsh-ai-usage-sourceMetricLabel').map(node => collectText(node)),
-      ['Token', 'Cost'],
-    )
-    const meta = byClass(row, 'dsh-ai-usage-sourceMeta')[0]
-    assert.ok(meta)
-    assert.equal(byClass(meta, 'dsh-ai-usage-sourceProvider').length, 1)
+    assert.equal(byClass(row, 'dsh-ai-usage-sourceMetricLabel').length, 0)
+    assert.equal(byClass(row, 'dsh-ai-usage-sourceMeta').length, 0)
   }
   const tooltipText = collectText(tooltip)
   assert.match(tooltipText, /deepseek-v4-flash/)
   assert.match(tooltipText, /gemini-4-neon/)
-  assert.match(tooltipText, /Token1,000/)
-  assert.match(tooltipText, /Cost\$0\.12/)
+  assert.match(tooltipText, /deepseek1,000\$0\.12/)
+  assert.doesNotMatch(tooltipText, /Token1,000|\$0\.12Cost/)
   assert.doesNotMatch(tooltipText, /…/)
 })
 
@@ -741,7 +744,9 @@ test('tooltip edges are clamped to the chart width and long source content hides
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
   tree = render()
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
-  assert.equal(tooltip.props.style.left, '148px')
+  // First bar sits in the left half: the card is placed beside it on the right.
+  assert.equal(tooltip.props.style.left, '126px')
+  assert.equal(tooltip.props.style.top, '118px')
   assert.equal(tooltip.props.style.width, '280px')
   assert.equal(tooltip.props.style.maxWidth, '280px')
   assert.equal(tooltip.props.style.minWidth, 0)
@@ -750,8 +755,9 @@ test('tooltip edges are clamped to the chart width and long source content hides
   byClass(tree, 'dsh-ai-usage-barSlot')[9]!.props.onPointerEnter()
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
-  assert.equal(tooltip.props.style.left, '572px')
-  // The rightmost bar uses the same explicit clamped width instead of shrink-to-fit.
+  // The rightmost bar is in the right half: the card flips to its left side.
+  assert.equal(tooltip.props.style.left, '362px')
+  assert.equal(tooltip.props.style.top, '20.8px')
   assert.equal(tooltip.props.style.width, '280px')
   assert.equal(tooltip.props.style.maxWidth, '280px')
   assert.equal(tooltip.props.style.boxSizing, 'border-box')

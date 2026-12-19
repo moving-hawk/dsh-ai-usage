@@ -5,6 +5,8 @@ import {
   formatInteger,
   formatPercent,
   formatTokens,
+  formatUnitPrice,
+  formatUnitPricing,
   formatUsd,
 } from '../src/client/format.ts'
 
@@ -48,4 +50,32 @@ test('formatDateTimeLocal renders local YYYY-MM-DD HH:mm', () => {
   const value = new Date(2025, 0, 2, 3, 4, 5).getTime()
   assert.equal(formatDateTimeLocal(value), '2025-01-02 03:04')
   assert.equal(formatDateTimeLocal(Number.NaN), '—')
+})
+
+test('formatUnitPrice trims trailing zeros and formats zero/invalid safely', () => {
+  assert.equal(formatUnitPrice(2.5), '$2.5')
+  assert.equal(formatUnitPrice(10), '$10')
+  assert.equal(formatUnitPrice(0.25), '$0.25')
+  assert.equal(formatUnitPrice(0), '$0')
+  assert.equal(formatUnitPrice(-1), '$0')
+  assert.equal(formatUnitPrice(Number.NaN), '$0')
+})
+
+test('formatUnitPricing shows input / output / effective cache read and only an independent cache write price', () => {
+  assert.equal(
+    formatUnitPricing({ input: 2.5, output: 10, cacheRead: 0.25 }),
+    '$2.5 / $10 / $0.25',
+  )
+  // Missing cacheRead falls back to the input price, matching billing.
+  assert.equal(formatUnitPricing({ input: 2.5, output: 10 }), '$2.5 / $10 / $2.5')
+  // A separate cacheWrite price is appended only when it differs from input.
+  assert.equal(
+    formatUnitPricing({ input: 2.5, output: 10, cacheRead: 0.25, cacheWrite: 3.75 }),
+    '$2.5 / $10 / $0.25 / $3.75',
+  )
+  assert.equal(
+    formatUnitPricing({ input: 2.5, output: 10, cacheRead: 0.25, cacheWrite: 2.5 }),
+    '$2.5 / $10 / $0.25',
+  )
+  assert.equal(formatUnitPricing({ input: 0, output: 0 }), '$0 / $0 / $0')
 })

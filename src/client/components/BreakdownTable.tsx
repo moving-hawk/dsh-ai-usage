@@ -1,12 +1,14 @@
 /**
- * Flat breakdown table by provider and model, with right-aligned tabular
- * numbers and a localized pricing-status badge per row.
+ * Compact breakdown table: one merged model column (model and muted provider,
+ * with a small status dot on the far left), right-aligned tabular numbers, and
+ * the standard API unit price under the estimated total in the cost column.
  */
 import type { PricingStatus, UsageBreakdownRow } from '../../shared/types.ts'
 import { formatBreakdownCost } from '../cost-coverage.ts'
-import { formatInteger, formatTokens } from '../format.ts'
+import { formatInteger, formatTokens, formatUnitPricing } from '../format.ts'
 import type { Translate } from '../locales.ts'
 import { sortBreakdownRows } from '../table-order.ts'
+import { HintBubble } from './HintBubble.tsx'
 
 export interface BreakdownTableProps {
   rows: readonly UsageBreakdownRow[]
@@ -21,18 +23,19 @@ const STATUS_KEYS: Record<PricingStatus, string> = {
   unmatched: 'table.statusValue.unmatched',
 }
 
-const STATUS_TONES: Record<PricingStatus, string> = {
+/** Dot tones: green (success), yellow (warn), red (error). */
+const STATUS_TONES: Record<PricingStatus, 'success' | 'warn' | 'error'> = {
   matched: 'success',
+  free: 'success',
   reference: 'warn',
-  free: 'business',
-  'no-price': 'neutral',
+  'no-price': 'error',
   unmatched: 'error',
 }
 
 interface ColHeaderProps {
   /** Concise visible label. */
   short: string
-  /** Full accessible/tooltip meaning. */
+  /** Full accessible meaning. */
   full: string
   numeric?: boolean
 }
@@ -42,7 +45,6 @@ function colHeader({ short, full, numeric = false }: ColHeaderProps) {
     <th
       scope="col"
       className={numeric ? 'dsh-ai-usage-num' : undefined}
-      title={full}
       aria-label={full}
     >
       {short}
@@ -57,6 +59,7 @@ function colHeader({ short, full, numeric = false }: ColHeaderProps) {
  */
 export function BreakdownTable({ rows, t }: BreakdownTableProps) {
   const orderedRows = sortBreakdownRows(rows)
+  const hasCacheWrite = orderedRows.some(row => row.cacheWriteTokens > 0)
   return (
     <section className="dsh-ai-usage-panel dsh-ai-usage-tablePanel">
       <div className="dsh-ai-usage-panelHead">
@@ -70,41 +73,72 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
               <table className="dsh-ai-usage-table">
                 <thead>
                   <tr>
-                    {colHeader({ short: t('table.provider'), full: t('table.provider') })}
                     {colHeader({ short: t('table.model'), full: t('table.model') })}
                     {colHeader({ short: t('table.short.requests'), full: t('table.requests'), numeric: true })}
                     {colHeader({ short: t('table.short.input'), full: t('table.inputTokens'), numeric: true })}
                     {colHeader({ short: t('table.short.output'), full: t('table.outputTokens'), numeric: true })}
-                    {colHeader({ short: t('table.short.cache'), full: t('table.cacheTokens'), numeric: true })}
+                    {hasCacheWrite
+                      ? colHeader({ short: t('table.short.cache'), full: t('table.cacheTokens'), numeric: true })
+                      : colHeader({ short: t('table.short.cacheRead'), full: t('table.cacheReadTokens'), numeric: true })}
                     {colHeader({ short: t('table.short.cost'), full: t('table.cost'), numeric: true })}
-                    {colHeader({ short: t('table.short.status'), full: t('table.status') })}
                   </tr>
                 </thead>
                 <tbody>
-                  {orderedRows.map(row => (
-                    <tr key={`${row.provider}\u0000${row.model}`}>
-                      <td className="dsh-ai-usage-tdName">{row.provider}</td>
-                      <td className="dsh-ai-usage-tdModel">{row.model}</td>
-                      <td className="dsh-ai-usage-num">{formatInteger(row.requests)}</td>
-                      <td className="dsh-ai-usage-num">{formatTokens(row.inputTokens)}</td>
-                      <td className="dsh-ai-usage-num">{formatTokens(row.outputTokens)}</td>
-                      <td className="dsh-ai-usage-num">
-                        {formatTokens(row.cacheReadTokens)} / {formatTokens(row.cacheWriteTokens)}
-                      </td>
-                      <td className="dsh-ai-usage-num">{formatBreakdownCost(row)}</td>
-                      <td>
-                        <span
-                          className="dsh-ai-usage-badge"
-                          data-tone={STATUS_TONES[row.pricingStatus]}
-                          title={row.matchedProviderId !== undefined && row.matchedModelId !== undefined
-                            ? `${row.matchedProviderId} / ${row.matchedModelId}`
-                            : undefined}
-                        >
-                          {t(STATUS_KEYS[row.pricingStatus])}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {orderedRows.map((row, index) => {
+                    const statusText = t(STATUS_KEYS[row.pricingStatus])
+                    const hintId = `dsh-ai-usage-status-${index}`
+                    const unitPricing = row.unitPricing
+                    return (
+                      <tr key={`${row.provider}\u0000${row.model}`}>
+                        <td className="dsh-ai-usage-tdModel">
+                          <span className="dsh-ai-usage-modelCell">
+                            {HintBubble({
+                              label: statusText,
+                              id: hintId,
+                              className: 'dsh-ai-usage-statusHint',
+                              children: (
+                                <span
+                                  className="dsh-ai-usage-statusDot"
+                                  data-tone={STATUS_TONES[row.pricingStatus]}
+                                  role="img"
+                                  tabIndex={0}
+                                  aria-label={statusText}
+                                  aria-describedby={hintId}
+                                />
+                              ),
+                            })}
+                            <span className="dsh-ai-usage-modelText">
+                              <span className="dsh-ai-usage-modelName">{row.model}</span>
+                              <span className="dsh-ai-usage-modelProvider">{row.provider}</span>
+                            </span>
+                          </span>
+                        </td>
+                        <td className="dsh-ai-usage-num">{formatInteger(row.requests)}</td>
+                        <td className="dsh-ai-usage-num">{formatTokens(row.inputTokens)}</td>
+                        <td className="dsh-ai-usage-num">{formatTokens(row.outputTokens)}</td>
+                        <td className="dsh-ai-usage-num">
+                          {hasCacheWrite
+                            ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}`
+                            : formatTokens(row.cacheReadTokens)}
+                        </td>
+                        <td className="dsh-ai-usage-num dsh-ai-usage-tdCost">
+                          <span className="dsh-ai-usage-costValue">{formatBreakdownCost(row)}</span>
+                          {unitPricing === undefined
+                            ? null
+                            : (
+                                <span
+                                  className="dsh-ai-usage-unitPrice"
+                                  aria-label={t('table.unitPricingAria', {
+                                    prices: formatUnitPricing(unitPricing),
+                                  })}
+                                >
+                                  {formatUnitPricing(unitPricing)}
+                                </span>
+                              )}
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

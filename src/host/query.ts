@@ -11,12 +11,13 @@ import type {
   PricingStatus,
   PricingModelEntry,
   TokenCounts,
+  UnitPricing,
   UsageBreakdownRow,
   UsageCostParts,
   UsageFilterOptions,
   UsageGranularity,
   UsagePricingMeta,
-  UsageQueryParams,
+  UsageQueryInput,
   UsageQueryResult,
   UsageSeriesPoint,
   UsageSource,
@@ -24,31 +25,22 @@ import type {
 } from '../shared/types.ts'
 import { calculateTokenCostBreakdown } from './calculator.ts'
 import type { ModelMatcher } from './matcher.ts'
+import {
+  DAY_MS,
+  MINUTE_MS,
+  alignToLocalPeriod,
+  floorUtcHour,
+  resolveUsageRange,
+} from './range.ts'
+
+export { alignToLocalPeriod } from './range.ts'
 
 const HOUR_MS = 3_600_000
-const DAY_MS = 86_400_000
-const MINUTE_MS = 60_000
 /** Upper bound on emitted series points (guards huge RPC ranges). */
 export const MAX_SERIES_POINTS = 20_000
 
 function periodMsOf(granularity: UsageGranularity): number {
   return granularity === 'hour' ? HOUR_MS : DAY_MS
-}
-
-/**
- * Align an instant to the start of its local period for a fixed UTC offset.
- * @param epochMs - UTC instant in milliseconds.
- * @param offsetMs - offset east of UTC in milliseconds.
- * @param periodMs - period length (hour or day).
- * @returns the period start as a UTC epoch millisecond value.
- */
-export function alignToLocalPeriod(epochMs: number, offsetMs: number, periodMs: number): number {
-  return Math.floor((epochMs + offsetMs) / periodMs) * periodMs - offsetMs
-}
-
-/** Floor an instant to the start of its UTC hour bucket. */
-function floorUtcHour(epochMs: number): number {
-  return Math.floor(epochMs / HOUR_MS) * HOUR_MS
 }
 
 function emptyCounts(): TokenCounts {
@@ -75,30 +67,6 @@ function addCounts(target: TokenCounts, source: TokenCounts): void {
   target.requests += source.requests
 }
 
-function validateParams(params: UsageQueryParams): void {
-  if (
-    typeof params.startMs !== 'number'
-    || typeof params.endMs !== 'number'
-    || !Number.isFinite(params.startMs)
-    || !Number.isFinite(params.endMs)
-  ) {
-    throw new RangeError('usage.query requires finite startMs and endMs')
-  }
-  if (params.endMs < params.startMs) {
-    throw new RangeError('usage.query requires endMs >= startMs')
-  }
-  if (params.granularity !== 'hour' && params.granularity !== 'day') {
-    throw new RangeError(`usage.query granularity must be 'hour' or 'day'`)
-  }
-  if (
-    typeof params.tzOffsetMinutes !== 'number'
-    || !Number.isFinite(params.tzOffsetMinutes)
-    || Math.abs(params.tzOffsetMinutes) > 14 * 60
-  ) {
-    throw new RangeError('usage.query tzOffsetMinutes must be a finite offset within ±14 hours')
-  }
-}
-
 interface BreakdownAccumulator extends TokenCounts {
   provider: string
   model: string
@@ -108,6 +76,7 @@ interface BreakdownAccumulator extends TokenCounts {
   isReferencePrice: boolean
   matchedProviderId?: string
   matchedModelId?: string
+  unitPricing?: UnitPricing
 }
 
 interface SourceAccumulator extends TokenCounts {
@@ -124,6 +93,28 @@ function matchKey(provider: string, model: string): string {
 function matchedOf(entry: PricingModelEntry | undefined): { matchedProviderId?: string; matchedModelId?: string } {
   if (entry === undefined) return {}
   return { matchedProviderId: entry.providerId, matchedModelId: entry.modelId }
+}
+
+/** Normalize a catalog price the same way the calculator sanitizes counts. */
+function priceAmount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+/**
+ * Standard unit pricing of a matched entry, omitted for unmatched entries and
+ * entries without a cost quote (mirrors the pricing status rules).
+ */
+function unitPricingOf(entry: PricingModelEntry | undefined): { unitPricing?: UnitPricing } {
+  const cost = entry?.cost
+  if (cost === undefined) return {}
+  return {
+    unitPricing: {
+      input: priceAmount(cost.input),
+      output: priceAmount(cost.output),
+      ...(cost.cacheRead === undefined ? {} : { cacheRead: priceAmount(cost.cacheRead) }),
+      ...(cost.cacheWrite === undefined ? {} : { cacheWrite: priceAmount(cost.cacheWrite) }),
+    },
+  }
 }
 
 function compareAggregatedRows(
@@ -161,21 +152,23 @@ function hasSourceContribution(bucket: HourBucket, costUsd: number): boolean {
  * @param buckets - hour buckets from the ledger (unfiltered).
  * @param matcher - current pricing matcher.
  * @param pricingMeta - catalog freshness metadata copied into the result.
- * @param params - range, granularity, timezone offset, and provider/model filters.
+ * @param params - range/preset, granularity, timezone offset, and provider/model filters.
+ * @param nowMs - reference instant used to resolve preset ranges (defaults to `Date.now()`).
  * @returns summary, series, breakdown, available filters, and pricing metadata.
  */
 export function queryUsage(
   buckets: readonly HourBucket[],
   matcher: ModelMatcher,
   pricingMeta: UsagePricingMeta,
-  params: UsageQueryParams,
+  params: UsageQueryInput,
+  nowMs: number = Date.now(),
 ): UsageQueryResult {
-  validateParams(params)
+  const { startMs, endMs, granularity } = resolveUsageRange(params, buckets, nowMs)
 
   const offsetMs = params.tzOffsetMinutes * MINUTE_MS
-  const periodMs = periodMsOf(params.granularity)
-  const rangeStartHour = floorUtcHour(params.startMs)
-  const rangeEndHour = floorUtcHour(params.endMs)
+  const periodMs = periodMsOf(granularity)
+  const rangeStartHour = floorUtcHour(startMs)
+  const rangeEndHour = floorUtcHour(endMs)
   const startPeriod = alignToLocalPeriod(rangeStartHour, offsetMs, periodMs)
   const endPeriod = alignToLocalPeriod(rangeEndHour, offsetMs, periodMs)
   const periodCount = Math.floor((endPeriod - startPeriod) / periodMs) + 1
@@ -284,6 +277,7 @@ export function queryUsage(
         pricingStatus,
         isReferencePrice: match.isReferencePrice,
         ...matchedOf(match.entry),
+        ...unitPricingOf(match.entry),
       }
       breakdown.set(key, row)
     }

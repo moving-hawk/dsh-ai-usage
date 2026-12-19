@@ -133,6 +133,31 @@ test('buildUsageQueryParams omits empty filters and refuses invalid custom dates
   assert.equal(buildUsageQueryParams(inverted, now, TZ), null)
 })
 
+test('all history sends the range preset without fabricated start/end bounds', () => {
+  const now = new Date(2025, 0, 15, 12, 30).getTime()
+  assert.deepEqual(
+    buildUsageQueryParams(filter({ range: 'all', granularity: 'day' }), now, TZ),
+    { range: 'all', granularity: 'day', tzOffsetMinutes: TZ },
+  )
+  assert.deepEqual(
+    buildUsageQueryParams(
+      filter({ range: 'all', granularity: 'hour', provider: 'openai', model: 'gpt-4o' }),
+      now,
+      TZ,
+    ),
+    {
+      range: 'all',
+      granularity: 'hour',
+      tzOffsetMinutes: TZ,
+      provider: 'openai',
+      model: 'gpt-4o',
+    },
+  )
+  const queryKeyAll = usageQueryKey(filter({ range: 'all' }), TZ)
+  assert.notEqual(queryKeyAll, usageQueryKey(filter({ range: '30d' }), TZ))
+  assert.notEqual(queryKeyAll, usageQueryKey(filter({ range: 'custom' }), TZ))
+})
+
 test('successful snapshots bind to their query key and stay hidden for a different key', () => {
   const { state: seeded, keyA, keyB } = seededState()
   assert.equal(selectVisibleSnapshot(seeded, keyA)?.result.filters.providers[0], 'a-provider')

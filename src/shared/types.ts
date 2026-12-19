@@ -102,6 +102,9 @@ export interface MatchResult {
 
 export type UsageGranularity = 'hour' | 'day'
 
+/** Time-range presets accepted by `usage.query`. */
+export type UsageRangePreset = '24h' | '7d' | '30d' | 'custom' | 'all'
+
 /** Parameters of the `usage.query` RPC. */
 export interface UsageQueryParams {
   /** Inclusive range start (epoch milliseconds). */
@@ -111,9 +114,35 @@ export interface UsageQueryParams {
   granularity: UsageGranularity
   /** Client timezone offset east of UTC in minutes (UTC+8 = 480). */
   tzOffsetMinutes: number
+  /**
+   * Optional range preset. `'all'` tells the Host to resolve the range from
+   * the ledger's earliest bucket to now and to ignore `startMs`/`endMs`.
+   */
+  range?: UsageRangePreset
   provider?: string
   model?: string
 }
+
+/**
+ * Parameters for an "all history" query. The Host resolves the range from the
+ * ledger (earliest recorded bucket to now, or today for an empty ledger) and
+ * defaults `granularity` to `'day'` when omitted.
+ */
+export interface UsageHistoryQueryParams {
+  range: 'all'
+  /** Ignored for `'all'`; accepted so legacy clients may reuse their builder. */
+  startMs?: number
+  endMs?: number
+  /** Optional explicit granularity; defaults to `'day'`. */
+  granularity?: UsageGranularity
+  /** Client timezone offset east of UTC in minutes (UTC+8 = 480). */
+  tzOffsetMinutes: number
+  provider?: string
+  model?: string
+}
+
+/** Any payload accepted by `usage.query`. */
+export type UsageQueryInput = UsageQueryParams | UsageHistoryQueryParams
 
 /** One raw `(provider, model)` source contributing to a series point. */
 export interface UsageSource extends TokenCounts {
@@ -146,6 +175,18 @@ export interface UsageSeriesPoint extends TokenCounts {
   sources?: UsageSource[]
 }
 
+/**
+ * Standard catalog price of a matched model, in USD per 1M tokens.
+ * `cacheRead` / `cacheWrite` are present only when the pricing entry quotes
+ * them separately; billing falls back to `input` when absent.
+ */
+export interface UnitPricing {
+  input: number
+  output: number
+  cacheRead?: number
+  cacheWrite?: number
+}
+
 /** One aggregated `(provider, model)` breakdown row. */
 export interface UsageBreakdownRow extends TokenCounts {
   provider: string
@@ -159,6 +200,11 @@ export interface UsageBreakdownRow extends TokenCounts {
   matchedProviderId?: string
   /** Matched catalog model id, when a match was found. */
   matchedModelId?: string
+  /**
+   * Standard API unit price of the matched pricing entry (USD per 1M tokens).
+   * Omitted when unmatched or when the matched entry has no cost quote.
+   */
+  unitPricing?: UnitPricing
 }
 
 /** Summary totals across the filtered range. */

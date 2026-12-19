@@ -2,13 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildChartSourcePlan,
+  estimateTooltipHeight,
   fitTooltipSources,
+  isMeaningfulSource,
+  placeSideTooltip,
   projectTooltipLayout,
   readSources,
   shortModelName,
   sourceCostLabel,
   sourceKey,
   tooltipLayout,
+  tooltipTopForBar,
   type ChartPoint,
   type ChartSource,
 } from '../src/client/chart-sources.ts'
@@ -363,4 +367,79 @@ test('projectTooltipLayout projects the viewBox center into a 200px frame and ke
   assert.equal(narrower.x, 75)
   assert.ok(narrower.x - narrower.maxWidth / 2 >= 8)
   assert.ok(narrower.x + narrower.maxWidth / 2 <= 150 - 8)
+})
+
+test('sources with zero tokens and zero cost are filtered out of legend, rows, and groups', () => {
+  assert.equal(isMeaningfulSource({ totalTokens: 0, costUsd: 0 }), false)
+  assert.equal(isMeaningfulSource({ totalTokens: 1, costUsd: 0 }), true)
+  assert.equal(isMeaningfulSource({ totalTokens: 0, costUsd: 0.01 }), true)
+
+  const point = makePoint(0, [
+    makeSource('pa', 'm-valid', 100, 1),
+    makeSource('pb', 'm-zero', 0, 0),
+    makeSource('pc', 'm-zero-unknown', 0, 0, 'no-price'),
+  ])
+  const plan = buildChartSourcePlan([point], 'tokens', 'Other')
+  assert.deepEqual(plan.legend.map(entry => entry.label), ['m-valid'])
+  assert.deepEqual(plan.topKeys, [sourceKey('pa', 'm-valid')])
+  assert.deepEqual(plan.buckets[0]!.rows.map(row => row.model), ['m-valid'])
+  assert.deepEqual(plan.buckets[0]!.groups.map(group => group.model), ['m-valid'])
+
+  // A bucket whose only sources are invalid has nothing to stack or list.
+  const emptyPoint = makePoint(1, [makeSource('pz', 'm-zero', 0, 0)])
+  const emptyPlan = buildChartSourcePlan([emptyPoint], 'cost', 'Other')
+  assert.equal(emptyPlan.hasSources, false)
+  assert.deepEqual(emptyPlan.legend, [])
+  assert.deepEqual(emptyPlan.buckets[0], {
+    hasSources: false,
+    rows: [],
+    groups: [],
+    coverage: 'empty',
+  })
+})
+
+test('placeSideTooltip puts the card beside the bar on the open half and clamps it inside the frame', () => {
+  assert.deepEqual(
+    placeSideTooltip({ barLeft: 78, barRight: 114, frameWidth: 720 }),
+    { side: 'right', left: 126, width: 280 },
+  )
+  assert.deepEqual(
+    placeSideTooltip({ barLeft: 654, barRight: 690, frameWidth: 720 }),
+    { side: 'left', left: 362, width: 280 },
+  )
+  // Narrow frame: width shrinks to the available side and both edges stay inside.
+  const narrowRight = placeSideTooltip({ barLeft: 100, barRight: 130, frameWidth: 280 })
+  assert.deepEqual(narrowRight, { side: 'right', left: 142, width: 130 })
+  assert.ok(narrowRight.left + narrowRight.width <= 280 - 8)
+  const narrowLeft = placeSideTooltip({ barLeft: 170, barRight: 200, frameWidth: 280 })
+  assert.deepEqual(narrowLeft, { side: 'left', left: 8, width: 150 })
+  assert.ok(narrowLeft.left >= 8)
+  // Even a degenerate frame never produces a negative width or left edge.
+  const tiny = placeSideTooltip({ barLeft: 5, barRight: 60, frameWidth: 70 })
+  assert.ok(tiny.width >= 0)
+  assert.ok(tiny.left >= 8 || tiny.left + tiny.width <= 62)
+})
+
+test('tooltipTopForBar follows the bar top and clamps the card inside the safe vertical band', () => {
+  assert.equal(tooltipTopForBar({ barTop: 16, cardHeight: 122, frameHeight: 260 }), 10)
+  // A short bar near the baseline pulls the card up so it still fits in the frame.
+  assert.equal(tooltipTopForBar({ barTop: 230, cardHeight: 122, frameHeight: 260 }), 130)
+  // Oversized cards are pinned to the top margin.
+  assert.equal(tooltipTopForBar({ barTop: 100, cardHeight: 300, frameHeight: 260 }), 8)
+})
+
+test('estimateTooltipHeight reserves the hint row only when sources overflow the budget', () => {
+  const rows = Array.from({ length: 4 }, () => ({ label: 'm', provider: 'p' }))
+  assert.equal(
+    estimateTooltipHeight(4, 280, { visibleCount: 4, hiddenCount: 0 }, rows),
+    90 + 4 * 32,
+  )
+  assert.equal(
+    estimateTooltipHeight(5, 280, { visibleCount: 4, hiddenCount: 1 }, rows),
+    90 + 4 * 32 + 20,
+  )
+  assert.equal(
+    estimateTooltipHeight(0, 280, { visibleCount: 0, hiddenCount: 0 }, []),
+    90,
+  )
 })

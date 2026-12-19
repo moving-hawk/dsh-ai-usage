@@ -5372,7 +5372,7 @@ async function migrateLegacyPricing(legacy, pricing) {
 }
 
 // src/host/ledger.ts
-const HOUR_MS$1 = 36e5;
+const HOUR_MS$2 = 36e5;
 /** Provider/model placeholder used when neither the event nor the cursor knows the route. */
 const UNKNOWN_PROVIDER = "unknown";
 const UNKNOWN_MODEL = "unknown";
@@ -5580,7 +5580,7 @@ var UsageLedger = class UsageLedger {
 		const model = cleanLabel(event.model) ?? cursor?.lastModel ?? "unknown";
 		const now = this.clock();
 		const time = Number.isFinite(event.time) ? event.time : now;
-		const hourEpochMs = Math.floor(time / HOUR_MS$1) * HOUR_MS$1;
+		const hourEpochMs = Math.floor(time / HOUR_MS$2) * HOUR_MS$2;
 		const key = hourBucketKey(hourEpochMs, provider, model);
 		const existing = this.buckets.get(key);
 		const usage = event.usage ?? {};
@@ -6642,15 +6642,10 @@ function calculateTokenCostBreakdown(counts, match) {
 	return computeTokenCost(counts, match);
 }
 
-// src/host/query.ts
-const HOUR_MS = 36e5;
-const DAY_MS = 864e5;
+// src/host/range.ts
 const MINUTE_MS = 6e4;
-/** Upper bound on emitted series points (guards huge RPC ranges). */
-const MAX_SERIES_POINTS = 2e4;
-function periodMsOf(granularity) {
-	return granularity === "hour" ? HOUR_MS : DAY_MS;
-}
+const HOUR_MS$1 = 36e5;
+const DAY_MS = 864e5;
 /**
 * Align an instant to the start of its local period for a fixed UTC offset.
 * @param epochMs - UTC instant in milliseconds.
@@ -6663,7 +6658,76 @@ function alignToLocalPeriod(epochMs, offsetMs, periodMs) {
 }
 /** Floor an instant to the start of its UTC hour bucket. */
 function floorUtcHour(epochMs) {
-	return Math.floor(epochMs / HOUR_MS) * HOUR_MS;
+	return Math.floor(epochMs / HOUR_MS$1) * HOUR_MS$1;
+}
+/**
+* Default granularity for a preset: hourly for the last day, daily otherwise.
+* @param range - selected preset, if any.
+* @returns granularity used when the caller did not specify one.
+*/
+function defaultGranularityFor(range) {
+	return range === "24h" ? "hour" : "day";
+}
+function isFiniteNumber(value) {
+	return typeof value === "number" && Number.isFinite(value);
+}
+function resolveAllHistory(buckets, nowMs, offsetMs) {
+	let earliest;
+	let latest;
+	for (const bucket of buckets) {
+		if (!isFiniteNumber(bucket.hourEpochMs)) continue;
+		const hour = floorUtcHour(bucket.hourEpochMs);
+		if (earliest === void 0 || hour < earliest) earliest = hour;
+		if (latest === void 0 || hour > latest) latest = hour;
+	}
+	if (earliest === void 0) return {
+		startMs: alignToLocalPeriod(nowMs, offsetMs, DAY_MS),
+		endMs: nowMs
+	};
+	return {
+		startMs: earliest,
+		endMs: latest !== void 0 && latest > nowMs ? latest : nowMs
+	};
+}
+/**
+* Resolve the effective query range and granularity for one `usage.query`.
+* Throws `RangeError` when the parameters cannot define a valid range.
+* @param params - raw query parameters.
+* @param buckets - current ledger buckets (used only by the `all` preset).
+* @param nowMs - reference instant for preset ranges.
+* @returns concrete inclusive bounds and the granularity to use.
+*/
+function resolveUsageRange(params, buckets, nowMs = Date.now()) {
+	if (!isFiniteNumber(params.tzOffsetMinutes) || Math.abs(params.tzOffsetMinutes) > 840) throw new RangeError("usage.query tzOffsetMinutes must be a finite offset within ±14 hours");
+	if (!isFiniteNumber(nowMs)) throw new RangeError("usage.query nowMs must be a finite number");
+	const granularity = params.granularity ?? defaultGranularityFor(params.range);
+	if (granularity !== "hour" && granularity !== "day") throw new RangeError(`usage.query granularity must be 'hour' or 'day'`);
+	const offsetMs = params.tzOffsetMinutes * MINUTE_MS;
+	const range = params.range;
+	if (range === "all") return {
+		...resolveAllHistory(buckets, nowMs, offsetMs),
+		granularity
+	};
+	const startMs = params.startMs;
+	const endMs = params.endMs;
+	if (!isFiniteNumber(startMs) || !isFiniteNumber(endMs)) {
+		if (range === "custom") throw new RangeError("usage.query custom range requires finite startMs and endMs");
+		throw new RangeError("usage.query requires finite startMs and endMs");
+	}
+	if (endMs < startMs) throw new RangeError("usage.query requires endMs >= startMs");
+	return {
+		startMs,
+		endMs,
+		granularity
+	};
+}
+
+// src/host/query.ts
+const HOUR_MS = 36e5;
+/** Upper bound on emitted series points (guards huge RPC ranges). */
+const MAX_SERIES_POINTS = 2e4;
+function periodMsOf(granularity) {
+	return granularity === "hour" ? HOUR_MS : DAY_MS;
 }
 function emptyCounts() {
 	return {
@@ -6686,12 +6750,6 @@ function addCounts(target, source) {
 	target.reasoningTokens += source.reasoningTokens;
 	target.requests += source.requests;
 }
-function validateParams(params) {
-	if (typeof params.startMs !== "number" || typeof params.endMs !== "number" || !Number.isFinite(params.startMs) || !Number.isFinite(params.endMs)) throw new RangeError("usage.query requires finite startMs and endMs");
-	if (params.endMs < params.startMs) throw new RangeError("usage.query requires endMs >= startMs");
-	if (params.granularity !== "hour" && params.granularity !== "day") throw new RangeError(`usage.query granularity must be 'hour' or 'day'`);
-	if (typeof params.tzOffsetMinutes !== "number" || !Number.isFinite(params.tzOffsetMinutes) || Math.abs(params.tzOffsetMinutes) > 840) throw new RangeError("usage.query tzOffsetMinutes must be a finite offset within ±14 hours");
-}
 function matchKey(provider, model) {
 	return `${provider}\u0000${model}`;
 }
@@ -6701,6 +6759,24 @@ function matchedOf(entry) {
 		matchedProviderId: entry.providerId,
 		matchedModelId: entry.modelId
 	};
+}
+/** Normalize a catalog price the same way the calculator sanitizes counts. */
+function priceAmount(value) {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+/**
+* Standard unit pricing of a matched entry, omitted for unmatched entries and
+* entries without a cost quote (mirrors the pricing status rules).
+*/
+function unitPricingOf(entry) {
+	const cost = entry?.cost;
+	if (cost === void 0) return {};
+	return { unitPricing: {
+		input: priceAmount(cost.input),
+		output: priceAmount(cost.output),
+		...cost.cacheRead === void 0 ? {} : { cacheRead: priceAmount(cost.cacheRead) },
+		...cost.cacheWrite === void 0 ? {} : { cacheWrite: priceAmount(cost.cacheWrite) }
+	} };
 }
 function compareAggregatedRows(left, right) {
 	if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd;
@@ -6726,15 +6802,16 @@ function hasSourceContribution(bucket, costUsd) {
 * @param buckets - hour buckets from the ledger (unfiltered).
 * @param matcher - current pricing matcher.
 * @param pricingMeta - catalog freshness metadata copied into the result.
-* @param params - range, granularity, timezone offset, and provider/model filters.
+* @param params - range/preset, granularity, timezone offset, and provider/model filters.
+* @param nowMs - reference instant used to resolve preset ranges (defaults to `Date.now()`).
 * @returns summary, series, breakdown, available filters, and pricing metadata.
 */
-function queryUsage(buckets, matcher, pricingMeta, params) {
-	validateParams(params);
+function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
+	const { startMs, endMs, granularity } = resolveUsageRange(params, buckets, nowMs);
 	const offsetMs = params.tzOffsetMinutes * MINUTE_MS;
-	const periodMs = periodMsOf(params.granularity);
-	const rangeStartHour = floorUtcHour(params.startMs);
-	const rangeEndHour = floorUtcHour(params.endMs);
+	const periodMs = periodMsOf(granularity);
+	const rangeStartHour = floorUtcHour(startMs);
+	const rangeEndHour = floorUtcHour(endMs);
 	const startPeriod = alignToLocalPeriod(rangeStartHour, offsetMs, periodMs);
 	const endPeriod = alignToLocalPeriod(rangeEndHour, offsetMs, periodMs);
 	const periodCount = Math.floor((endPeriod - startPeriod) / periodMs) + 1;
@@ -6829,7 +6906,8 @@ function queryUsage(buckets, matcher, pricingMeta, params) {
 				matchType: match.matchType,
 				pricingStatus,
 				isReferencePrice: match.isReferencePrice,
-				...matchedOf(match.entry)
+				...matchedOf(match.entry),
+				...unitPricingOf(match.entry)
 			};
 			breakdown.set(key, row);
 		}
@@ -6907,22 +6985,51 @@ const Config = { "~standard": {
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+const USAGE_QUERY_RANGES = [
+	"24h",
+	"7d",
+	"30d",
+	"custom",
+	"all"
+];
+/**
+* Validate and normalize one `usage.query` RPC payload.
+* Exported for host unit tests.
+*/
 function parseUsageQueryParams(payload) {
 	if (!isRecord(payload)) throw new Error("usage.query expects an object payload");
-	const { startMs, endMs, granularity, tzOffsetMinutes, provider, model } = payload;
-	if (typeof startMs !== "number" || !Number.isFinite(startMs)) throw new Error("usage.query startMs must be a finite number");
-	if (typeof endMs !== "number" || !Number.isFinite(endMs)) throw new Error("usage.query endMs must be a finite number");
-	if (granularity !== "hour" && granularity !== "day") throw new Error("usage.query granularity must be 'hour' or 'day'");
+	const { startMs, endMs, granularity, tzOffsetMinutes, provider, model, range } = payload;
+	if (range !== void 0 && (typeof range !== "string" || !USAGE_QUERY_RANGES.includes(range))) throw new Error("usage.query range must be '24h', '7d', '30d', 'custom', or 'all'");
 	if (typeof tzOffsetMinutes !== "number" || !Number.isFinite(tzOffsetMinutes)) throw new Error("usage.query tzOffsetMinutes must be a finite number");
 	if (provider !== void 0 && typeof provider !== "string") throw new Error("usage.query provider must be a string");
 	if (model !== void 0 && typeof model !== "string") throw new Error("usage.query model must be a string");
+	const filterFields = {
+		...provider === void 0 || provider === "" ? {} : { provider },
+		...model === void 0 || model === "" ? {} : { model }
+	};
+	if (range === "all") {
+		if (startMs !== void 0 && (typeof startMs !== "number" || !Number.isFinite(startMs))) throw new Error("usage.query startMs must be a finite number");
+		if (endMs !== void 0 && (typeof endMs !== "number" || !Number.isFinite(endMs))) throw new Error("usage.query endMs must be a finite number");
+		if (granularity !== void 0 && granularity !== "hour" && granularity !== "day") throw new Error("usage.query granularity must be 'hour' or 'day'");
+		return {
+			range: "all",
+			...startMs === void 0 ? {} : { startMs },
+			...endMs === void 0 ? {} : { endMs },
+			...granularity === void 0 ? {} : { granularity },
+			tzOffsetMinutes,
+			...filterFields
+		};
+	}
+	if (typeof startMs !== "number" || !Number.isFinite(startMs)) throw new Error("usage.query startMs must be a finite number");
+	if (typeof endMs !== "number" || !Number.isFinite(endMs)) throw new Error("usage.query endMs must be a finite number");
+	if (granularity !== "hour" && granularity !== "day") throw new Error("usage.query granularity must be 'hour' or 'day'");
 	return {
 		startMs,
 		endMs,
 		granularity,
 		tzOffsetMinutes,
-		...provider === void 0 || provider === "" ? {} : { provider },
-		...model === void 0 || model === "" ? {} : { model }
+		...range === void 0 ? {} : { range },
+		...filterFields
 	};
 }
 function failure(code, message) {
@@ -7120,4 +7227,4 @@ async function apply(ctx, _config = {}) {
 	timer.unref?.();
 }
 
-export { Config, apply, inject, name };
+export { Config, apply, inject, name, parseUsageQueryParams };

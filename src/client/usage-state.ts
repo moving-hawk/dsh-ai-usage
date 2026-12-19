@@ -12,7 +12,7 @@ import type {
   UsageFilterOptions,
   UsageGranularity,
   UsagePricingMeta,
-  UsageQueryParams,
+  UsageQueryInput,
   UsageQueryResult,
 } from '../shared/types.ts'
 import { resolveQueryRange, type QuickRange } from './range.ts'
@@ -56,7 +56,18 @@ export function buildUsageQueryParams(
   filter: UsageFilterInput,
   now: number,
   tzOffsetMinutes: number,
-): UsageQueryParams | null {
+): UsageQueryInput | null {
+  // "All history" bounds are resolved by the Host from the ledger; legacy
+  // clients that always send explicit bounds remain supported by the Host.
+  if (filter.range === 'all') {
+    return {
+      range: 'all',
+      granularity: filter.granularity,
+      tzOffsetMinutes,
+      ...(filter.provider === '' ? {} : { provider: filter.provider }),
+      ...(filter.model === '' ? {} : { model: filter.model }),
+    }
+  }
   const range = resolveQueryRange(filter, now)
   if (!range.ok) return null
   return {
@@ -71,7 +82,7 @@ export function buildUsageQueryParams(
 
 export interface QuerySnapshot {
   key: string
-  params: UsageQueryParams
+  params: UsageQueryInput
   result: UsageQueryResult
 }
 
@@ -101,7 +112,7 @@ export type UsageQueryAction =
       type: 'query/success'
       key: string
       seq: number
-      params: UsageQueryParams
+      params: UsageQueryInput
       result: UsageQueryResult
     }
   | { type: 'query/failure'; key: string; seq: number; message: string }

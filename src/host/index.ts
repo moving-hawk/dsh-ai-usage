@@ -16,8 +16,9 @@ import {
   RPC_METHODS,
   type IndexerStatus,
   type PricingRefreshResult,
-  type UsageQueryParams,
+  type UsageQueryInput,
   type UsageQueryResult,
+  type UsageRangePreset,
 } from '../shared/types.ts'
 import {
   aiUsageDomain,
@@ -73,24 +74,60 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function parseUsageQueryParams(payload: unknown): UsageQueryParams {
+const USAGE_QUERY_RANGES: readonly string[] = ['24h', '7d', '30d', 'custom', 'all']
+
+/**
+ * Validate and normalize one `usage.query` RPC payload.
+ * Exported for host unit tests.
+ */
+export function parseUsageQueryParams(payload: unknown): UsageQueryInput {
   if (!isRecord(payload)) throw new Error('usage.query expects an object payload')
-  const { startMs, endMs, granularity, tzOffsetMinutes, provider, model } = payload
-  if (typeof startMs !== 'number' || !Number.isFinite(startMs)) throw new Error('usage.query startMs must be a finite number')
-  if (typeof endMs !== 'number' || !Number.isFinite(endMs)) throw new Error('usage.query endMs must be a finite number')
-  if (granularity !== 'hour' && granularity !== 'day') throw new Error("usage.query granularity must be 'hour' or 'day'")
+  const { startMs, endMs, granularity, tzOffsetMinutes, provider, model, range } = payload
+  if (range !== undefined && (typeof range !== 'string' || !USAGE_QUERY_RANGES.includes(range))) {
+    throw new Error("usage.query range must be '24h', '7d', '30d', 'custom', or 'all'")
+  }
   if (typeof tzOffsetMinutes !== 'number' || !Number.isFinite(tzOffsetMinutes)) {
     throw new Error('usage.query tzOffsetMinutes must be a finite number')
   }
   if (provider !== undefined && typeof provider !== 'string') throw new Error('usage.query provider must be a string')
   if (model !== undefined && typeof model !== 'string') throw new Error('usage.query model must be a string')
+  const filterFields = {
+    ...(provider === undefined || provider === '' ? {} : { provider }),
+    ...(model === undefined || model === '' ? {} : { model }),
+  }
+
+  if (range === 'all') {
+    // The Host resolves "all history" from the ledger; bounds are optional
+    // (and ignored) and granularity defaults to 'day' when omitted.
+    if (startMs !== undefined && (typeof startMs !== 'number' || !Number.isFinite(startMs))) {
+      throw new Error('usage.query startMs must be a finite number')
+    }
+    if (endMs !== undefined && (typeof endMs !== 'number' || !Number.isFinite(endMs))) {
+      throw new Error('usage.query endMs must be a finite number')
+    }
+    if (granularity !== undefined && granularity !== 'hour' && granularity !== 'day') {
+      throw new Error("usage.query granularity must be 'hour' or 'day'")
+    }
+    return {
+      range: 'all',
+      ...(startMs === undefined ? {} : { startMs: startMs as number }),
+      ...(endMs === undefined ? {} : { endMs: endMs as number }),
+      ...(granularity === undefined ? {} : { granularity }),
+      tzOffsetMinutes,
+      ...filterFields,
+    }
+  }
+
+  if (typeof startMs !== 'number' || !Number.isFinite(startMs)) throw new Error('usage.query startMs must be a finite number')
+  if (typeof endMs !== 'number' || !Number.isFinite(endMs)) throw new Error('usage.query endMs must be a finite number')
+  if (granularity !== 'hour' && granularity !== 'day') throw new Error("usage.query granularity must be 'hour' or 'day'")
   return {
     startMs,
     endMs,
     granularity,
     tzOffsetMinutes,
-    ...(provider === undefined || provider === '' ? {} : { provider }),
-    ...(model === undefined || model === '' ? {} : { model }),
+    ...(range === undefined ? {} : { range: range as UsageRangePreset }),
+    ...filterFields,
   }
 }
 

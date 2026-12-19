@@ -91,6 +91,33 @@ function formatPercent(rate) {
 	if (!Number.isFinite(rate)) return "0.0%";
 	return `${(rate * 100).toFixed(1)}%`;
 }
+/**
+* Format one standard API unit price (USD per 1M tokens) with a leading `$`
+* and without trailing zeros, e.g. `$2.5`, `$10`, `$0.25`.
+* @param rate - USD per 1M tokens.
+* @returns compact unit-price string.
+*/
+function formatUnitPrice(rate) {
+	if (!Number.isFinite(rate) || rate <= 0) return "$0";
+	const rounded = Number(rate.toFixed(6));
+	return `$${String(rounded)}`;
+}
+/**
+* Format standard API unit prices as `input / output / cacheRead`, appending
+* an independent `cacheWrite` price only when it differs from the input price.
+* A missing cache-read quote falls back to the input price, matching billing.
+* @param pricing - catalog unit prices from a breakdown row.
+* @returns compact `$a / $b / $c` string.
+*/
+function formatUnitPricing(pricing) {
+	const parts = [
+		formatUnitPrice(pricing.input),
+		formatUnitPrice(pricing.output),
+		formatUnitPrice(pricing.cacheRead ?? pricing.input)
+	];
+	if (pricing.cacheWrite !== void 0 && pricing.cacheWrite !== pricing.input) parts.push(formatUnitPrice(pricing.cacheWrite));
+	return parts.join(" / ");
+}
 function pad2$2(value) {
 	return String(value).padStart(2, "0");
 }
@@ -284,6 +311,11 @@ function customRangeProblem(input) {
 * @returns inclusive bounds, or the validation problem that blocks the query.
 */
 function resolveQueryRange(input, now = Date.now()) {
+	if (input.range === "all") return {
+		ok: true,
+		startMs: 0,
+		endMs: now
+	};
 	if (input.range === "custom") {
 		const problem = customRangeProblem(input);
 		if (problem !== null) return {
@@ -344,6 +376,13 @@ function usageQueryKey(filter, tzOffsetMinutes) {
 * @returns `usage.query` params, or `null` when custom dates are invalid and no request may be sent.
 */
 function buildUsageQueryParams(filter, now, tzOffsetMinutes) {
+	if (filter.range === "all") return {
+		range: "all",
+		granularity: filter.granularity,
+		tzOffsetMinutes,
+		...filter.provider === "" ? {} : { provider: filter.provider },
+		...filter.model === "" ? {} : { model: filter.model }
+	};
 	const range = resolveQueryRange(filter, now);
 	if (!range.ok) return null;
 	return {
@@ -533,15 +572,37 @@ function pricingRefreshSucceeded(result) {
 
 // src/client/table-order.ts
 /**
-* Return a new array sorted by provider and then model in ascending order.
+* Return a new array sorted by cost descending (then total tokens descending,
+* provider and model ascending).
 * @param rows - Host breakdown rows (never mutated).
 * @returns sorted copy.
 */
 function sortBreakdownRows(rows) {
 	return [...rows].sort((left, right) => {
+		if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd;
+		if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens;
 		if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
 		if (left.model !== right.model) return left.model < right.model ? -1 : 1;
 		return 0;
+	});
+}
+
+// src/client/components/HintBubble.tsx
+/**
+* Render a trigger with a tooltip bubble anchored beside it.
+* @param props - bubble text, trigger, placement, id, and optional wrapper class.
+* @returns inline wrapper element.
+*/
+function HintBubble({ label, children, placement = "top", id, className }) {
+	const placementClass = placement === "bottom" ? "dsh-ai-usage-hintBubbleBottom" : "dsh-ai-usage-hintBubbleTop";
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		className: className === void 0 ? "dsh-ai-usage-hint" : `dsh-ai-usage-hint ${className}`,
+		children: [children, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			id,
+			role: "tooltip",
+			className: `dsh-ai-usage-hintBubble ${placementClass}`,
+			children: label
+		})]
 	});
 }
 
@@ -553,18 +614,18 @@ const STATUS_KEYS = {
 	"no-price": "table.statusValue.noPrice",
 	unmatched: "table.statusValue.unmatched"
 };
+/** Dot tones: green (success), yellow (warn), red (error). */
 const STATUS_TONES = {
 	matched: "success",
+	free: "success",
 	reference: "warn",
-	free: "business",
-	"no-price": "neutral",
+	"no-price": "error",
 	unmatched: "error"
 };
 function colHeader({ short, full, numeric = false }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
 		scope: "col",
 		className: numeric ? "dsh-ai-usage-num" : void 0,
-		title: full,
 		"aria-label": full,
 		children: short
 	});
@@ -576,6 +637,7 @@ function colHeader({ short, full, numeric = false }) {
 */
 function BreakdownTable({ rows, t }) {
 	const orderedRows = sortBreakdownRows(rows);
+	const hasCacheWrite = orderedRows.some((row) => row.cacheWriteTokens > 0);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -596,10 +658,6 @@ function BreakdownTable({ rows, t }) {
 				className: "dsh-ai-usage-table",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
 					colHeader({
-						short: t("table.provider"),
-						full: t("table.provider")
-					}),
-					colHeader({
 						short: t("table.model"),
 						full: t("table.model")
 					}),
@@ -618,60 +676,82 @@ function BreakdownTable({ rows, t }) {
 						full: t("table.outputTokens"),
 						numeric: true
 					}),
-					colHeader({
+					hasCacheWrite ? colHeader({
 						short: t("table.short.cache"),
 						full: t("table.cacheTokens"),
+						numeric: true
+					}) : colHeader({
+						short: t("table.short.cacheRead"),
+						full: t("table.cacheReadTokens"),
 						numeric: true
 					}),
 					colHeader({
 						short: t("table.short.cost"),
 						full: t("table.cost"),
 						numeric: true
-					}),
-					colHeader({
-						short: t("table.short.status"),
-						full: t("table.status")
 					})
-				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: orderedRows.map((row) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						className: "dsh-ai-usage-tdName",
-						children: row.provider
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						className: "dsh-ai-usage-tdModel",
-						children: row.model
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						className: "dsh-ai-usage-num",
-						children: formatInteger(row.requests)
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						className: "dsh-ai-usage-num",
-						children: formatTokens(row.inputTokens)
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						className: "dsh-ai-usage-num",
-						children: formatTokens(row.outputTokens)
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("td", {
-						className: "dsh-ai-usage-num",
-						children: [
-							formatTokens(row.cacheReadTokens),
-							" / ",
-							formatTokens(row.cacheWriteTokens)
-						]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						className: "dsh-ai-usage-num",
-						children: formatBreakdownCost(row)
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "dsh-ai-usage-badge",
-						"data-tone": STATUS_TONES[row.pricingStatus],
-						title: row.matchedProviderId !== void 0 && row.matchedModelId !== void 0 ? `${row.matchedProviderId} / ${row.matchedModelId}` : void 0,
-						children: t(STATUS_KEYS[row.pricingStatus])
-					}) })
-				] }, `${row.provider}\u0000${row.model}`)) })]
+				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: orderedRows.map((row, index) => {
+					const statusText = t(STATUS_KEYS[row.pricingStatus]);
+					const hintId = `dsh-ai-usage-status-${index}`;
+					const unitPricing = row.unitPricing;
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+							className: "dsh-ai-usage-tdModel",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: "dsh-ai-usage-modelCell",
+								children: [HintBubble({
+									label: statusText,
+									id: hintId,
+									className: "dsh-ai-usage-statusHint",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "dsh-ai-usage-statusDot",
+										"data-tone": STATUS_TONES[row.pricingStatus],
+										role: "img",
+										tabIndex: 0,
+										"aria-label": statusText,
+										"aria-describedby": hintId
+									})
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									className: "dsh-ai-usage-modelText",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "dsh-ai-usage-modelName",
+										children: row.model
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "dsh-ai-usage-modelProvider",
+										children: row.provider
+									})]
+								})]
+							})
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+							className: "dsh-ai-usage-num",
+							children: formatInteger(row.requests)
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+							className: "dsh-ai-usage-num",
+							children: formatTokens(row.inputTokens)
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+							className: "dsh-ai-usage-num",
+							children: formatTokens(row.outputTokens)
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+							className: "dsh-ai-usage-num",
+							children: hasCacheWrite ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}` : formatTokens(row.cacheReadTokens)
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("td", {
+							className: "dsh-ai-usage-num dsh-ai-usage-tdCost",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-costValue",
+								children: formatBreakdownCost(row)
+							}), unitPricing === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-unitPrice",
+								"aria-label": t("table.unitPricingAria", { prices: formatUnitPricing(unitPricing) }),
+								children: formatUnitPricing(unitPricing)
+							})]
+						})
+					] }, `${row.provider}\u0000${row.model}`);
+				}) })]
 			})
 		})]
 	});
@@ -682,13 +762,14 @@ const RANGES = [
 	"24h",
 	"7d",
 	"30d",
+	"all",
 	"custom"
 ];
 const GRANULARITIES = ["hour", "day"];
 /**
-* Render the filter controls for the usage query.
+* Render the filter dropdowns for the usage query.
 * @param props - current value, available options, change callback, translator.
-* @returns filter bar element.
+* @returns filter controls and, only for the custom range, the date row.
 */
 function FilterBar({ value, filters, onChange, t }) {
 	const rangeProblem = customRangeProblem(value);
@@ -712,309 +793,353 @@ function FilterBar({ value, filters, onChange, t }) {
 			model
 		});
 	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "dsh-ai-usage-filters",
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "dsh-ai-usage-filterGroup",
-				role: "group",
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
 				"aria-label": t("filter.rangeLabel"),
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "dsh-ai-usage-filterTabs",
-					children: RANGES.map((range) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-						type: "button",
-						className: `dsh-ai-usage-chip${value.range === range ? " dsh-ai-usage-chipActive" : ""}`,
-						"aria-pressed": value.range === range,
-						onClick: () => {
-							selectRange(range);
-						},
-						children: t(`filter.range.${range}`)
-					}, range))
-				}), value.range === "custom" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "dsh-ai-usage-customRange",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							className: "dsh-ai-usage-input",
-							type: "date",
-							"aria-label": t("filter.startDate"),
-							value: value.startDate,
-							"aria-invalid": rangeProblem !== null,
-							onChange: (event) => {
-								onChange({
-									...value,
-									startDate: event.target.value
-								});
-							}
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "dsh-ai-usage-rangeDash",
-							"aria-hidden": "true",
-							children: "–"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							className: "dsh-ai-usage-input",
-							type: "date",
-							"aria-label": t("filter.endDate"),
-							value: value.endDate,
-							"aria-invalid": rangeProblem !== null,
-							onChange: (event) => {
-								onChange({
-									...value,
-									endDate: event.target.value
-								});
-							}
-						})
-					]
-				}) : null]
+				value: value.range,
+				onChange: (event) => {
+					selectRange(event.target.value);
+				},
+				children: RANGES.map((range) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: range,
+					children: t(`filter.range.${range}`)
+				}, range))
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-filterDivider",
-				"aria-hidden": "true"
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "dsh-ai-usage-filterGroup",
-				role: "group",
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
 				"aria-label": t("filter.granularityLabel"),
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "dsh-ai-usage-filterTabs",
-					children: GRANULARITIES.map((granularity) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-						type: "button",
-						className: `dsh-ai-usage-chip${value.granularity === granularity ? " dsh-ai-usage-chipActive" : ""}`,
-						"aria-pressed": value.granularity === granularity,
-						onClick: () => {
-							onChange({
-								...value,
-								granularity
-							});
-						},
-						children: t(`filter.granularity.${granularity}`)
-					}, granularity))
-				})
+				value: value.granularity,
+				onChange: (event) => {
+					onChange({
+						...value,
+						granularity: event.target.value
+					});
+				},
+				children: GRANULARITIES.map((granularity) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: granularity,
+					children: t(`filter.granularity.${granularity}`)
+				}, granularity))
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-filterDivider",
-				"aria-hidden": "true"
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
+				"aria-label": t("filter.providerLabel"),
+				value: value.provider,
+				onChange: (event) => {
+					selectProvider(event.target.value);
+				},
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: "",
+					children: t("filter.providerAll")
+				}), providerChoices.map((provider) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: provider,
+					children: provider
+				}, provider))]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "dsh-ai-usage-filterGroup",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-					className: "dsh-ai-usage-select",
-					"aria-label": t("filter.providerLabel"),
-					value: value.provider,
-					onChange: (event) => {
-						selectProvider(event.target.value);
-					},
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: "",
-						children: t("filter.providerAll")
-					}), providerChoices.map((provider) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: provider,
-						children: provider
-					}, provider))]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-					className: "dsh-ai-usage-select",
-					"aria-label": t("filter.modelLabel"),
-					value: value.model,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+				className: "dsh-ai-usage-select dsh-ai-usage-filterSelect",
+				"aria-label": t("filter.modelLabel"),
+				value: value.model,
+				onChange: (event) => {
+					onChange({
+						...value,
+						model: event.target.value
+					});
+				},
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: "",
+					children: t("filter.modelAll")
+				}), modelChoices.map((model) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: model,
+					children: model
+				}, model))]
+			})
+		]
+	}), value.range === "custom" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "dsh-ai-usage-customRangeRow",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "dsh-ai-usage-customRange",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					className: "dsh-ai-usage-input",
+					type: "date",
+					"aria-label": t("filter.startDate"),
+					value: value.startDate,
+					"aria-invalid": rangeProblem !== null,
 					onChange: (event) => {
 						onChange({
 							...value,
-							model: event.target.value
+							startDate: event.target.value
 						});
-					},
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: "",
-						children: t("filter.modelAll")
-					}), modelChoices.map((model) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: model,
-						children: model
-					}, model))]
-				})]
-			}),
-			rangeProblem === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "dsh-ai-usage-filterHint",
-				role: "alert",
-				children: t(rangeProblemKey)
-			})
-		]
-	});
+					}
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-rangeDash",
+					"aria-hidden": "true",
+					children: "–"
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					className: "dsh-ai-usage-input",
+					type: "date",
+					"aria-label": t("filter.endDate"),
+					value: value.endDate,
+					"aria-invalid": rangeProblem !== null,
+					onChange: (event) => {
+						onChange({
+							...value,
+							endDate: event.target.value
+						});
+					}
+				})
+			]
+		}), rangeProblem === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "dsh-ai-usage-filterHint",
+			role: "alert",
+			children: t(rangeProblemKey)
+		})]
+	}) : null] });
 }
 
-// src/client/summary-detail.ts
+// src/client/components/SummaryPills.tsx
 /**
-* Split prompt tokens into cache hits (`cacheRead`) and misses (`input +
-* cacheWrite`).
-* @param summary - token counts containing the three prompt components.
-* @returns hit and miss token counts.
+* Two compact summary pills for the toolbar. The tokens pill shows total
+* tokens plus cache-hit rate; the cost pill shows estimated cost plus request
+* count. Each opens an anchored popover with its own breakdown, and only one
+* popover can be open at a time (toggle, outside click, or Escape closes it).
 */
-function cacheSplit(summary) {
-	return {
-		hit: summary.cacheReadTokens,
-		miss: summary.inputTokens + summary.cacheWriteTokens
-	};
-}
-
-// src/client/components/SummaryCards.tsx
-/**
-* Compact tappable summary strip. Four equal-height cells show a short label
-* and primary value. Token, Cost (when Host supplies `summary.costParts` and
-* the range has known pricing), and Hit rate swap their own cell contents in
-* place and can be compared simultaneously; tapping again restores them.
-* Requests is a static value. No expansion row, overlay, or native title is
-* added, so the strip height never changes and never pushes the chart.
-*/
-function statParts(items) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-		className: "dsh-ai-usage-statParts",
-		children: items.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: "dsh-ai-usage-statPart",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-statPartLabel",
-				children: item.label
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-statPartValue",
-				children: item.value
-			})]
-		}, item.label))
+const TOKENS_POPOVER_ID = "dsh-ai-usage-tokens-popover";
+const COST_POPOVER_ID = "dsh-ai-usage-cost-popover";
+function popoverRow({ label, value }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "dsh-ai-usage-popoverRow",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "dsh-ai-usage-popoverLabel",
+			children: label
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "dsh-ai-usage-popoverValue",
+			children: value
+		})]
 	});
 }
-function statRows(items) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-		className: "dsh-ai-usage-statRows",
-		children: items.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: "dsh-ai-usage-statRow",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-statRowLabel",
-				children: item.label
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-statRowValue",
-				children: item.value
-			})]
-		}, item.label))
-	});
-}
-function defaultCell(label, value) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-		className: "dsh-ai-usage-statLabel",
-		children: label
-	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-		className: "dsh-ai-usage-statValue",
-		children: value
-	})] });
-}
+const tokenIcon = () => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+	className: "dsh-ai-usage-pillIcon",
+	width: "14",
+	height: "14",
+	viewBox: "0 0 16 16",
+	fill: "none",
+	stroke: "currentColor",
+	strokeWidth: "1.5",
+	strokeLinecap: "round",
+	strokeLinejoin: "round",
+	"aria-hidden": "true",
+	focusable: "false",
+	children: [
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3 13V8" }),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 13V4" }),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M13 13V6" })
+	]
+});
+const costIcon = () => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+	className: "dsh-ai-usage-pillIcon",
+	width: "14",
+	height: "14",
+	viewBox: "0 0 16 16",
+	fill: "none",
+	stroke: "currentColor",
+	strokeWidth: "1.5",
+	strokeLinecap: "round",
+	strokeLinejoin: "round",
+	"aria-hidden": "true",
+	focusable: "false",
+	children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 2v12" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M11 4.8c-.6-.9-1.6-1.4-2.8-1.4-1.8 0-3 1-3 2.4 0 3 6 1.4 6 4.2 0 1.4-1.2 2.4-3 2.4-1.3 0-2.3-.5-3-1.5" })]
+});
 /**
-* Render the compact usage summary strip.
+* Render the compact summary pills and their mutually exclusive popovers.
 * @param props - query summary, cost coverage, translator.
-* @returns summary strip element.
+* @returns summary pills element.
 */
-function SummaryCards({ summary, costCoverage, t }) {
-	const [tokensPressed, setTokensPressed] = (0, react.useState)(false);
-	const [costPressed, setCostPressed] = (0, react.useState)(false);
-	const [hitRatePressed, setHitRatePressed] = (0, react.useState)(false);
-	const costParts = summary.costParts ?? null;
-	const costInteractive = costParts !== null && costCoverage !== "none";
+function SummaryPills({ summary, costCoverage, t }) {
+	const [open, setOpen] = (0, react.useState)(null);
+	const rootRef = (0, react.useRef)(null);
 	(0, react.useEffect)(() => {
-		if (!costInteractive) setCostPressed(false);
-	}, [costInteractive]);
-	const costExpanded = costInteractive && costPressed;
-	const totalTokens = formatTokens(summary.totalTokens);
-	const inputTokens = formatTokens(summary.inputTokens);
-	const outputTokens = formatTokens(summary.outputTokens);
-	const cacheReadTokens = formatTokens(summary.cacheReadTokens);
-	const cacheWriteTokens = formatTokens(summary.cacheWriteTokens);
-	const costValue = formatCoverageCost(summary.costUsd, costCoverage);
-	const requestsValue = formatInteger(summary.requests);
-	const hitRateValue = formatPercent(summary.cacheHitRate);
-	const split = cacheSplit(summary);
-	const hitValue = formatTokens(split.hit);
-	const missValue = formatTokens(split.miss);
-	const tokenParts = [
-		{
-			label: t("summary.input"),
-			value: inputTokens
-		},
-		{
-			label: t("summary.output"),
-			value: outputTokens
-		},
-		{
-			label: t("summary.read"),
-			value: cacheReadTokens
-		},
-		{
-			label: t("summary.write"),
-			value: cacheWriteTokens
-		}
-	];
-	const costPartsItems = costParts === null ? [] : [
-		{
-			label: t("summary.input"),
-			value: formatUsd(costParts.input)
-		},
-		{
-			label: t("summary.output"),
-			value: formatUsd(costParts.output)
-		},
-		{
-			label: t("summary.read"),
-			value: formatUsd(costParts.cacheRead)
-		},
-		{
-			label: t("summary.write"),
-			value: formatUsd(costParts.cacheWrite)
-		}
-	];
-	const hitRateRows = [{
-		label: t("summary.hit"),
-		value: hitValue
-	}, {
-		label: t("summary.miss"),
-		value: missValue
-	}];
-	const tokensAria = tokensPressed ? `${t("summary.totalTokens")}: ${t("summary.input")} ${inputTokens}, ${t("summary.output")} ${outputTokens}, ${t("summary.cacheRead")} ${cacheReadTokens}, ${t("summary.cacheWrite")} ${cacheWriteTokens}` : `${t("summary.totalTokens")}: ${totalTokens}`;
-	const costAria = costExpanded && costParts !== null ? `${t("summary.cost")}: ${t("summary.input")} ${formatUsd(costParts.input)}, ${t("summary.output")} ${formatUsd(costParts.output)}, ${t("summary.cacheRead")} ${formatUsd(costParts.cacheRead)}, ${t("summary.cacheWrite")} ${formatUsd(costParts.cacheWrite)}` : `${t("summary.cost")}: ${costValue}`;
-	const hitRateAria = hitRatePressed ? `${t("summary.cacheHitRate")}: ${t("summary.hit")} ${hitValue}, ${t("summary.miss")} ${missValue}` : `${t("summary.cacheHitRate")}: ${hitRateValue}`;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-		className: "dsh-ai-usage-summary",
-		"aria-label": t("summary.aria"),
-		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+		if (open === null || typeof document === "undefined") return;
+		const handlePointerDown = (event) => {
+			const root = rootRef.current;
+			if (root !== null && root.contains(event.target)) return;
+			setOpen(null);
+		};
+		const handleKeyDown = (event) => {
+			if (event.key === "Escape") setOpen(null);
+		};
+		document.addEventListener("pointerdown", handlePointerDown);
+		document.addEventListener("mousedown", handlePointerDown);
+		document.addEventListener("click", handlePointerDown);
+		document.addEventListener("keydown", handleKeyDown);
+		return () => {
+			document.removeEventListener("pointerdown", handlePointerDown);
+			document.removeEventListener("mousedown", handlePointerDown);
+			document.removeEventListener("click", handlePointerDown);
+			document.removeEventListener("keydown", handleKeyDown);
+		};
+	}, [open]);
+	const handleKeyDown = (event) => {
+		if (event.key !== "Escape") return;
+		if (open === null) return;
+		event.stopPropagation();
+		setOpen(null);
+	};
+	const toggle = (pill) => {
+		setOpen((previous) => previous === pill ? null : pill);
+	};
+	const hitRateText = formatPercent(summary.cacheHitRate);
+	const totalTokensText = formatTokens(summary.totalTokens);
+	const costText = formatCoverageCost(summary.costUsd, costCoverage);
+	const requestsText = formatInteger(summary.requests);
+	const tokenPillText = t("summary.pill.tokens", {
+		tokens: totalTokensText,
+		rate: hitRateText
+	});
+	const costPillText = t("summary.pill.cost", {
+		cost: costText,
+		requests: requestsText
+	});
+	const tokenPillAria = t("summary.pill.tokensAria", {
+		tokens: totalTokensText,
+		rate: hitRateText
+	});
+	const costPillAria = t("summary.pill.costAria", {
+		cost: costText,
+		requests: requestsText
+	});
+	const costParts = summary.costParts;
+	const showCostWrite = costParts !== void 0 && costParts.cacheWrite > 0;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		ref: rootRef,
+		className: "dsh-ai-usage-pills",
+		onKeyDown: handleKeyDown,
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "dsh-ai-usage-pillWrap",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 				type: "button",
-				className: "dsh-ai-usage-stat dsh-ai-usage-statInteractive",
-				"aria-pressed": tokensPressed,
-				"aria-label": tokensAria,
+				className: `dsh-ai-usage-pill dsh-ai-usage-pillTokens${open === "tokens" ? " dsh-ai-usage-pillOpen" : ""}`,
+				"aria-expanded": open === "tokens",
+				"aria-controls": TOKENS_POPOVER_ID,
+				"aria-haspopup": "dialog",
+				"aria-label": tokenPillAria,
 				onClick: () => {
-					setTokensPressed((previous) => !previous);
+					toggle("tokens");
 				},
-				children: tokensPressed ? statParts(tokenParts) : defaultCell(t("summary.short.tokens"), totalTokens)
-			}),
-			costInteractive ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+				children: [tokenIcon(), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-pillText",
+					children: tokenPillText
+				})]
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				id: TOKENS_POPOVER_ID,
+				role: "dialog",
+				"aria-label": t("summary.tokensTitle"),
+				className: "dsh-ai-usage-popover dsh-ai-usage-popoverTokens",
+				hidden: open !== "tokens",
+				children: open === "tokens" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "dsh-ai-usage-popoverHead",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-popoverTitle",
+							children: t("summary.tokensTitle")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-popoverTotal",
+							children: formatInteger(summary.totalTokens)
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "dsh-ai-usage-popoverDivider",
+						"aria-hidden": "true"
+					}),
+					popoverRow({
+						label: t("summary.cacheHit"),
+						value: hitRateText
+					}),
+					popoverRow({
+						label: t("summary.uncachedInput"),
+						value: formatInteger(summary.inputTokens)
+					}),
+					popoverRow({
+						label: t("summary.cacheRead"),
+						value: formatInteger(summary.cacheReadTokens)
+					}),
+					popoverRow({
+						label: t("summary.output"),
+						value: formatInteger(summary.outputTokens)
+					}),
+					summary.cacheWriteTokens > 0 ? popoverRow({
+						label: t("summary.cacheWrite"),
+						value: formatInteger(summary.cacheWriteTokens)
+					}) : null
+				] }) : null
+			})]
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "dsh-ai-usage-pillWrap",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 				type: "button",
-				className: "dsh-ai-usage-stat dsh-ai-usage-statInteractive",
-				"aria-pressed": costExpanded,
-				"aria-label": costAria,
+				className: `dsh-ai-usage-pill dsh-ai-usage-pillCost${open === "cost" ? " dsh-ai-usage-pillOpen" : ""}`,
+				"aria-expanded": open === "cost",
+				"aria-controls": COST_POPOVER_ID,
+				"aria-haspopup": "dialog",
+				"aria-label": costPillAria,
 				onClick: () => {
-					setCostPressed((previous) => !previous);
+					toggle("cost");
 				},
-				children: costExpanded ? statParts(costPartsItems) : defaultCell(t("summary.short.cost"), costValue)
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "dsh-ai-usage-stat dsh-ai-usage-statStatic",
-				children: defaultCell(t("summary.short.cost"), costValue)
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "dsh-ai-usage-stat dsh-ai-usage-statStatic",
-				children: defaultCell(t("summary.short.requests"), requestsValue)
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-				type: "button",
-				className: "dsh-ai-usage-stat dsh-ai-usage-statInteractive",
-				"aria-pressed": hitRatePressed,
-				"aria-label": hitRateAria,
-				onClick: () => {
-					setHitRatePressed((previous) => !previous);
-				},
-				children: hitRatePressed ? statRows(hitRateRows) : defaultCell(t("summary.short.cacheHitRate"), hitRateValue)
-			})
-		]
+				children: [costIcon(), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-pillText",
+					children: costPillText
+				})]
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				id: COST_POPOVER_ID,
+				role: "dialog",
+				"aria-label": t("summary.cost"),
+				className: "dsh-ai-usage-popover dsh-ai-usage-popoverCost",
+				hidden: open !== "cost",
+				children: open === "cost" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "dsh-ai-usage-popoverHead",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-popoverTitle",
+							children: t("summary.cost")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-popoverTotal",
+							children: costText
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "dsh-ai-usage-popoverDivider",
+						"aria-hidden": "true"
+					}),
+					costParts === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+						popoverRow({
+							label: t("summary.input"),
+							value: formatUsd(costParts.input)
+						}),
+						popoverRow({
+							label: t("summary.output"),
+							value: formatUsd(costParts.output)
+						}),
+						popoverRow({
+							label: t("summary.cacheRead"),
+							value: formatUsd(costParts.cacheRead)
+						}),
+						showCostWrite ? popoverRow({
+							label: t("summary.cacheWrite"),
+							value: formatUsd(costParts.cacheWrite)
+						}) : null
+					] }),
+					popoverRow({
+						label: t("summary.requests"),
+						value: requestsText
+					})
+				] }) : null
+			})]
+		})]
 	});
 }
 
@@ -1095,6 +1220,16 @@ function finiteNonNegative(value) {
 	return Number.isFinite(value) && value > 0 ? value : 0;
 }
 /**
+* Whether a source carries any token or cost activity. Empty placeholders
+* (`totalTokens === 0 && costUsd === 0`) are filtered out of bars, legends,
+* and tooltip rows so they never create a hollow "Other" entry.
+* @param source - raw provider/model source.
+* @returns true when the source has tokens or recorded cost.
+*/
+function isMeaningfulSource(source) {
+	return finiteNonNegative(source.totalTokens) > 0 || finiteNonNegative(source.costUsd) > 0;
+}
+/**
 * Stable key for a raw provider/model pair.
 * @param provider - raw provider name.
 * @param model - raw model id.
@@ -1151,6 +1286,7 @@ function aggregateSources(points, metric) {
 		const sources = readSources(point);
 		if (sources === void 0) continue;
 		for (const source of sources) {
+			if (!isMeaningfulSource(source)) continue;
 			const key = sourceKey(source.provider, source.model);
 			const existing = totals.get(key);
 			const value = sourceMetricValue(source, metric);
@@ -1249,7 +1385,14 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 		rows: [],
 		groups: []
 	};
-	const rows = sources.map((source) => {
+	const meaningfulSources = sources.filter(isMeaningfulSource);
+	if (meaningfulSources.length === 0) return {
+		hasSources: false,
+		rows: [],
+		groups: [],
+		coverage: "empty"
+	};
+	const rows = meaningfulSources.map((source) => {
 		const key = sourceKey(source.provider, source.model);
 		const isTop = topKeys.has(key);
 		const slot = colorByKey.get(key);
@@ -1293,7 +1436,7 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 		hasSources: true,
 		rows,
 		groups,
-		coverage: sourceCoverage(sources)
+		coverage: sourceCoverage(meaningfulSources)
 	};
 }
 /**
@@ -1353,19 +1496,33 @@ const TOOLTIP_FIXED_HEIGHT = 90;
 /** Estimated height reserved for the "click to see all" hint row. */
 const TOOLTIP_HINT_HEIGHT = 20;
 const TOOLTIP_SOURCE_LINE_HEIGHT = 15;
-const TOOLTIP_SOURCE_MIN_ROW_HEIGHT = 32;
-const TOOLTIP_SOURCE_CONTENT_INSET = 34;
+const TOOLTIP_SOURCE_MIN_ROW_HEIGHT = 30;
+/**
+* Horizontal space reserved in a source row for the swatch, gaps, and the two
+* right-aligned numeric values. The model/provider column wraps inside the
+* remaining width.
+*/
+const TOOLTIP_SOURCE_FIXED_WIDTH = 132;
 function estimateTooltipRowHeight(row, maxWidth) {
-	const contentWidth = Math.max(40, maxWidth - TOOLTIP_SOURCE_CONTENT_INSET);
-	const modelLines = Math.max(1, Math.ceil(row.label.length * 6.2 / contentWidth));
-	const metaChars = (row.provider?.length ?? 0) + 24;
-	const metaLines = Math.max(1, Math.ceil(metaChars * 5.8 / contentWidth));
-	return Math.max(TOOLTIP_SOURCE_MIN_ROW_HEIGHT, (modelLines + metaLines) * TOOLTIP_SOURCE_LINE_HEIGHT + 2);
+	const modelWidth = Math.max(36, maxWidth - TOOLTIP_SOURCE_FIXED_WIDTH);
+	const modelLines = Math.max(1, Math.ceil(row.label.length * 5.8 / modelWidth));
+	const providerChars = row.provider?.length ?? 0;
+	const providerLines = providerChars > 0 ? Math.max(1, Math.ceil(providerChars * 5.6 / modelWidth)) : 0;
+	return Math.max(TOOLTIP_SOURCE_MIN_ROW_HEIGHT, (modelLines + providerLines) * TOOLTIP_SOURCE_LINE_HEIGHT + 2);
+}
+function tooltipRowHeights(groupCount, maxWidth, rows) {
+	const total = Math.max(0, Math.floor(groupCount));
+	const fallbackRowHeight = maxWidth >= 240 ? 32 : maxWidth >= 160 ? 38 : 44;
+	return Array.from({ length: total }, (_, index) => {
+		const row = rows?.[index];
+		return row === void 0 ? fallbackRowHeight : estimateTooltipRowHeight(row, maxWidth);
+	});
 }
 /**
 * Decide how many tooltip source groups fit inside the chart frame. Each
-* source is rendered as two lines (model, then provider/tokens/amount); when
-* row estimates are provided, wrapped model/provider lengths are included.
+* source shows the model and provider in a wrapping left column and two
+* right-aligned numbers; when row estimates are provided, wrapped model and
+* provider lengths are included.
 * The estimate uses the tooltip's clamped max width and the frame's real
 * height. When the full list does not fit, leading groups are kept and one
 * hint row is reserved for the click-through full source panel.
@@ -1383,11 +1540,7 @@ function fitTooltipSources(groupCount, maxWidth, frameHeight, rows) {
 	};
 	const availableHeight = Math.max(0, frameHeight - 16);
 	const room = Math.max(0, availableHeight - TOOLTIP_FIXED_HEIGHT);
-	const fallbackRowHeight = maxWidth >= 240 ? 32 : maxWidth >= 160 ? 38 : 44;
-	const heights = Array.from({ length: total }, (_, index) => {
-		const row = rows?.[index];
-		return row === void 0 ? fallbackRowHeight : estimateTooltipRowHeight(row, maxWidth);
-	});
+	const heights = tooltipRowHeights(total, maxWidth, rows);
 	if (heights.reduce((sum, height) => sum + height, 0) <= room) return {
 		visibleCount: total,
 		hiddenCount: 0
@@ -1404,41 +1557,62 @@ function fitTooltipSources(groupCount, maxWidth, frameHeight, rows) {
 		hiddenCount: total - visibleCount
 	};
 }
+/**
+* Estimate the rendered height of the tooltip card for one source budget, so
+* vertical placement can clamp the card inside the frame without waiting for
+* a browser layout pass.
+* @param groupCount - number of source groups available for the bucket.
+* @param maxWidth - tooltip width in CSS pixels.
+* @param budget - visible/hidden source counts from `fitTooltipSources`.
+* @param rows - optional labels/providers used to estimate wrapped heights.
+* @returns estimated card height in CSS pixels.
+*/
+function estimateTooltipHeight(groupCount, maxWidth, budget, rows) {
+	const visible = tooltipRowHeights(groupCount, maxWidth, rows).slice(0, Math.max(0, budget.visibleCount)).reduce((sum, height) => sum + height, 0);
+	const hint = budget.hiddenCount > 0 ? TOOLTIP_HINT_HEIGHT : 0;
+	return TOOLTIP_FIXED_HEIGHT + visible + hint;
+}
 /** Preferred maximum tooltip width in pixels. */
 const TOOLTIP_MAX_WIDTH = 280;
 /** Minimum gap between a tooltip and the chart's left/right edge. */
 const TOOLTIP_EDGE_MARGIN = 8;
+/** Horizontal gap between a bar and the beside-it tooltip. */
+const TOOLTIP_BAR_GAP = 12;
 /**
-* Clamp a tooltip center and width to the chart's actual available width so
-* the absolutely positioned, non-interactive tooltip never crosses an edge.
-* @param center - desired center x (the active slot center).
-* @param containerWidth - measured chart frame width.
-* @returns clamped center and maximum width.
+* Place the tooltip horizontally beside the active bar: to its right when the
+* bar is in the left half of the frame, to its left otherwise. The width is
+* clamped to the space on that side and the card never crosses the frame.
+* @param input - bar bounds, frame width, and optional gap/margin overrides.
+* @returns chosen side, left edge, and width in CSS pixels.
 */
-function tooltipLayout(center, containerWidth) {
-	const width = Math.max(0, containerWidth);
-	const maxWidth = Math.max(0, Math.min(280, width - 16));
-	const half = maxWidth / 2;
-	const minX = 8 + half;
-	const maxX = Math.max(minX, width - 8 - half);
+function placeSideTooltip(input) {
+	const margin = input.margin ?? 8;
+	const gap = input.gap ?? 12;
+	const frameWidth = Math.max(0, input.frameWidth);
+	const side = (input.barLeft + input.barRight) / 2 <= frameWidth / 2 ? "right" : "left";
+	const available = side === "right" ? frameWidth - margin - (input.barRight + gap) : input.barLeft - gap - margin;
+	const maxWidth = input.maxWidth ?? 280;
+	const width = Math.max(0, Math.min(maxWidth, available));
+	const unclampedLeft = side === "right" ? input.barRight + gap : input.barLeft - gap - width;
+	const left = Math.min(Math.max(unclampedLeft, margin), Math.max(margin, frameWidth - margin - width));
 	return {
-		x: Math.min(Math.max(center, minX), maxX),
-		maxWidth
+		side,
+		left: Math.round(left * 100) / 100,
+		width: Math.round(width * 100) / 100
 	};
 }
 /**
-* Project a tooltip center from the SVG viewBox width into the frame's real
-* CSS width, then clamp it there. The SVG has a 280px minimum viewBox width
-* but scales down with `width: 100%`, so positioning must use the measured
-* frame width rather than the virtual width.
-* @param viewCenter - slot center in viewBox coordinates.
-* @param viewWidth - SVG viewBox width used for layout (at least the minimum).
-* @param actualWidth - measured CSS width of the chart frame.
-* @returns tooltip layout in real CSS pixels.
+* Place the tooltip vertically near the top / upper-middle of the active bar
+* and clamp it inside the frame's safe vertical band.
+* @param input - bar top, card height, frame height, and optional overrides.
+* @returns top edge in CSS pixels.
 */
-function projectTooltipLayout(viewCenter, viewWidth, actualWidth) {
-	const width = Math.max(0, actualWidth);
-	return tooltipLayout(viewCenter * (viewWidth > 0 ? width / viewWidth : 1), width);
+function tooltipTopForBar(input) {
+	const margin = input.margin ?? 8;
+	const offset = input.offset ?? 6;
+	const preferred = input.barTop - offset;
+	const maxTop = Math.max(margin, input.frameHeight - margin - input.cardHeight);
+	return Math.round(Math.min(Math.max(preferred, margin), maxTop) * 100) / 100;
 }
 
 // src/client/components/UsageBarChart.tsx
@@ -1488,7 +1662,7 @@ function buildXTicks(count, plotWidth) {
 function sourceColorClass(slot) {
 	return slot === "other" ? "dsh-ai-usage-sourceOther" : `dsh-ai-usage-source${slot}`;
 }
-function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost, t }) {
+function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "dsh-ai-usage-sourceRow",
 		children: [
@@ -1500,34 +1674,17 @@ function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost, t }
 				className: "dsh-ai-usage-sourceModel",
 				children: model
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				className: "dsh-ai-usage-sourceMeta",
-				children: [
-					provider === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "dsh-ai-usage-sourceProvider",
-						children: provider
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-						className: "dsh-ai-usage-sourceTokens",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "dsh-ai-usage-sourceMetricLabel",
-							children: t("chart.tokens")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "dsh-ai-usage-sourceMetricValue",
-							children: tokens
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-						className: "dsh-ai-usage-sourceCost",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "dsh-ai-usage-sourceMetricLabel",
-							children: t("chart.cost")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "dsh-ai-usage-sourceMetricValue",
-							children: cost
-						})]
-					})
-				]
+			provider === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-sourceProvider",
+				children: provider
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-sourceTokens",
+				children: tokens
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-sourceCost",
+				children: cost
 			})
 		]
 	}, rowKey);
@@ -1602,14 +1759,28 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
 	const pinnedPoint = validPinnedIndex !== null ? series[validPinnedIndex] : void 0;
 	const pinnedBucket = validPinnedIndex !== null ? sourcePlan.buckets[validPinnedIndex] : void 0;
-	const activeSlotCenter = activeIndex !== null ? PADDING.left + (activeIndex + .5) * slotWidth : 0;
-	const { x: tooltipX, maxWidth: tooltipMaxWidth } = projectTooltipLayout(activeSlotCenter, width, actualWidth);
 	const frameHeight = actualWidth > 0 && width > 0 ? CHART_HEIGHT * (actualWidth / width) : CHART_HEIGHT;
+	const scale = width > 0 ? actualWidth / width : 1;
+	const activeBarLeft = activeIndex !== null ? barX(activeIndex) * scale : 0;
+	const activeBarRight = activeIndex !== null ? (barX(activeIndex) + barWidth) * scale : 0;
+	const activeBarTop = activeIndex !== null ? (baseY - barHeight(values[activeIndex] ?? 0)) * scale : 0;
+	const sideTooltip = placeSideTooltip({
+		barLeft: activeBarLeft,
+		barRight: activeBarRight,
+		frameWidth: actualWidth
+	});
 	const tooltipSourceRows = activeBucket?.hasSources === true ? activeBucket.groups.map((group) => ({
 		label: group.kind === "other" ? t("chart.other") : group.model ?? "",
 		provider: group.kind === "other" ? void 0 : group.provider
 	})) : [];
-	const tooltipSourceBudget = fitTooltipSources(activeBucket?.hasSources === true ? activeBucket.groups.length : 0, tooltipMaxWidth, frameHeight, tooltipSourceRows);
+	const tooltipSourceCount = activeBucket?.hasSources === true ? activeBucket.groups.length : 0;
+	const tooltipSourceBudget = fitTooltipSources(tooltipSourceCount, sideTooltip.width, frameHeight, tooltipSourceRows);
+	const tooltipHeight = estimateTooltipHeight(tooltipSourceCount, sideTooltip.width, tooltipSourceBudget, tooltipSourceRows);
+	const tooltipTop = tooltipTopForBar({
+		barTop: activeBarTop,
+		cardHeight: tooltipHeight,
+		frameHeight
+	});
 	const lastIndex = Math.max(0, series.length - 1);
 	const effectiveRovingIndex = Math.min(rovingIndex, lastIndex);
 	const emptyMessage = metric === "tokens" ? t("chart.empty") : costCoverage === "none" ? t("chart.noPricing") : t("chart.empty");
@@ -1677,8 +1848,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 		model: group.kind === "other" ? t("chart.other") : group.model ?? "",
 		provider: group.kind === "other" ? void 0 : group.provider,
 		tokens: formatTokens(group.totalTokens),
-		cost: sourceCostLabel(group),
-		t
+		cost: sourceCostLabel(group)
 	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 		className: "dsh-ai-usage-panel dsh-ai-usage-barChartPanel",
@@ -1857,9 +2027,11 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 						id: TOOLTIP_ID,
 						className: "dsh-ai-usage-tooltip",
 						style: {
-							left: `${tooltipX}px`,
-							width: `${tooltipMaxWidth}px`,
-							maxWidth: `${tooltipMaxWidth}px`,
+							left: `${sideTooltip.left}px`,
+							top: `${tooltipTop}px`,
+							width: `${sideTooltip.width}px`,
+							maxWidth: `${sideTooltip.width}px`,
+							maxHeight: `${Math.max(0, frameHeight - 8 - tooltipTop)}px`,
 							minWidth: 0,
 							boxSizing: "border-box"
 						},
@@ -1961,8 +2133,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 							model: row.model,
 							provider: row.provider,
 							tokens: formatTokens(row.totalTokens),
-							cost: sourceCostLabel(row),
-							t
+							cost: sourceCostLabel(row)
 						}))
 					})]
 				}) : null
@@ -1973,11 +2144,13 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 
 // src/client/components/UsagePage.tsx
 /**
-* The AI usage dashboard page: headings and refresh actions, filter bar,
-* summary cards, trend chart, and provider/model breakdown table.
+* The AI usage dashboard page: one compact toolbar (filters, summary pills,
+* refresh), a two-column trend chart + breakdown layout on wide screens, and
+* one-screen fallback stacking on narrow ones.
 */
-/** How long the inline "Updated" pricing confirmation stays visible. */
-const PRICING_UPDATED_FEEDBACK_MS = 1200;
+/** How long the inline "Refreshed" confirmation stays visible. */
+const REFRESH_FEEDBACK_MS = 1200;
+const REFRESH_HINT_ID = "dsh-ai-usage-refresh-hint";
 function createInitialFilterValue() {
 	const dates = initialRangeDates();
 	return {
@@ -1993,6 +2166,22 @@ function messageOf(cause) {
 	if (cause instanceof Error) return cause.message;
 	return typeof cause === "string" ? cause : "";
 }
+function RefreshIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+		className: "dsh-ai-usage-refreshIcon",
+		width: "13",
+		height: "13",
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.5",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true",
+		focusable: "false",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M13.5 8a5.5 5.5 0 1 1-1.7-4" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M13.5 2.5V5H11" })]
+	});
+}
 /**
 * Render the AI usage dashboard.
 * @param props - injected translator and Host connection.
@@ -2001,11 +2190,12 @@ function messageOf(cause) {
 function UsagePage({ t, connection }) {
 	const [filter, setFilter] = (0, react.useState)(createInitialFilterValue);
 	const [metric, setMetric] = (0, react.useState)("tokens");
-	const [pricingFeedback, setPricingFeedback] = (0, react.useState)("idle");
+	const [feedback, setFeedback] = (0, react.useState)("idle");
+	const [refreshing, setRefreshing] = (0, react.useState)(false);
 	const [state, dispatch] = (0, react.useReducer)(usageQueryReducer, void 0, createUsageQueryState);
 	const [reloadTick, setReloadTick] = (0, react.useState)(0);
 	const requestSeq = (0, react.useRef)(0);
-	const pricingInFlight = (0, react.useRef)(false);
+	const refreshInFlight = (0, react.useRef)(false);
 	const tzOffsetMinutes = -(/* @__PURE__ */ new Date()).getTimezoneOffset();
 	(0, react.useEffect)(() => {
 		if (customRangeProblem(filter) !== null) return;
@@ -2047,47 +2237,48 @@ function UsagePage({ t, connection }) {
 		reloadTick,
 		tzOffsetMinutes
 	]);
-	const handleRefreshPricing = async () => {
-		if (pricingInFlight.current) return;
-		pricingInFlight.current = true;
-		setPricingFeedback("idle");
+	const handleRefresh = async () => {
+		if (refreshInFlight.current) return;
+		refreshInFlight.current = true;
+		setRefreshing(true);
+		setFeedback("idle");
 		dispatch({ type: "pricing/start" });
+		let pricingOk = false;
 		try {
 			const refreshed = await refreshPricing({ connection }, true);
-			if (!pricingRefreshSucceeded(refreshed)) {
+			if (pricingRefreshSucceeded(refreshed)) {
 				dispatch({
-					type: "pricing/failure",
-					message: ""
+					type: "pricing/success",
+					meta: {
+						fetchedAt: refreshed.fetchedAt,
+						modelCount: refreshed.modelCount
+					}
 				});
-				return;
-			}
-			dispatch({
-				type: "pricing/success",
-				meta: {
-					fetchedAt: refreshed.fetchedAt,
-					modelCount: refreshed.modelCount
-				}
+				pricingOk = true;
+			} else dispatch({
+				type: "pricing/failure",
+				message: ""
 			});
-			setPricingFeedback("updated");
-			setReloadTick((tick) => tick + 1);
 		} catch (cause) {
 			dispatch({
 				type: "pricing/failure",
 				message: messageOf(cause)
 			});
-		} finally {
-			pricingInFlight.current = false;
 		}
+		refreshInFlight.current = false;
+		setRefreshing(false);
+		setReloadTick((tick) => tick + 1);
+		if (pricingOk) setFeedback("refreshed");
 	};
 	(0, react.useEffect)(() => {
-		if (pricingFeedback !== "updated") return;
+		if (feedback !== "refreshed") return;
 		const timer = setTimeout(() => {
-			setPricingFeedback("idle");
-		}, PRICING_UPDATED_FEEDBACK_MS);
+			setFeedback("idle");
+		}, REFRESH_FEEDBACK_MS);
 		return () => {
 			clearTimeout(timer);
 		};
-	}, [pricingFeedback]);
+	}, [feedback]);
 	const rangeProblem = customRangeProblem(filter);
 	const currentKey = usageQueryKey(filter, tzOffsetMinutes);
 	const visible = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null;
@@ -2099,10 +2290,9 @@ function UsagePage({ t, connection }) {
 	const pricingText = pricingMeta.fetchedAt === null ? t("summary.pricingNotFetched") : t("summary.pricingUpdated", { time: formatDateTimeLocal(pricingMeta.fetchedAt) });
 	const pricingDetail = pricingMeta.modelCount > 0 ? t("summary.pricingModels", { count: pricingMeta.modelCount }) : null;
 	const pricingInfo = pricingDetail === null ? pricingText : `${pricingText} · ${pricingDetail}`;
-	const pricingBusy = state.refreshingPricing;
-	const pricingLabel = pricingBusy ? t("action.updatingPricing") : pricingFeedback === "updated" ? t("action.updatedPricing") : t("action.updatePricing");
-	const pricingAriaLabel = pricingInfo === "" ? pricingLabel : `${pricingLabel}: ${pricingInfo}`;
 	const pricingError = state.pricingError;
+	const refreshLabel = refreshing ? t("action.refreshing") : feedback === "refreshed" ? t("action.refreshed") : t("action.refresh");
+	const refreshDisabled = refreshing || pending;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 		className: "dsh-ai-usage-page",
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -2113,27 +2303,37 @@ function UsagePage({ t, connection }) {
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 						className: "dsh-ai-usage-heading",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", { children: t("page.title") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-actions",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								className: "dsh-ai-usage-button",
-								onClick: () => {
-									handleRefreshPricing();
-								},
-								disabled: pricingBusy,
-								"aria-busy": pricingBusy,
-								"aria-label": pricingAriaLabel,
-								title: pricingInfo,
-								children: pricingLabel
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								className: "dsh-ai-usage-button dsh-ai-usage-buttonPrimary",
-								onClick: () => {
-									setReloadTick((tick) => tick + 1);
-								},
-								disabled: pending || rangeProblem !== null,
-								children: pending ? t("action.refreshingData") : t("action.refreshData")
-							})]
+							className: "dsh-ai-usage-toolbar",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FilterBar, {
+									value: filter,
+									filters: filterOptions,
+									onChange: setFilter,
+									t
+								}),
+								visible === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryPills, {
+									summary: visible.result.summary,
+									costCoverage,
+									t
+								}),
+								HintBubble({
+									label: pricingInfo,
+									placement: "bottom",
+									id: REFRESH_HINT_ID,
+									className: "dsh-ai-usage-refreshHint",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+										type: "button",
+										className: "dsh-ai-usage-button dsh-ai-usage-refreshButton",
+										onClick: () => {
+											handleRefresh();
+										},
+										disabled: refreshDisabled,
+										"aria-busy": refreshing || pending,
+										"aria-describedby": REFRESH_HINT_ID,
+										children: [RefreshIcon(), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: refreshLabel })]
+									})
+								})
+							]
 						})]
 					}),
 					loadError === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -2167,16 +2367,10 @@ function UsagePage({ t, connection }) {
 							type: "button",
 							className: "dsh-ai-usage-button",
 							onClick: () => {
-								handleRefreshPricing();
+								handleRefresh();
 							},
 							children: t("action.retry")
 						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FilterBar, {
-						value: filter,
-						filters: filterOptions,
-						onChange: setFilter,
-						t
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: "dsh-ai-usage-body",
@@ -2185,25 +2379,20 @@ function UsagePage({ t, connection }) {
 							className: "dsh-ai-usage-loading",
 							role: "status",
 							children: t("page.loading")
-						}) : null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryCards, {
-								summary: visible.result.summary,
-								costCoverage,
-								t
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsageBarChart, {
+						}) : null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "dsh-ai-usage-layout",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsageBarChart, {
 								series: visible.result.series,
-								granularity: visible.params.granularity,
+								granularity: visible.params.granularity ?? filter.granularity,
 								metric,
 								onMetricChange: setMetric,
 								costCoverage,
 								t
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
 								rows: visible.result.breakdown,
 								t
-							})
-						] })
+							})]
+						})
 					})
 				]
 			})
@@ -2226,11 +2415,9 @@ var en_default = {
 		"pricingError": "Could not refresh the pricing catalog."
 	},
 	action: {
-		"updatePricing": "Update pricing",
-		"updatingPricing": "Updating…",
-		"updatedPricing": "Updated",
-		"refreshData": "Refresh data",
-		"refreshingData": "Refreshing…",
+		"refresh": "Refresh",
+		"refreshing": "Refreshing…",
+		"refreshed": "Refreshed",
 		"retry": "Retry"
 	},
 	filter: {
@@ -2239,6 +2426,7 @@ var en_default = {
 			"24h": "24h",
 			"7d": "7d",
 			"30d": "30d",
+			"all": "All",
 			"custom": "Custom"
 		},
 		"granularityLabel": "Granularity",
@@ -2257,28 +2445,24 @@ var en_default = {
 		"customRangeOrder": "The start date must not be after the end date."
 	},
 	summary: {
-		"aria": "Usage summary",
-		"totalTokens": "Total tokens",
+		"tokensTitle": "Token usage",
 		"cost": "Cost",
 		"requests": "Requests",
-		"cacheHitRate": "Cache hit rate",
-		"short": {
-			"tokens": "Tokens",
-			"cost": "Cost",
-			"requests": "Requests",
-			"cacheHitRate": "Hit rate"
-		},
 		"input": "Input",
 		"output": "Output",
 		"cacheRead": "Cache read",
 		"cacheWrite": "Cache write",
+		"cacheHit": "Cache hit",
+		"uncachedInput": "Uncached input",
 		"pricingUpdated": "Pricing updated {time}",
 		"pricingNotFetched": "Pricing catalog not loaded",
 		"pricingModels": "Models: {count}",
-		"hit": "Hit",
-		"miss": "Miss",
-		"read": "Read",
-		"write": "Write"
+		"pill": {
+			"tokens": "{tokens} tok · {rate}",
+			"cost": "{cost} · {requests} req",
+			"tokensAria": "Tokens {tokens}, cache hit rate {rate}",
+			"costAria": "Cost {cost}, requests {requests}"
+		}
 	},
 	chart: {
 		"ariaLabel": "Usage bar chart",
@@ -2298,22 +2482,22 @@ var en_default = {
 	table: {
 		"title": "Breakdown",
 		"rowCount": "Rows: {count}",
-		"provider": "Provider",
 		"model": "Model",
 		"requests": "Requests",
 		"inputTokens": "Input tokens",
 		"outputTokens": "Output tokens",
+		"cacheReadTokens": "Cache read tokens",
 		"cacheTokens": "Cache tokens (read / write)",
 		"cost": "Cost",
-		"status": "Pricing status",
 		"short": {
 			"requests": "Requests",
 			"input": "Input",
 			"output": "Output",
-			"cache": "Read · Write",
-			"cost": "Cost",
-			"status": "Status"
+			"cache": "Read / Write",
+			"cacheRead": "Cache read",
+			"cost": "Cost"
 		},
+		"unitPricingAria": "Standard API price per 1M tokens: {prices}",
 		"empty": "No usage matches the current filters.",
 		"statusValue": {
 			"matched": "Matched",
@@ -2340,11 +2524,9 @@ var zh_default = {
 		"pricingError": "无法刷新价格表。"
 	},
 	action: {
-		"updatePricing": "更新价格",
-		"updatingPricing": "更新中…",
-		"updatedPricing": "已更新",
-		"refreshData": "刷新数据",
-		"refreshingData": "正在刷新…",
+		"refresh": "刷新",
+		"refreshing": "刷新中…",
+		"refreshed": "已刷新",
 		"retry": "重试"
 	},
 	filter: {
@@ -2353,6 +2535,7 @@ var zh_default = {
 			"24h": "24h",
 			"7d": "7d",
 			"30d": "30d",
+			"all": "全部",
 			"custom": "自定义"
 		},
 		"granularityLabel": "粒度",
@@ -2371,28 +2554,24 @@ var zh_default = {
 		"customRangeOrder": "开始日期不能晚于结束日期。"
 	},
 	summary: {
-		"aria": "用量概览",
-		"totalTokens": "总 Token",
+		"tokensTitle": "Token 用量",
 		"cost": "金额",
 		"requests": "请求次数",
-		"cacheHitRate": "缓存命中率",
-		"short": {
-			"tokens": "Token",
-			"cost": "金额",
-			"requests": "请求",
-			"cacheHitRate": "命中率"
-		},
 		"input": "输入",
 		"output": "输出",
-		"cacheRead": "缓存读",
-		"cacheWrite": "缓存写",
+		"cacheRead": "缓存读取",
+		"cacheWrite": "缓存写入",
+		"cacheHit": "缓存命中",
+		"uncachedInput": "未缓存输入",
 		"pricingUpdated": "价格表更新于 {time}",
 		"pricingNotFetched": "价格表尚未加载",
 		"pricingModels": "模型数：{count}",
-		"hit": "命中",
-		"miss": "未命中",
-		"read": "读",
-		"write": "写"
+		"pill": {
+			"tokens": "{tokens} tok · {rate}",
+			"cost": "{cost} · {requests} 次",
+			"tokensAria": "Token {tokens}，缓存命中率 {rate}",
+			"costAria": "金额 {cost}，请求 {requests} 次"
+		}
 	},
 	chart: {
 		"ariaLabel": "用量柱状图",
@@ -2412,22 +2591,22 @@ var zh_default = {
 	table: {
 		"title": "明细",
 		"rowCount": "共 {count} 行",
-		"provider": "Provider",
 		"model": "模型",
 		"requests": "请求数",
 		"inputTokens": "输入 Token",
 		"outputTokens": "输出 Token",
+		"cacheReadTokens": "缓存读取 Token",
 		"cacheTokens": "缓存 Token（读 / 写）",
 		"cost": "金额",
-		"status": "定价状态",
 		"short": {
 			"requests": "请求",
 			"input": "输入",
 			"output": "输出",
-			"cache": "读·写",
-			"cost": "金额",
-			"status": "状态"
+			"cache": "读 / 写",
+			"cacheRead": "缓存读",
+			"cost": "金额"
 		},
+		"unitPricingAria": "标准 API 单价（$/1M）：{prices}",
 		"empty": "当前筛选条件下暂无用量数据。",
 		"statusValue": {
 			"matched": "已匹配",
@@ -2466,10 +2645,10 @@ const dictionaries = {
 // src/client/chart-styles.ts
 /**
 * Scoped chart additions for source stacking, the compact legend, and the
-* expandable source detail panel. `impl-phase2-client` concatenates `CHART_CSS`
-* into `USAGE_PAGE_CSS`; every rule keeps the `.dsh-ai-usage-*` prefix and
-* derives its colors from host `--dsw-*` theme variables so light and dark
-* themes share the same stable source palette.
+* expandable source detail panel. `styles.ts` concatenates `CHART_CSS` into
+* `USAGE_PAGE_CSS`; every rule keeps the `.dsh-ai-usage-*` prefix and uses a
+* restrained low-saturation palette so stacked sources stay distinguishable
+* without being glaring in either light or dark themes.
 */
 const MONO_FONT$1 = "var(--dsw-font-mono, var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace))";
 const CHART_CSS = `
@@ -2507,23 +2686,23 @@ const CHART_CSS = `
 }
 
 .dsh-ai-usage-source0 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-business-primary);
+  --dsh-ai-usage-source-color: #60a5fa;
 }
 
 .dsh-ai-usage-source1 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-success-primary);
+  --dsh-ai-usage-source-color: #34d399;
 }
 
 .dsh-ai-usage-source2 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-warn-primary);
+  --dsh-ai-usage-source-color: #fbbf24;
 }
 
 .dsh-ai-usage-source3 {
-  --dsh-ai-usage-source-color: var(--dsw-alias-state-error-primary);
+  --dsh-ai-usage-source-color: #f87171;
 }
 
 .dsh-ai-usage-sourceOther {
-  --dsh-ai-usage-source-color: var(--dsw-alias-label-tertiary);
+  --dsh-ai-usage-source-color: #94a3b8;
 }
 
 .dsh-ai-usage-bar.dsh-ai-usage-source0,
@@ -2564,14 +2743,14 @@ const CHART_CSS = `
 
 .dsh-ai-usage-sourceRow {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr);
+  grid-template-columns: 8px minmax(0, 1fr) auto auto;
   column-gap: 6px;
-  row-gap: 1px;
+  row-gap: 0;
   align-items: start;
   min-width: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  line-height: 17px;
+  line-height: 16px;
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceRow {
@@ -2580,9 +2759,11 @@ const CHART_CSS = `
 }
 
 .dsh-ai-usage-sourceSwatch {
+  grid-column: 1;
+  grid-row: 1 / span 2;
   width: 8px;
   height: 8px;
-  margin-top: 4px;
+  margin-top: 3px;
   border-radius: 2px;
   background-color: var(--dsh-ai-usage-source-color);
 }
@@ -2599,48 +2780,46 @@ const CHART_CSS = `
   overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-sourceMeta {
+.dsh-ai-usage-sourceProvider {
   grid-column: 2;
   grid-row: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
   min-width: 0;
   color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 10px;
+  line-height: 14px;
+  overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-sourceProvider {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.dsh-ai-usage-tooltip .dsh-ai-usage-sourceProvider {
+  line-height: 13px;
 }
 
 .dsh-ai-usage-sourceTokens,
 .dsh-ai-usage-sourceCost {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
   min-width: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
-  line-height: 15px;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-sourceMetricLabel {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10px;
-  line-height: 15px;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-sourceMetricValue {
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT$1};
+  font-size: 11px;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
+}
+
+.dsh-ai-usage-sourceTokens {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.dsh-ai-usage-sourceCost {
+  grid-column: 4;
+  grid-row: 1;
+}
+
+.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceTokens,
+.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceCost {
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .dsh-ai-usage-tooltipMore {
@@ -2755,7 +2934,7 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-content {
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(960px + 2 * clamp(24px, 4vw, 48px));
+  max-width: calc(1440px + 2 * clamp(24px, 4vw, 48px));
   min-height: 100%;
   margin: 0 auto;
   padding: 0 clamp(24px, 4vw, 48px) 32px;
@@ -2765,26 +2944,104 @@ const USAGE_PAGE_CSS = `
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 20px;
-  margin-bottom: 16px;
+  gap: 8px 16px;
+  padding-top: 16px;
+  margin-bottom: 12px;
 }
 
 .dsh-ai-usage-heading h1 {
+  flex: none;
   margin: 0;
   color: var(--dsw-alias-label-primary);
-  font-size: 20px;
-  font-weight: 500;
-  line-height: 28px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  white-space: nowrap;
 }
 
-.dsh-ai-usage-actions {
+.dsh-ai-usage-toolbar {
   display: flex;
-  flex: none;
+  flex: 1 1 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-customRangeRow {
+  display: flex;
+  flex: 1 0 100%;
+  order: 10;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-customRange {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsh-ai-usage-rangeDash {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-input,
+.dsh-ai-usage-select {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  accent-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-select {
+  max-width: 180px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-input:hover,
+  .dsh-ai-usage-select:hover {
+    border-color: var(--dsw-alias-border-l2);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-input:focus,
+.dsh-ai-usage-select:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+  outline: none;
+}
+
+.dsh-ai-usage-input[aria-invalid='true'] {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+
+.dsh-ai-usage-filterHint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .dsh-ai-usage-button {
@@ -2792,15 +3049,15 @@ const USAGE_PAGE_CSS = `
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  height: 32px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 10px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -2822,24 +3079,257 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-button:focus-visible,
-.dsh-ai-usage-chip:focus-visible,
+.dsh-ai-usage-pill:focus-visible,
 .dsh-ai-usage-input:focus-visible,
-.dsh-ai-usage-select:focus-visible {
+.dsh-ai-usage-select:focus-visible,
+.dsh-ai-usage-statusDot:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
 
-.dsh-ai-usage-buttonPrimary {
-  border-color: transparent;
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
+.dsh-ai-usage-refreshHint {
+  flex: none;
+}
+
+.dsh-ai-usage-refreshButton {
+  gap: 5px;
+}
+
+.dsh-ai-usage-refreshIcon {
+  flex: none;
+}
+
+.dsh-ai-usage-refreshButton[aria-busy='true'] .dsh-ai-usage-refreshIcon {
+  animation: dsh-ai-usage-spin 1s linear infinite;
+}
+
+@keyframes dsh-ai-usage-spin {
+  to { transform: rotate(360deg); }
+}
+
+.dsh-ai-usage-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-pillWrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.dsh-ai-usage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 @media (hover: hover) {
-  .dsh-ai-usage-buttonPrimary:hover:not(:disabled) {
-    background: var(--dsw-alias-button-primary-hover);
-    color: var(--dsw-alias-label-primary-foreground);
+  .dsh-ai-usage-pill:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
   }
+}
+
+.dsh-ai-usage-pill:active {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.dsh-ai-usage-pill.dsh-ai-usage-pillOpen {
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-pillIcon {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-pillText {
+  font-family: ${MONO_FONT};
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-ai-usage-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  min-width: 190px;
+  max-width: min(260px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16), 0 1px 2px rgba(0, 0, 0, 0.08);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.dsh-ai-usage-popover[hidden] {
+  display: none;
+}
+
+.dsh-ai-usage-popoverTokens {
+  min-width: 210px;
+}
+
+.dsh-ai-usage-popoverHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dsh-ai-usage-popoverTitle {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-popoverTotal {
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT};
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-popoverDivider {
+  height: 0.5px;
+  margin: 8px 0;
+  background: var(--dsw-alias-border-l4);
+}
+
+.dsh-ai-usage-popoverRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  line-height: 20px;
+}
+
+.dsh-ai-usage-popoverLabel {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-popoverValue {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT};
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-hint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.dsh-ai-usage-hintBubble {
+  position: absolute;
+  left: 50%;
+  z-index: 40;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 240px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: #1f2937;
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transform: translateX(-50%);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+}
+
+.dsh-ai-usage-hintBubbleTop {
+  bottom: calc(100% + 6px);
+}
+
+.dsh-ai-usage-hintBubbleBottom {
+  top: calc(100% + 6px);
+}
+
+.dsh-ai-usage-hint:hover > .dsh-ai-usage-hintBubble,
+.dsh-ai-usage-hint:focus-within > .dsh-ai-usage-hintBubble,
+.dsh-ai-usage-hint:has(> :focus-visible) > .dsh-ai-usage-hintBubble {
+  opacity: 1;
+  visibility: visible;
+}
+
+.dsh-ai-usage-refreshHint > .dsh-ai-usage-hintBubble {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.dsh-ai-usage-statusHint {
+  flex: none;
+}
+
+.dsh-ai-usage-statusHint > .dsh-ai-usage-hintBubble {
+  left: 0;
+  transform: none;
+}
+
+.dsh-ai-usage-statusDot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-statusDot[data-tone='success'] {
+  background: var(--dsw-alias-state-success-primary, #34d399);
+}
+
+.dsh-ai-usage-statusDot[data-tone='warn'] {
+  background: var(--dsw-alias-state-warn-primary, #fbbf24);
+}
+
+.dsh-ai-usage-statusDot[data-tone='error'] {
+  background: var(--dsw-alias-state-error-primary, #f87171);
 }
 
 .dsh-ai-usage-error {
@@ -2869,124 +3359,25 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-error .dsh-ai-usage-button {
   flex: none;
-  height: 28px;
+  height: 26px;
   padding: 0 10px;
-  font-size: 12px;
-}
-
-.dsh-ai-usage-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin-bottom: 12px;
-}
-
-.dsh-ai-usage-filterGroup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.dsh-ai-usage-filterTabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-.dsh-ai-usage-filterDivider {
-  width: 0.5px;
-  height: 18px;
-  background: var(--dsw-alias-border-l3);
-}
-
-.dsh-ai-usage-chip {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 20px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-chip:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-    color: var(--dsw-alias-label-secondary);
-  }
-}
-
-.dsh-ai-usage-chip.dsh-ai-usage-chipActive {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
-}
-
-.dsh-ai-usage-customRange {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dsh-ai-usage-rangeDash {
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.dsh-ai-usage-input,
-.dsh-ai-usage-select {
-  box-sizing: border-box;
-  height: 30px;
-  padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 20px;
-  accent-color: var(--dsw-alias-state-business-primary);
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-input:hover,
-  .dsh-ai-usage-select:hover {
-    border-color: var(--dsw-alias-border-l2);
-  }
-}
-
-.dsh-ai-usage-input:focus,
-.dsh-ai-usage-select:focus {
-  border-color: var(--dsw-alias-state-business-primary);
-  outline: none;
-}
-
-.dsh-ai-usage-input[aria-invalid='true'] {
-  border-color: var(--dsw-alias-state-error-primary);
-}
-
-.dsh-ai-usage-filterHint {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--dsw-alias-state-error-primary);
-  font-size: 12px;
-  line-height: 18px;
 }
 
 .dsh-ai-usage-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
   container-type: inline-size;
+}
+
+.dsh-ai-usage-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@container (min-width: 1080px) {
+  .dsh-ai-usage-layout {
+    grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+  }
 }
 
 .dsh-ai-usage-loading {
@@ -2994,160 +3385,6 @@ const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-tertiary);
   font-size: 14px;
   text-align: center;
-}
-
-.dsh-ai-usage-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: 64px;
-  box-sizing: border-box;
-  overflow: hidden;
-  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-settings-card-fill);
-}
-
-.dsh-ai-usage-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 2px;
-  box-sizing: border-box;
-  min-width: 0;
-  height: 64px;
-  margin: 0;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-.dsh-ai-usage-stat + .dsh-ai-usage-stat {
-  border-left: 0.5px solid var(--dsw-alias-border-l4);
-}
-
-.dsh-ai-usage-statInteractive {
-  cursor: pointer;
-}
-
-.dsh-ai-usage-statStatic {
-  cursor: default;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-statInteractive:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-
-.dsh-ai-usage-statInteractive[aria-pressed='true'] {
-  background: var(--dsw-alias-interactive-bg-active);
-}
-
-.dsh-ai-usage-stat:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: -2px;
-}
-
-.dsh-ai-usage-statLabel {
-  max-width: 100%;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-statValue {
-  max-width: 100%;
-  color: var(--dsw-alias-label-primary);
-  font-family: ${MONO_FONT};
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 24px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-statParts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 4px;
-  row-gap: 2px;
-  align-content: center;
-  width: 100%;
-  min-width: 0;
-}
-
-.dsh-ai-usage-statPart {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px;
-  min-width: 0;
-}
-
-.dsh-ai-usage-statPartLabel {
-  flex: none;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10.5px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-statPartValue {
-  min-width: 0;
-  overflow-wrap: normal;
-  color: var(--dsw-alias-label-primary);
-  font-family: ${MONO_FONT};
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-statRows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  min-width: 0;
-}
-
-.dsh-ai-usage-statRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dsh-ai-usage-statRowLabel {
-  flex: none;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11.5px;
-  line-height: 17px;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-statRowValue {
-  min-width: 0;
-  overflow-wrap: normal;
-  color: var(--dsw-alias-label-primary);
-  font-family: ${MONO_FONT};
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 17px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
 }
 
 .dsh-ai-usage-panel {
@@ -3158,6 +3395,10 @@ const USAGE_PAGE_CSS = `
   background: var(--dsw-alias-settings-card-fill);
 }
 
+.dsh-ai-usage-tablePanel {
+  overflow: visible;
+}
+
 .dsh-ai-usage-panelHead {
   display: flex;
   flex-wrap: wrap;
@@ -3165,7 +3406,7 @@ const USAGE_PAGE_CSS = `
   justify-content: space-between;
   gap: 6px 10px;
   box-sizing: border-box;
-  min-height: 36px;
+  min-height: 34px;
   padding: 8px 12px;
 }
 
@@ -3236,11 +3477,12 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-bar {
-  fill: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, transparent);
+  fill: #60a5fa;
 }
 
 .dsh-ai-usage-bar.dsh-ai-usage-barActive {
-  fill: var(--dsw-alias-state-business-primary);
+  fill: #60a5fa;
+  filter: brightness(1.08);
 }
 
 .dsh-ai-usage-barSlot {
@@ -3251,26 +3493,26 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-barSlot:focus-visible {
-  stroke: var(--dsw-alias-state-business-primary);
+  stroke: #60a5fa;
   stroke-width: 1;
 }
 
 .dsh-ai-usage-tooltip {
   position: absolute;
-  top: 8px;
   z-index: 2;
   box-sizing: border-box;
-  min-width: 170px;
-  max-width: calc(100% - 16px);
+  min-width: 0;
+  max-height: calc(100% - 16px);
   padding: 8px 10px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
   font-size: 12px;
   line-height: 18px;
+  overflow: hidden;
   pointer-events: none;
-  transform: translateX(-50%);
 }
 
 .dsh-ai-usage-tooltipTitle {
@@ -3302,20 +3544,30 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-table {
   width: 100%;
-  min-width: 860px;
+  min-width: 430px;
   border-collapse: collapse;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .dsh-ai-usage-table th {
-  padding: 8px 12px;
+  padding: 7px 6px;
   background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
+}
+
+.dsh-ai-usage-table th:first-child,
+.dsh-ai-usage-table td:first-child {
+  padding-left: 10px;
+}
+
+.dsh-ai-usage-table th:last-child,
+.dsh-ai-usage-table td:last-child {
+  padding-right: 10px;
 }
 
 .dsh-ai-usage-table th.dsh-ai-usage-num {
@@ -3323,7 +3575,7 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-table td {
-  padding: 10px 12px;
+  padding: 7px 6px;
   border-top: 0.5px solid var(--dsw-alias-border-l4);
   color: var(--dsw-alias-label-primary);
   vertical-align: middle;
@@ -3342,47 +3594,101 @@ const USAGE_PAGE_CSS = `
   white-space: nowrap;
 }
 
-.dsh-ai-usage-tdName {
-  color: var(--dsw-alias-label-secondary);
-  white-space: nowrap;
+.dsh-ai-usage-tdModel {
+  min-width: 110px;
 }
 
-.dsh-ai-usage-tdModel {
-  min-width: 160px;
+.dsh-ai-usage-modelCell {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-modelText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dsh-ai-usage-modelName {
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 17px;
   overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-secondary);
+.dsh-ai-usage-modelProvider {
+  color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
-  line-height: 18px;
+  line-height: 15px;
+  overflow-wrap: anywhere;
+}
+
+.dsh-ai-usage-tdCost {
+  text-align: right;
+}
+
+.dsh-ai-usage-costValue {
+  display: block;
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT};
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-badge[data-tone='success'] {
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent);
-  color: var(--dsw-alias-state-success-primary);
+.dsh-ai-usage-unitPrice {
+  display: block;
+  margin-top: 1px;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: ${MONO_FONT};
+  font-size: 10px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-badge[data-tone='warn'] {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
-  color: var(--dsw-alias-state-warn-primary);
+.dsh-ai-usage-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.dsh-ai-usage-badge[data-tone='business'] {
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
-  color: var(--dsw-alias-state-business-primary);
+@media (hover: hover) {
+  .dsh-ai-usage-chip:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
 }
 
-.dsh-ai-usage-badge[data-tone='error'] {
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
-  color: var(--dsw-alias-state-error-primary);
+.dsh-ai-usage-chip.dsh-ai-usage-chipActive {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-chip:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.dsh-ai-usage-filterTabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 .dsh-ai-usage-empty {
@@ -3394,82 +3700,11 @@ const USAGE_PAGE_CSS = `
 
 @media (max-width: 767px) {
   .dsh-ai-usage-content {
-    padding-inline: 20px;
+    padding-inline: 16px;
   }
 
-  .dsh-ai-usage-filterDivider {
-    display: none;
-  }
-}
-
-@container (max-width: 760px) {
-  .dsh-ai-usage-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .dsh-ai-usage-stat + .dsh-ai-usage-stat {
-    border-left: 0;
-  }
-
-  .dsh-ai-usage-stat:nth-child(even) {
-    border-left: 0.5px solid var(--dsw-alias-border-l4);
-  }
-
-  .dsh-ai-usage-stat:nth-child(n + 3) {
-    border-top: 0.5px solid var(--dsw-alias-border-l4);
-  }
-}
-
-@container (max-width: 480px) {
-  .dsh-ai-usage-stat {
-    padding: 0 8px;
-  }
-
-  .dsh-ai-usage-statLabel {
-    font-size: 12px;
-    line-height: 16px;
-  }
-
-  .dsh-ai-usage-statValue {
-    font-size: clamp(14px, 5.4cqw, 18px);
-  }
-
-  .dsh-ai-usage-statPartValue {
-    font-size: clamp(10px, 3.4cqw, 11.5px);
-  }
-}
-
-@container (max-width: 440px) {
-  .dsh-ai-usage-statPart {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-  }
-
-  .dsh-ai-usage-statPartLabel {
-    line-height: 13px;
-  }
-
-  .dsh-ai-usage-statPartValue {
-    align-self: stretch;
-    line-height: 16px;
-  }
-}
-
-@container (min-width: 761px) and (max-width: 880px) {
-  .dsh-ai-usage-statPart {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-  }
-
-  .dsh-ai-usage-statPartLabel {
-    line-height: 13px;
-  }
-
-  .dsh-ai-usage-statPartValue {
-    align-self: stretch;
-    line-height: 16px;
+  .dsh-ai-usage-toolbar {
+    justify-content: flex-start;
   }
 }
 ${CHART_CSS}`;

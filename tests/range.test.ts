@@ -16,6 +16,7 @@ test('default granularity follows the quick range', () => {
   assert.equal(defaultGranularity('24h'), 'hour')
   assert.equal(defaultGranularity('7d'), 'day')
   assert.equal(defaultGranularity('30d'), 'day')
+  assert.equal(defaultGranularity('all'), 'day')
   assert.equal(defaultGranularity('custom'), 'day')
 })
 
@@ -73,4 +74,10 @@ test('custom range rejects missing, malformed, and inverted dates instead of fal
 test('initial range dates span seven inclusive local days', () => {
   const dates = initialRangeDates(new Date(2025, 0, 15, 12, 0))
   assert.deepEqual(dates, { startDate: '2025-01-09', endDate: '2025-01-15' })
+})
+
+test('all history has no client-side bounds; the Host resolves it from the ledger', () => {
+  assert.equal(customRangeProblem({ range: 'all', startDate: '', endDate: '' }), null)
+  const resolved = resolveQueryRange({ range: 'all', startDate: '', endDate: '' }, 12345)
+  assert.deepEqual(resolved, { ok: true, startMs: 0, endMs: 12345 })
 })

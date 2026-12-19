@@ -90,6 +90,7 @@ test('UsagePage owns the bar chart metric so cost view survives chart unmount du
   tree = hooks.render(UsagePage, props)
   let chart = findElement(tree, 'UsageBarChart')
   assert.ok(chart, 'chart renders after the first query succeeds')
+  assert.ok(findElement(tree, 'SummaryPills'), 'summary pills render with the visible snapshot')
   assert.equal(chart.props.metric, 'tokens')
   assert.equal(chart.props.costCoverage, 'full')
 
@@ -104,7 +105,7 @@ test('UsagePage owns the bar chart metric so cost view survives chart unmount du
   tree = hooks.render(UsagePage, props)
   // Old snapshot must stay hidden while the new key loads, so the chart unmounts.
   assert.equal(findElement(tree, 'UsageBarChart'), undefined)
-  assert.equal(findElement(tree, 'SummaryCards'), undefined)
+  assert.equal(findElement(tree, 'SummaryPills'), undefined)
   assert.deepEqual(findElement(tree, 'FilterBar')?.props.filters.providers, ['provider-a'])
   assert.equal(calls.length, 2)
 

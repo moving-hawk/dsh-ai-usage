@@ -23,11 +23,17 @@ function load(locale: 'en' | 'zh') {
 const en = load('en')
 const zh = load('zh')
 
-test('locale key sets stay aligned and obsolete compact-summary copy is removed', () => {
+test('locale key sets stay aligned and obsolete summary/table/action copy is removed', () => {
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort())
   for (const obsolete of [
+    'action.updatePricing',
+    'action.updatingPricing',
+    'action.updatedPricing',
+    'action.refreshData',
+    'action.refreshingData',
     'action.refreshPricing',
     'action.refreshingPricing',
+    'summary.aria',
     'summary.details',
     'summary.cacheDetail',
     'summary.knownOnly',
@@ -37,30 +43,29 @@ test('locale key sets stay aligned and obsolete compact-summary copy is removed'
     'summary.missTitle',
     'summary.noRequests',
     'summary.costUnknown',
+    'summary.totalTokens',
+    'summary.cacheHitRate',
+    'summary.hit',
+    'summary.miss',
+    'summary.read',
+    'summary.write',
+    'summary.short.tokens',
+    'summary.short.cost',
+    'summary.short.requests',
+    'summary.short.cacheHitRate',
+    'table.provider',
+    'table.status',
+    'table.short.status',
     'chart.emptyCost',
     'chart.allFree',
   ]) {
-    assert.equal(obsolete in en, false, obsolete)
-    assert.equal(obsolete in zh, false, obsolete)
+    assert.equal(obsolete in en, false, `en should not define ${obsolete}`)
+    assert.equal(obsolete in zh, false, `zh should not define ${obsolete}`)
   }
 })
 
-test('Chinese summary/table copy is concise and every amount label is unified as 金额 / Cost', () => {
-  assert.deepEqual(
-    [zh['summary.short.tokens'], zh['summary.short.cost'], zh['summary.short.requests'], zh['summary.short.cacheHitRate']],
-    ['Token', '金额', '请求', '命中率'],
-  )
-  assert.deepEqual(
-    [zh['summary.read'], zh['summary.write'], en['summary.read'], en['summary.write']],
-    ['读', '写', 'Read', 'Write'],
-  )
-  assert.deepEqual(
-    [zh['table.short.input'], zh['table.short.output'], zh['table.short.cache'], zh['table.short.cost']],
-    ['输入', '输出', '读·写', '金额'],
-  )
-  assert.equal(en['table.short.cost'], 'Cost')
+test('Chinese copy uses 金额 for every cost label and unified cache wording', () => {
   for (const key of [
-    'summary.short.cost',
     'summary.cost',
     'chart.cost',
     'chart.tooltipCost',
@@ -72,22 +77,20 @@ test('Chinese summary/table copy is concise and every amount label is unified as
   }
   assert.equal(en['chart.tokens'], 'Token')
   assert.equal(zh['chart.tokens'], 'Token')
-  for (const key of [
-    'table.short.requests',
-    'table.short.input',
-    'table.short.output',
-    'table.short.cache',
-    'table.short.cost',
-    'table.short.status',
-  ]) {
-    assert.doesNotMatch(en[key]!, /USD|Token|\$/)
-    assert.doesNotMatch(zh[key]!, /USD|Token|\$/)
-  }
+  assert.equal(zh['summary.cacheRead'], '缓存读取')
+  assert.equal(zh['summary.cacheWrite'], '缓存写入')
+  assert.equal(zh['summary.cacheHit'], '缓存命中')
+  assert.equal(zh['summary.uncachedInput'], '未缓存输入')
+  assert.equal(zh['table.short.cacheRead'], '缓存读')
+  assert.equal(zh['table.short.cache'], '读 / 写')
+  assert.equal(en['table.short.cacheRead'], 'Cache read')
+  assert.equal(en['table.short.cache'], 'Read / Write')
 })
 
 test('dashboard copy has no known-only caveat or standalone currency labels outside numeric values', () => {
   const visibleKeys = [...Object.keys(en)].filter(key => !key.startsWith('meta.') && !key.startsWith('nav.'))
   for (const key of visibleKeys) {
+    if (key === 'table.unitPricingAria') continue
     for (const value of [en[key]!, zh[key]!]) {
       assert.doesNotMatch(value, /Known prices only|仅含已知报价|Partially known|部分报价/i, key)
       assert.doesNotMatch(value, /费用|\$|USD/, `${key}: ${value}`)
@@ -95,24 +98,31 @@ test('dashboard copy has no known-only caveat or standalone currency labels outs
   }
 })
 
-test('new in-cell expansion and chart-source copy exists in both locales', () => {
+test('toolbar, pill, unit-price, and status-dot copy exists in both locales', () => {
   for (const key of [
-    'action.updatingPricing',
-    'action.updatedPricing',
-    'summary.short.tokens',
-    'summary.short.cost',
-    'summary.short.requests',
-    'summary.short.cacheHitRate',
-    'summary.read',
-    'summary.write',
-    'summary.hit',
-    'summary.miss',
-    'table.short.requests',
-    'table.short.input',
-    'table.short.output',
-    'table.short.cache',
-    'table.short.cost',
-    'table.short.status',
+    'action.refresh',
+    'action.refreshing',
+    'action.refreshed',
+    'action.retry',
+    'filter.range.all',
+    'summary.tokensTitle',
+    'summary.cacheHit',
+    'summary.uncachedInput',
+    'summary.pill.tokens',
+    'summary.pill.cost',
+    'summary.pill.tokensAria',
+    'summary.pill.costAria',
+    'summary.pricingUpdated',
+    'summary.pricingNotFetched',
+    'summary.pricingModels',
+    'table.short.cacheRead',
+    'table.cacheReadTokens',
+    'table.unitPricingAria',
+    'table.statusValue.matched',
+    'table.statusValue.reference',
+    'table.statusValue.free',
+    'table.statusValue.noPrice',
+    'table.statusValue.unmatched',
     'chart.other',
     'chart.sources',
     'chart.sourceDetails',
@@ -121,8 +131,9 @@ test('new in-cell expansion and chart-source copy exists in both locales', () =>
   ]) {
     assert.ok(en[key] && zh[key], key)
   }
-  assert.deepEqual(
-    [zh['summary.hit'], zh['summary.miss'], zh['chart.moreSources']],
-    ['命中', '未命中', '点击查看全部'],
-  )
+  assert.equal(zh['summary.pill.cost'], '{cost} · {requests} 次')
+  assert.equal(en['summary.pill.cost'], '{cost} · {requests} req')
+  assert.equal(zh['summary.pill.tokens'], '{tokens} tok · {rate}')
+  assert.equal(en['summary.pill.tokens'], '{tokens} tok · {rate}')
+  assert.equal(zh['action.refreshed'], '已刷新')
 })

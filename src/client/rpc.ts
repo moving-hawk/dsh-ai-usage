@@ -11,7 +11,7 @@ import {
   RPC_METHODS,
   type IndexerStatus,
   type PricingRefreshResult,
-  type UsageQueryParams,
+  type UsageQueryInput,
   type UsageQueryResult,
 } from '../shared/types.ts'
 
@@ -64,7 +64,7 @@ async function invoke<T>(
  * @param signal - optional cancellation for superseded UI requests.
  * @returns the Host query result.
  */
-export function queryUsage(ctx: RpcContext, params: UsageQueryParams, signal?: AbortSignal): Promise<UsageQueryResult> {
+export function queryUsage(ctx: RpcContext, params: UsageQueryInput, signal?: AbortSignal): Promise<UsageQueryResult> {
   return invoke<UsageQueryResult>(ctx, RPC_METHODS.usageQuery, params, signal)
 }
 

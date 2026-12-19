@@ -117,6 +117,19 @@ function finiteNonNegative(value: number): number {
 }
 
 /**
+ * Whether a source carries any token or cost activity. Empty placeholders
+ * (`totalTokens === 0 && costUsd === 0`) are filtered out of bars, legends,
+ * and tooltip rows so they never create a hollow "Other" entry.
+ * @param source - raw provider/model source.
+ * @returns true when the source has tokens or recorded cost.
+ */
+export function isMeaningfulSource(
+  source: Pick<ChartSource, 'totalTokens' | 'costUsd'>,
+): boolean {
+  return finiteNonNegative(source.totalTokens) > 0 || finiteNonNegative(source.costUsd) > 0
+}
+
+/**
  * Stable key for a raw provider/model pair.
  * @param provider - raw provider name.
  * @param model - raw model id.
@@ -179,6 +192,7 @@ function aggregateSources(points: readonly UsageSeriesPoint[], metric: ChartMetr
     const sources = readSources(point)
     if (sources === undefined) continue
     for (const source of sources) {
+      if (!isMeaningfulSource(source)) continue
       const key = sourceKey(source.provider, source.model)
       const existing = totals.get(key)
       const value = sourceMetricValue(source, metric)
@@ -290,7 +304,12 @@ function bucketPlan(
       : { hasSources: false, rows: [], groups: [] }
   }
 
-  const rows = sources
+  const meaningfulSources = sources.filter(isMeaningfulSource)
+  if (meaningfulSources.length === 0) {
+    return { hasSources: false, rows: [], groups: [], coverage: 'empty' }
+  }
+
+  const rows = meaningfulSources
     .map(source => {
       const key = sourceKey(source.provider, source.model)
       const isTop = topKeys.has(key)
@@ -338,7 +357,7 @@ function bucketPlan(
     })
   }
   groups.sort(compareGroups)
-  return { hasSources: true, rows, groups, coverage: sourceCoverage(sources) }
+  return { hasSources: true, rows, groups, coverage: sourceCoverage(meaningfulSources) }
 }
 
 /**
@@ -431,24 +450,47 @@ export interface TooltipSourceEstimate {
 }
 
 const TOOLTIP_SOURCE_LINE_HEIGHT = 15
-const TOOLTIP_SOURCE_MIN_ROW_HEIGHT = 32
-const TOOLTIP_SOURCE_CONTENT_INSET = 34
+const TOOLTIP_SOURCE_MIN_ROW_HEIGHT = 30
+/**
+ * Horizontal space reserved in a source row for the swatch, gaps, and the two
+ * right-aligned numeric values. The model/provider column wraps inside the
+ * remaining width.
+ */
+const TOOLTIP_SOURCE_FIXED_WIDTH = 132
 
 function estimateTooltipRowHeight(row: TooltipSourceEstimate, maxWidth: number): number {
-  const contentWidth = Math.max(40, maxWidth - TOOLTIP_SOURCE_CONTENT_INSET)
-  const modelLines = Math.max(1, Math.ceil((row.label.length * 6.2) / contentWidth))
-  const metaChars = (row.provider?.length ?? 0) + 24
-  const metaLines = Math.max(1, Math.ceil((metaChars * 5.8) / contentWidth))
+  const modelWidth = Math.max(36, maxWidth - TOOLTIP_SOURCE_FIXED_WIDTH)
+  const modelLines = Math.max(1, Math.ceil((row.label.length * 5.8) / modelWidth))
+  const providerChars = row.provider?.length ?? 0
+  const providerLines = providerChars > 0
+    ? Math.max(1, Math.ceil((providerChars * 5.6) / modelWidth))
+    : 0
   return Math.max(
     TOOLTIP_SOURCE_MIN_ROW_HEIGHT,
-    (modelLines + metaLines) * TOOLTIP_SOURCE_LINE_HEIGHT + 2,
+    (modelLines + providerLines) * TOOLTIP_SOURCE_LINE_HEIGHT + 2,
   )
+}
+
+function tooltipRowHeights(
+  groupCount: number,
+  maxWidth: number,
+  rows?: readonly TooltipSourceEstimate[],
+): number[] {
+  const total = Math.max(0, Math.floor(groupCount))
+  const fallbackRowHeight = maxWidth >= 240 ? 32 : maxWidth >= 160 ? 38 : 44
+  return Array.from({ length: total }, (_, index) => {
+    const row = rows?.[index]
+    return row === undefined
+      ? fallbackRowHeight
+      : estimateTooltipRowHeight(row, maxWidth)
+  })
 }
 
 /**
  * Decide how many tooltip source groups fit inside the chart frame. Each
- * source is rendered as two lines (model, then provider/tokens/amount); when
- * row estimates are provided, wrapped model/provider lengths are included.
+ * source shows the model and provider in a wrapping left column and two
+ * right-aligned numbers; when row estimates are provided, wrapped model and
+ * provider lengths are included.
  * The estimate uses the tooltip's clamped max width and the frame's real
  * height. When the full list does not fit, leading groups are kept and one
  * hint row is reserved for the click-through full source panel.
@@ -468,13 +510,7 @@ export function fitTooltipSources(
   if (total === 0) return { visibleCount: 0, hiddenCount: 0 }
   const availableHeight = Math.max(0, frameHeight - 2 * TOOLTIP_EDGE_MARGIN_VERTICAL)
   const room = Math.max(0, availableHeight - TOOLTIP_FIXED_HEIGHT)
-  const fallbackRowHeight = maxWidth >= 240 ? 32 : maxWidth >= 160 ? 38 : 44
-  const heights = Array.from({ length: total }, (_, index) => {
-    const row = rows?.[index]
-    return row === undefined
-      ? fallbackRowHeight
-      : estimateTooltipRowHeight(row, maxWidth)
-  })
+  const heights = tooltipRowHeights(total, maxWidth, rows)
   const totalHeight = heights.reduce((sum, height) => sum + height, 0)
   if (totalHeight <= room) return { visibleCount: total, hiddenCount: 0 }
   // Reserve the full click-through hint first; rows get only what remains.
@@ -489,11 +525,122 @@ export function fitTooltipSources(
   return { visibleCount, hiddenCount: total - visibleCount }
 }
 
+/**
+ * Estimate the rendered height of the tooltip card for one source budget, so
+ * vertical placement can clamp the card inside the frame without waiting for
+ * a browser layout pass.
+ * @param groupCount - number of source groups available for the bucket.
+ * @param maxWidth - tooltip width in CSS pixels.
+ * @param budget - visible/hidden source counts from `fitTooltipSources`.
+ * @param rows - optional labels/providers used to estimate wrapped heights.
+ * @returns estimated card height in CSS pixels.
+ */
+export function estimateTooltipHeight(
+  groupCount: number,
+  maxWidth: number,
+  budget: TooltipSourceBudget,
+  rows?: readonly TooltipSourceEstimate[],
+): number {
+  const heights = tooltipRowHeights(groupCount, maxWidth, rows)
+  const visible = heights
+    .slice(0, Math.max(0, budget.visibleCount))
+    .reduce((sum, height) => sum + height, 0)
+  const hint = budget.hiddenCount > 0 ? TOOLTIP_HINT_HEIGHT : 0
+  return TOOLTIP_FIXED_HEIGHT + visible + hint
+}
+
 /** Preferred maximum tooltip width in pixels. */
 export const TOOLTIP_MAX_WIDTH = 280
 
 /** Minimum gap between a tooltip and the chart's left/right edge. */
 export const TOOLTIP_EDGE_MARGIN = 8
+
+/** Horizontal gap between a bar and the beside-it tooltip. */
+export const TOOLTIP_BAR_GAP = 12
+
+export interface SideTooltipLayout {
+  /** Side of the bar the card is placed on. */
+  side: 'left' | 'right'
+  /** Left edge of the card in CSS pixels, clamped inside the frame. */
+  left: number
+  /** Card width in CSS pixels, clamped to the available side space. */
+  width: number
+}
+
+export interface SideTooltipInput {
+  /** Bar left edge in CSS pixels. */
+  barLeft: number
+  /** Bar right edge in CSS pixels. */
+  barRight: number
+  /** Measured frame width in CSS pixels. */
+  frameWidth: number
+  /** Maximum card width; defaults to `TOOLTIP_MAX_WIDTH`. */
+  maxWidth?: number
+  /** Horizontal gap from the bar; defaults to `TOOLTIP_BAR_GAP`. */
+  gap?: number
+  /** Minimum distance from the frame edges; defaults to `TOOLTIP_EDGE_MARGIN`. */
+  margin?: number
+}
+
+/**
+ * Place the tooltip horizontally beside the active bar: to its right when the
+ * bar is in the left half of the frame, to its left otherwise. The width is
+ * clamped to the space on that side and the card never crosses the frame.
+ * @param input - bar bounds, frame width, and optional gap/margin overrides.
+ * @returns chosen side, left edge, and width in CSS pixels.
+ */
+export function placeSideTooltip(input: SideTooltipInput): SideTooltipLayout {
+  const margin = input.margin ?? TOOLTIP_EDGE_MARGIN
+  const gap = input.gap ?? TOOLTIP_BAR_GAP
+  const frameWidth = Math.max(0, input.frameWidth)
+  const center = (input.barLeft + input.barRight) / 2
+  const side: 'left' | 'right' = center <= frameWidth / 2 ? 'right' : 'left'
+  const available = side === 'right'
+    ? frameWidth - margin - (input.barRight + gap)
+    : (input.barLeft - gap) - margin
+  const maxWidth = input.maxWidth ?? TOOLTIP_MAX_WIDTH
+  const width = Math.max(0, Math.min(maxWidth, available))
+  const unclampedLeft = side === 'right'
+    ? input.barRight + gap
+    : input.barLeft - gap - width
+  const left = Math.min(
+    Math.max(unclampedLeft, margin),
+    Math.max(margin, frameWidth - margin - width),
+  )
+  return {
+    side,
+    left: Math.round(left * 100) / 100,
+    width: Math.round(width * 100) / 100,
+  }
+}
+
+export interface TooltipTopInput {
+  /** Bar top in CSS pixels. */
+  barTop: number
+  /** Estimated tooltip height in CSS pixels. */
+  cardHeight: number
+  /** Frame height in CSS pixels. */
+  frameHeight: number
+  /** Minimum distance from the frame edges; defaults to `TOOLTIP_EDGE_MARGIN`. */
+  margin?: number
+  /** Preferred offset above the bar top; defaults to 6px. */
+  offset?: number
+}
+
+/**
+ * Place the tooltip vertically near the top / upper-middle of the active bar
+ * and clamp it inside the frame's safe vertical band.
+ * @param input - bar top, card height, frame height, and optional overrides.
+ * @returns top edge in CSS pixels.
+ */
+export function tooltipTopForBar(input: TooltipTopInput): number {
+  const margin = input.margin ?? TOOLTIP_EDGE_MARGIN
+  const offset = input.offset ?? 6
+  const preferred = input.barTop - offset
+  const maxTop = Math.max(margin, input.frameHeight - margin - input.cardHeight)
+  const top = Math.min(Math.max(preferred, margin), maxTop)
+  return Math.round(top * 100) / 100
+}
 
 export interface TooltipLayout {
   /** Center position of the tooltip, already clamped to the container. */

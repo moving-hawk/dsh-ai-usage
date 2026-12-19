@@ -14,11 +14,9 @@
     "pricingError": "Could not refresh the pricing catalog."
   },
   "action": {
-    "updatePricing": "Update pricing",
-    "updatingPricing": "Updating…",
-    "updatedPricing": "Updated",
-    "refreshData": "Refresh data",
-    "refreshingData": "Refreshing…",
+    "refresh": "Refresh",
+    "refreshing": "Refreshing…",
+    "refreshed": "Refreshed",
     "retry": "Retry"
   },
   "filter": {
@@ -27,6 +25,7 @@
       "24h": "24h",
       "7d": "7d",
       "30d": "30d",
+      "all": "All",
       "custom": "Custom"
     },
     "granularityLabel": "Granularity",
@@ -45,28 +44,24 @@
     "customRangeOrder": "The start date must not be after the end date."
   },
   "summary": {
-    "aria": "Usage summary",
-    "totalTokens": "Total tokens",
+    "tokensTitle": "Token usage",
     "cost": "Cost",
     "requests": "Requests",
-    "cacheHitRate": "Cache hit rate",
-    "short": {
-      "tokens": "Tokens",
-      "cost": "Cost",
-      "requests": "Requests",
-      "cacheHitRate": "Hit rate"
-    },
     "input": "Input",
     "output": "Output",
     "cacheRead": "Cache read",
     "cacheWrite": "Cache write",
+    "cacheHit": "Cache hit",
+    "uncachedInput": "Uncached input",
     "pricingUpdated": "Pricing updated {time}",
     "pricingNotFetched": "Pricing catalog not loaded",
     "pricingModels": "Models: {count}",
-    "hit": "Hit",
-    "miss": "Miss",
-    "read": "Read",
-    "write": "Write"
+    "pill": {
+      "tokens": "{tokens} tok · {rate}",
+      "cost": "{cost} · {requests} req",
+      "tokensAria": "Tokens {tokens}, cache hit rate {rate}",
+      "costAria": "Cost {cost}, requests {requests}"
+    }
   },
   "chart": {
     "ariaLabel": "Usage bar chart",
@@ -86,22 +81,22 @@
   "table": {
     "title": "Breakdown",
     "rowCount": "Rows: {count}",
-    "provider": "Provider",
     "model": "Model",
     "requests": "Requests",
     "inputTokens": "Input tokens",
     "outputTokens": "Output tokens",
+    "cacheReadTokens": "Cache read tokens",
     "cacheTokens": "Cache tokens (read / write)",
     "cost": "Cost",
-    "status": "Pricing status",
     "short": {
       "requests": "Requests",
       "input": "Input",
       "output": "Output",
-      "cache": "Read · Write",
-      "cost": "Cost",
-      "status": "Status"
+      "cache": "Read / Write",
+      "cacheRead": "Cache read",
+      "cost": "Cost"
     },
+    "unitPricingAria": "Standard API price per 1M tokens: {prices}",
     "empty": "No usage matches the current filters.",
     "statusValue": {
       "matched": "Matched",
