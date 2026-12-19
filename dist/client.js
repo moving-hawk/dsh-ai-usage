@@ -213,6 +213,7 @@ const RPC_CHANNEL = "/ai-usage";
 const RPC_METHODS = {
 	usageQuery: "usage.query",
 	pricingRefresh: "pricing.refresh",
+	pricingList: "pricing.list",
 	indexerStatus: "indexer.status"
 };
 
@@ -256,6 +257,34 @@ function queryUsage(ctx, params, signal) {
 */
 function refreshPricing(ctx, force = false, signal) {
 	return invoke(ctx, RPC_METHODS.pricingRefresh, { force }, signal);
+}
+/** Empty catalog result used when the Host does not expose `pricing.list`. */
+function emptyPricingListResult() {
+	return {
+		updatedAt: null,
+		total: 0,
+		matched: 0,
+		items: []
+	};
+}
+/**
+* List models.dev catalog models and their unit prices.
+*
+* Older Hosts reject the unknown `pricing.list` method. The pricing card is a
+* secondary view, so those failures degrade to an empty catalog instead of
+* surfacing an error that would disrupt the usage dashboard.
+* @param ctx - client context carrying its connection service.
+* @param params - optional keyword and result limit.
+* @param signal - optional cancellation for superseded search requests.
+* @returns matching catalog items, or an empty result for an unsupported Host.
+*/
+async function listPricing(ctx, params = {}, signal) {
+	try {
+		return await invoke(ctx, RPC_METHODS.pricingList, params, signal);
+	} catch (cause) {
+		if (signal?.aborted) throw cause;
+		return emptyPricingListResult();
+	}
 }
 
 // src/client/range.ts
@@ -662,7 +691,7 @@ function colHeader({ short, full, numeric = false }) {
 		children: short
 	});
 }
-function SearchIcon() {
+function SearchIcon$1() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 		className: "dsh-ai-usage-tableSearchIcon",
 		"aria-hidden": "true",
@@ -821,7 +850,7 @@ function BreakdownTable({ rows, t }) {
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "dsh-ai-usage-tableSearchField",
 				children: [
-					SearchIcon(),
+					SearchIcon$1(),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 						type: "text",
 						className: "dsh-ai-usage-tableSearchInput",
@@ -1185,6 +1214,194 @@ function FilterBar({ value, filters, onChange, t }) {
 			children: t(rangeProblemKey)
 		})]
 	}) : null] });
+}
+
+// src/client/components/PricingCatalogCard.tsx
+/**
+* Full-width models.dev pricing catalog card rendered below the usage chart
+* and breakdown. It reuses the breakdown table's panel, sticky-header table,
+* scrolling list, and footer search styles so both cards read as one surface.
+*/
+/** Debounce applied to keyword edits before querying the catalog. */
+const PRICING_CATALOG_DEBOUNCE_MS = 200;
+/** Maximum number of catalog rows fetched for one query. */
+const PRICING_CATALOG_LIMIT = 100;
+/**
+* Format a catalog unit price (USD per 1M tokens), preserving an explicit zero
+* price while rendering a missing quote as an em dash.
+* @param value - quoted price, or `null` when the catalog has no quote.
+* @returns compact `$` price string or `—`.
+*/
+function formatCatalogPrice(value) {
+	if (value === null || !Number.isFinite(value)) return "—";
+	return formatUnitPrice(value);
+}
+function SearchIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		className: "dsh-ai-usage-tableSearchIcon",
+		"aria-hidden": "true",
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+			width: "13",
+			height: "13",
+			viewBox: "0 0 16 16",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: "1.5",
+			strokeLinecap: "round",
+			"aria-hidden": "true",
+			focusable: "false",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("circle", {
+				cx: "7",
+				cy: "7",
+				r: "4.25"
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M10.25 10.25 13.5 13.5" })]
+		})
+	});
+}
+function priceHeader(label) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+		scope: "col",
+		className: "dsh-ai-usage-num",
+		children: `${label} ($/M)`
+	});
+}
+function priceCell(value) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+		className: "dsh-ai-usage-num",
+		children: formatCatalogPrice(value)
+	});
+}
+function emptyResult() {
+	return {
+		updatedAt: null,
+		total: 0,
+		matched: 0,
+		items: []
+	};
+}
+/**
+* Render the searchable models.dev pricing catalog card.
+* @param props - injected translator, Host connection, and refresh tick.
+* @returns full-width pricing catalog panel.
+*/
+function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
+	const [query, setQuery] = (0, react.useState)("");
+	const [debouncedQuery, setDebouncedQuery] = (0, react.useState)("");
+	const [result, setResult] = (0, react.useState)(null);
+	const [loading, setLoading] = (0, react.useState)(true);
+	const requestSeq = (0, react.useRef)(0);
+	(0, react.useEffect)(() => {
+		const timer = setTimeout(() => {
+			setDebouncedQuery(query.trim());
+		}, 200);
+		return () => {
+			clearTimeout(timer);
+		};
+	}, [query]);
+	(0, react.useEffect)(() => {
+		const seq = requestSeq.current + 1;
+		requestSeq.current = seq;
+		const controller = new AbortController();
+		setLoading(true);
+		listPricing({ connection }, {
+			query: debouncedQuery,
+			limit: 100
+		}, controller.signal).then((next) => {
+			if (controller.signal.aborted || requestSeq.current !== seq) return;
+			setResult(next);
+			setLoading(false);
+		}).catch(() => {
+			if (controller.signal.aborted || requestSeq.current !== seq) return;
+			setResult(emptyResult());
+			setLoading(false);
+		});
+		return () => {
+			controller.abort();
+		};
+	}, [
+		connection,
+		debouncedQuery,
+		refreshTick
+	]);
+	const items = result?.items ?? [];
+	const total = result?.total ?? 0;
+	const emptyMessage = result === null ? loading ? t("pricing.loading") : t("pricing.empty") : debouncedQuery !== "" ? t("pricing.noMatch") : t("pricing.empty");
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel",
+		"aria-label": t("pricing.title"),
+		children: [items.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "dsh-ai-usage-empty dsh-ai-usage-tableEmpty",
+			role: "status",
+			children: emptyMessage
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "dsh-ai-usage-tableWrap",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
+				className: "dsh-ai-usage-table",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+						scope: "col",
+						children: t("pricing.model")
+					}),
+					priceHeader(t("pricing.input")),
+					priceHeader(t("pricing.output")),
+					priceHeader(t("pricing.cacheRead")),
+					priceHeader(t("pricing.cacheWrite"))
+				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: items.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+						className: "dsh-ai-usage-tdModel",
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "dsh-ai-usage-modelText",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-modelName",
+								children: item.model
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-modelProvider",
+								children: item.provider
+							})]
+						})
+					}),
+					priceCell(item.input),
+					priceCell(item.output),
+					priceCell(item.cacheRead),
+					priceCell(item.cacheWrite)
+				] }, `${item.provider}\u0000${item.model}`)) })]
+			})
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "dsh-ai-usage-tableSearch",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-modelProvider dsh-ai-usage-tableSearchCount",
+				style: { marginRight: "auto" },
+				children: t("pricing.count", {
+					shown: formatCompactCount(items.length),
+					total: formatCompactCount(total)
+				})
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "dsh-ai-usage-tableSearchField",
+				children: [
+					SearchIcon(),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+						type: "text",
+						className: "dsh-ai-usage-tableSearchInput",
+						value: query,
+						placeholder: t("pricing.filterPlaceholder"),
+						"aria-label": t("pricing.filterPlaceholder"),
+						onChange: (event) => {
+							setQuery(event.target.value);
+						}
+					}),
+					query === "" ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: "dsh-ai-usage-tableSearchClear",
+						"aria-label": t("pricing.clearFilter"),
+						onClick: () => {
+							setQuery("");
+						},
+						children: "×"
+					})
+				]
+			})]
+		})]
+	});
 }
 
 // src/client/components/SummaryPills.tsx
@@ -1927,8 +2144,7 @@ function tooltipTopForBar(input) {
 * the bar is stacked by the raw provider/model combination (top four sources
 * range-wide plus a folded "other" group); without `sources` the legacy single
 * bar is kept. The whole slot is a pointer/touch target and a keyboard-focusable
-* element that shows the detail tooltip; tapping a slot toggles a compact,
-* scrollable source detail panel below the chart.
+* element that shows the detail tooltip.
 */
 const METRICS = ["tokens", "cost"];
 const CHART_HEIGHT = 260;
@@ -2004,7 +2220,6 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
 	const [focusIndex, setFocusIndex] = (0, react.useState)(null);
-	const [pinnedIndex, setPinnedIndex] = (0, react.useState)(null);
 	const [rovingIndex, setRovingIndex] = (0, react.useState)(0);
 	const frameRef = (0, react.useRef)(null);
 	const slotRefs = (0, react.useRef)([]);
@@ -2034,7 +2249,6 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	(0, react.useEffect)(() => {
 		setHoverIndex(null);
 		setFocusIndex(null);
-		setPinnedIndex(null);
 		setRovingIndex(0);
 	}, [series, metric]);
 	const values = series.map((point) => metric === "tokens" ? point.totalTokens : point.costUsd);
@@ -2057,13 +2271,10 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	const lastPoint = series[series.length - 1];
 	const spanMs = series.length > 1 && firstPoint !== void 0 && lastPoint !== void 0 ? lastPoint.bucketMs - firstPoint.bucketMs : 0;
 	const xTicks = buildXTicks(series.length, plotWidth);
-	const validPinnedIndex = pinnedIndex !== null && series[pinnedIndex] !== void 0 ? pinnedIndex : null;
-	const activeIndex = validPinnedIndex ?? hoverIndex ?? focusIndex;
+	const activeIndex = hoverIndex ?? focusIndex;
 	const activePoint = activeIndex !== null ? series[activeIndex] : void 0;
 	const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : void 0;
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
-	const pinnedPoint = validPinnedIndex !== null ? series[validPinnedIndex] : void 0;
-	const pinnedBucket = validPinnedIndex !== null ? sourcePlan.buckets[validPinnedIndex] : void 0;
 	const frameHeight = actualWidth > 0 && width > 0 ? CHART_HEIGHT * (actualWidth / width) : CHART_HEIGHT;
 	const scale = width > 0 ? actualWidth / width : 1;
 	const activeBarLeft = activeIndex !== null ? barX(activeIndex) * scale : 0;
@@ -2080,7 +2291,10 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	})) : [];
 	const tooltipSourceCount = activeBucket?.hasSources === true ? activeBucket.groups.length : 0;
 	const tooltipSourceBudget = fitTooltipSources(tooltipSourceCount, sideTooltip.width, frameHeight, tooltipSourceRows);
-	const tooltipHeight = estimateTooltipHeight(tooltipSourceCount, sideTooltip.width, tooltipSourceBudget, tooltipSourceRows);
+	const tooltipHeight = estimateTooltipHeight(tooltipSourceCount, sideTooltip.width, {
+		visibleCount: tooltipSourceBudget.visibleCount,
+		hiddenCount: 0
+	}, tooltipSourceRows);
 	const tooltipTop = tooltipTopForBar({
 		barTop: activeBarTop,
 		cardHeight: tooltipHeight,
@@ -2092,42 +2306,16 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	const activate = (index) => {
 		setHoverIndex((previous) => previous === index ? previous : index);
 	};
-	const bucketHasSources = (index) => sourcePlan.buckets[index]?.hasSources === true;
-	const togglePin = (index) => {
-		if (!bucketHasSources(index)) {
-			if (pinnedIndex !== null) setPinnedIndex(null);
-			return;
-		}
-		if (pinnedIndex === index) {
-			setPinnedIndex(null);
-			setHoverIndex((previous) => previous === index ? null : previous);
-			return;
-		}
-		setPinnedIndex(index);
-		setRovingIndex(index);
-	};
 	const focusSlot = (index) => {
 		setHoverIndex(null);
 		setRovingIndex(index);
 		setFocusIndex(index);
-		if (pinnedIndex !== null) setPinnedIndex(bucketHasSources(index) ? index : null);
 		const node = slotRefs.current[index];
 		if (node !== null && node !== void 0) node.focus();
 	};
 	const handleSlotKeyDown = (event, index) => {
 		let next;
 		switch (event.key) {
-			case "Enter":
-			case " ":
-				event.preventDefault();
-				togglePin(index);
-				return;
-			case "Escape":
-				if (pinnedIndex !== null) {
-					event.preventDefault();
-					setPinnedIndex(null);
-				}
-				return;
 			case "ArrowRight":
 			case "ArrowDown":
 				next = Math.min(lastIndex, index + 1);
@@ -2194,9 +2382,9 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 					})]
 				}, entry.key))
 			}) : null]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-barChartContainer",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				ref: frameRef,
 				className: "dsh-ai-usage-barChartFrame",
 				children: !hasData ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -2313,9 +2501,6 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 							onPointerDown: () => {
 								activate(index);
 							},
-							onClick: () => {
-								togglePin(index);
-							},
 							onPointerLeave: () => {
 								setHoverIndex((previous) => previous === index ? null : previous);
 							},
@@ -2363,13 +2548,10 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 								children: formatCoverageCost(activePoint.costUsd, activeCoverage)
 							})]
 						}),
-						activeBucket.groups.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [tooltipSourceBudget.visibleCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						activeBucket.groups.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: tooltipSourceBudget.visibleCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 							className: "dsh-ai-usage-sourceList",
 							children: activeBucket.groups.slice(0, tooltipSourceBudget.visibleCount).map(renderGroupRow)
-						}) : null, tooltipSourceBudget.hiddenCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-							className: "dsh-ai-usage-tooltipMore",
-							children: t("chart.moreSources")
-						}) : null] }) : null
+						}) : null }) : null
 					] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "dsh-ai-usage-tooltipRow",
@@ -2415,36 +2597,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 						})
 					] })]
 				}) : null] })
-			}), validPinnedIndex !== null && pinnedPoint !== void 0 && pinnedBucket?.hasSources === true ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "dsh-ai-usage-sourceDetails",
-				role: "region",
-				"aria-label": t("chart.sourceDetails"),
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "dsh-ai-usage-sourceDetailsHead",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "dsh-ai-usage-sourceDetailsTitle",
-						children: `${t("chart.sourceDetails")} · ${formatPointLabel(pinnedPoint.bucketMs, granularity)}`
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-						type: "button",
-						className: "dsh-ai-usage-sourceClose",
-						"aria-label": t("chart.close"),
-						onClick: () => {
-							setPinnedIndex(null);
-						},
-						children: "×"
-					})]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "dsh-ai-usage-sourceDetailsList",
-					children: pinnedBucket.rows.map((row) => renderSourceRow({
-						rowKey: row.key,
-						colorSlot: row.colorSlot,
-						model: row.model,
-						provider: row.provider,
-						tokens: formatTokens(row.totalTokens),
-						cost: sourceCostLabel(row)
-					}))
-				})]
-			}) : null]
+			})
 		})]
 	});
 }
@@ -2501,6 +2654,7 @@ function UsagePage({ t, connection }) {
 	const [refreshing, setRefreshing] = (0, react.useState)(false);
 	const [state, dispatch] = (0, react.useReducer)(usageQueryReducer, void 0, createUsageQueryState);
 	const [reloadTick, setReloadTick] = (0, react.useState)(0);
+	const [pricingRefreshTick, setPricingRefreshTick] = (0, react.useState)(0);
 	const requestSeq = (0, react.useRef)(0);
 	const refreshInFlight = (0, react.useRef)(false);
 	const tzOffsetMinutes = -(/* @__PURE__ */ new Date()).getTimezoneOffset();
@@ -2575,6 +2729,7 @@ function UsagePage({ t, connection }) {
 		refreshInFlight.current = false;
 		setRefreshing(false);
 		setReloadTick((tick) => tick + 1);
+		setPricingRefreshTick((tick) => tick + 1);
 		if (pricingOk) setFeedback("refreshed");
 	};
 	(0, react.useEffect)(() => {
@@ -2686,17 +2841,31 @@ function UsagePage({ t, connection }) {
 							children: t("page.loading")
 						}) : null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "dsh-ai-usage-layout",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsageBarChart, {
-								series: visible.result.series,
-								granularity: visible.params.granularity ?? filter.granularity,
-								metric,
-								onMetricChange: setMetric,
-								costCoverage,
-								t
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
-								rows: visible.result.breakdown,
-								t
-							})]
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsageBarChart, {
+									series: visible.result.series,
+									granularity: visible.params.granularity ?? filter.granularity,
+									metric,
+									onMetricChange: setMetric,
+									costCoverage,
+									t
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
+									rows: visible.result.breakdown,
+									t
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										gridColumn: "1 / -1",
+										minWidth: 0
+									},
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PricingCatalogCard, {
+										t,
+										connection,
+										refreshTick: pricingRefreshTick
+									})
+								})
+							]
 						})
 					})
 				]
@@ -2712,7 +2881,7 @@ var en_default = {
 		"description": "Tracks token consumption and estimated API cost across providers and models, with hourly and daily trend charts and filters.",
 		"detail": "docs/DETAIL.md"
 	},
-	nav: { "title": "AI Usage" },
+	nav: { "title": "Usage" },
 	page: {
 		"title": "AI Usage",
 		"loading": "Loading usage data…",
@@ -2815,6 +2984,20 @@ var en_default = {
 			"noPrice": "No price",
 			"unmatched": "Unmatched"
 		}
+	},
+	pricing: {
+		"title": "Pricing catalog",
+		"model": "Model",
+		"input": "Input",
+		"output": "Output",
+		"cacheRead": "Cache read",
+		"cacheWrite": "Cache write",
+		"count": "models.dev · {shown} / {total}",
+		"filterPlaceholder": "Search model or provider…",
+		"clearFilter": "Clear search",
+		"empty": "No prices for models used so far.",
+		"noMatch": "No models or providers match this search.",
+		"loading": "Loading pricing catalog…"
 	}
 };
 
@@ -2825,7 +3008,7 @@ var zh_default = {
 		"description": "统计不同 Provider 与模型的 Token 消耗量及 API 预估费用，提供按小时/按天筛选与趋势图表。",
 		"detail": "docs/DETAIL.md"
 	},
-	nav: { "title": "AI 用量" },
+	nav: { "title": "用量" },
 	page: {
 		"title": "AI 用量",
 		"loading": "正在加载用量数据…",
@@ -2928,6 +3111,20 @@ var zh_default = {
 			"noPrice": "无价格",
 			"unmatched": "未匹配"
 		}
+	},
+	pricing: {
+		"title": "价格目录",
+		"model": "模型",
+		"input": "输入",
+		"output": "输出",
+		"cacheRead": "缓存读",
+		"cacheWrite": "缓存写",
+		"count": "models.dev · {shown} / {total}",
+		"filterPlaceholder": "检索模型 / Provider…",
+		"clearFilter": "清空检索",
+		"empty": "暂无已使用模型的价格。",
+		"noMatch": "没有匹配的模型或 Provider。",
+		"loading": "正在加载价格目录…"
 	}
 };
 
@@ -2958,7 +3155,7 @@ const dictionaries = {
 // src/client/chart-styles.ts
 /**
 * Scoped chart additions for source stacking, the compact legend, and the
-* expandable source detail panel. `styles.ts` concatenates `CHART_CSS` into
+* hover/focus tooltip. `styles.ts` concatenates `CHART_CSS` into
 * `USAGE_PAGE_CSS`; every rule keeps the `.dsh-ai-usage-*` prefix and uses a
 * restrained low-saturation palette so stacked sources stay distinguishable
 * without being glaring in either light or dark themes.
@@ -3152,87 +3349,6 @@ const CHART_CSS = `
   grid-row: 1;
 }
 
-.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceTokens,
-.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceCost {
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.dsh-ai-usage-tooltipMore {
-  margin-top: 4px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10.5px;
-  line-height: 15px;
-  overflow-wrap: anywhere;
-}
-
-.dsh-ai-usage-sourceDetails {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 0.5px solid var(--dsw-alias-border-l4);
-}
-
-.dsh-ai-usage-sourceDetailsHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.dsh-ai-usage-sourceDetailsTitle {
-  min-width: 0;
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-}
-
-.dsh-ai-usage-sourceClose {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font: inherit;
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-sourceClose:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-.dsh-ai-usage-sourceClose:active {
-  background: var(--dsw-alias-interactive-bg-active);
-}
-
-.dsh-ai-usage-sourceClose:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-
-.dsh-ai-usage-sourceDetailsList {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 210px;
-  padding-right: 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
 `;
 
 // src/client/styles.ts
@@ -3859,15 +3975,6 @@ const USAGE_PAGE_CSS = `
     grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
     align-items: stretch;
   }
-
-  .dsh-ai-usage-tablePanel {
-    height: 100%;
-    max-height: 420px;
-  }
-
-  .dsh-ai-usage-tableWrap {
-    max-height: none;
-  }
 }
 
 .dsh-ai-usage-loading {
@@ -3888,6 +3995,7 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-tablePanel {
   display: flex;
   flex-direction: column;
+  height: 380px;
   min-height: 0;
   overflow: hidden;
 }
@@ -3910,6 +4018,13 @@ const USAGE_PAGE_CSS = `
   gap: 8px 16px;
   min-height: 34px;
   padding: 8px 12px 4px;
+}
+
+.dsh-ai-usage-barChartPanel {
+  display: flex;
+  flex-direction: column;
+  height: 380px;
+  min-height: 0;
 }
 
 .dsh-ai-usage-barChartContainer {
@@ -4022,6 +4137,7 @@ const USAGE_PAGE_CSS = `
   display: flex;
   flex: none;
   align-items: center;
+  justify-content: flex-end;
   box-sizing: border-box;
   padding: 8px 10px;
   border-top: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
@@ -4112,7 +4228,6 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-tableWrap {
   flex: 1;
   min-height: 0;
-  max-height: 460px;
   overflow-x: auto;
   overflow-y: auto;
   scrollbar-width: thin;

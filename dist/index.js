@@ -5,6 +5,7 @@ const RPC_CHANNEL = "/ai-usage";
 const RPC_METHODS = {
 	usageQuery: "usage.query",
 	pricingRefresh: "pricing.refresh",
+	pricingList: "pricing.list",
 	indexerStatus: "indexer.status"
 };
 
@@ -6292,6 +6293,12 @@ const MODELS_DEV_API_URL = "https://models.dev/api.json";
 const DEFAULT_PRICING_TTL_MS = 864e5;
 /** Default network timeout for one catalog fetch. */
 const DEFAULT_FETCH_TIMEOUT_MS = 3e4;
+/** Default `pricing.list` page size. */
+const DEFAULT_PRICING_LIST_LIMIT = 100;
+/** Upper bound on `pricing.list` page size. */
+const MAX_PRICING_LIST_LIMIT = 500;
+/** Window for the full `pricing.list` search and the empty-ledger fallback. */
+const RECENT_MODEL_WINDOW_MS = 31536e6;
 function isRecord$1(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -6352,6 +6359,10 @@ function parseModelsDevPayload(raw) {
 			if (family !== void 0) entry.family = family;
 			const canonicalModelId = optionalString(modelRaw.canonical_model_id);
 			if (canonicalModelId !== void 0) entry.canonicalModelId = canonicalModelId;
+			const releaseDate = optionalString(modelRaw.release_date);
+			if (releaseDate !== void 0) entry.releaseDate = releaseDate;
+			const lastUpdated = optionalString(modelRaw.last_updated);
+			if (lastUpdated !== void 0) entry.lastUpdated = lastUpdated;
 			const cost = parseCost(modelRaw.cost);
 			if (cost !== void 0) entry.cost = cost;
 			entries.push(entry);
@@ -6560,6 +6571,100 @@ function abortError() {
 	const error = /* @__PURE__ */ new Error("pricing refresh aborted");
 	error.name = "AbortError";
 	return error;
+}
+function parseDateMs(value) {
+	if (value === void 0) return void 0;
+	const parsed = Date.parse(value);
+	return Number.isFinite(parsed) ? parsed : void 0;
+}
+/** Newest known timestamp of an entry (`last_updated` or `release_date`). */
+function modelTimestampMs(entry) {
+	const release = parseDateMs(entry.releaseDate);
+	const updated = parseDateMs(entry.lastUpdated);
+	if (release === void 0) return updated;
+	if (updated === void 0) return release;
+	return Math.max(release, updated);
+}
+function clampListLimit(limit) {
+	if (limit === void 0 || !Number.isFinite(limit)) return 100;
+	return Math.min(500, Math.max(1, Math.trunc(limit)));
+}
+function compareCatalogItems(left, right) {
+	if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
+	if (left.model !== right.model) return left.model < right.model ? -1 : 1;
+	return 0;
+}
+function toCatalogItem(entry) {
+	const cost = entry.cost;
+	return {
+		provider: entry.providerId,
+		model: entry.modelId,
+		input: cost?.input ?? null,
+		output: cost?.output ?? null,
+		cacheRead: cost?.cacheRead ?? null,
+		cacheWrite: cost?.cacheWrite ?? null
+	};
+}
+/**
+* Query the trimmed pricing catalog for the `pricing.list` RPC.
+*
+* With a non-empty query, entries are searched across the full recent catalog:
+* models with a `release_date` / `last_updated` within the last 365 days.
+* Legacy caches without any date metadata are searched unfiltered so an old
+* cache stays usable until the next refresh.
+*
+* With an empty query and ledger usage, only catalog entries matched by the
+* ledger's `(provider, model)` pairs are returned. With an empty query and an
+* empty ledger, the recent catalog itself is returned (first `limit` entries).
+* @param entries - current catalog entries.
+* @param updatedAt - catalog fetch timestamp, or null when uncached.
+* @param params - optional case-insensitive query and page size.
+* @param options - clock and ledger usage.
+* @returns sorted, filtered, and truncated catalog items plus counts.
+*/
+function queryPricingList(entries, updatedAt, params = {}, options = {}) {
+	const now = options.now ?? Date.now();
+	const usedModels = options.usedModels ?? [];
+	const needle = (params.query ?? "").trim().toLowerCase();
+	const limit = clampListLimit(params.limit);
+	const cutoff = now - RECENT_MODEL_WINDOW_MS;
+	const hasAnyDates = entries.some((entry) => modelTimestampMs(entry) !== void 0);
+	const isRecent = (entry) => {
+		if (!hasAnyDates) return true;
+		const timestamp = modelTimestampMs(entry);
+		return timestamp === void 0 || timestamp >= cutoff;
+	};
+	const matchesQuery = (entry) => {
+		if (needle === "") return true;
+		const provider = entry.providerId;
+		const model = entry.modelId;
+		const haystack = `${provider}/${model}`.toLowerCase();
+		const providerMatches = provider.toLowerCase().includes(needle);
+		const modelMatches = model.toLowerCase().includes(needle);
+		return providerMatches || modelMatches || haystack.includes(needle);
+	};
+	const matched = [];
+	if (needle !== "") {
+		for (const entry of entries) if (isRecent(entry) && matchesQuery(entry)) matched.push(toCatalogItem(entry));
+	} else if (usedModels.length > 0) {
+		const matcher = new ModelMatcher(entries);
+		const seen = /* @__PURE__ */ new Set();
+		for (const used of usedModels) {
+			const entry = matcher.match(used.provider, used.model).entry;
+			if (entry === void 0) continue;
+			const key = `${entry.providerId}\u0000${entry.modelId}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			matched.push(toCatalogItem(entry));
+		}
+	} else for (const entry of entries) if (isRecent(entry)) matched.push(toCatalogItem(entry));
+	matched.sort(compareCatalogItems);
+	return {
+		updatedAt,
+		total: entries.length,
+		matched: matched.length,
+		items: matched.slice(0, limit)
+	};
 }
 
 // src/host/calculator.ts
@@ -7042,6 +7147,36 @@ function parseUsageQueryParams(payload) {
 		...filterFields
 	};
 }
+/**
+* Validate and normalize one `pricing.list` RPC payload.
+* Exported for host unit tests.
+*/
+function parsePricingListParams(payload) {
+	if (payload === void 0 || payload === null) return {};
+	if (!isRecord(payload)) throw new Error("pricing.list expects an object payload");
+	const { query, limit } = payload;
+	if (query !== void 0 && typeof query !== "string") throw new Error("pricing.list query must be a string");
+	if (limit !== void 0 && (typeof limit !== "number" || !Number.isFinite(limit))) throw new Error("pricing.list limit must be a finite number");
+	return {
+		...query === void 0 ? {} : { query },
+		...limit === void 0 ? {} : { limit }
+	};
+}
+/** Distinct `(provider, model)` pairs recorded in the ledger, preserving order. */
+function collectUsedModels(buckets) {
+	const seen = /* @__PURE__ */ new Set();
+	const used = [];
+	for (const bucket of buckets) {
+		const key = `${bucket.provider}\u0000${bucket.model}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		used.push({
+			provider: bucket.provider,
+			model: bucket.model
+		});
+	}
+	return used;
+}
 function failure(code, message) {
 	return {
 		ok: false,
@@ -7213,6 +7348,15 @@ async function apply(ctx, _config = {}) {
 						value: await refreshCatalog(force)
 					};
 				}
+				case RPC_METHODS.pricingList: {
+					const params = parsePricingListParams(payload);
+					const meta = catalog.getMeta();
+					const usedModels = collectUsedModels(activeLedger.listBuckets());
+					return {
+						ok: true,
+						value: queryPricingList(catalog.getEntries(), meta.fetchedAt, params, { usedModels })
+					};
+				}
 				case RPC_METHODS.indexerStatus: return {
 					ok: true,
 					value: activeIndexer.status
@@ -7237,4 +7381,4 @@ async function apply(ctx, _config = {}) {
 	timer.unref?.();
 }
 
-export { Config, apply, inject, name, parseUsageQueryParams };
+export { Config, apply, inject, name, parsePricingListParams, parseUsageQueryParams };

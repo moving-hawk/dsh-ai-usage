@@ -10,6 +10,8 @@ import {
   RPC_CHANNEL,
   RPC_METHODS,
   type IndexerStatus,
+  type PricingListParams,
+  type PricingListResult,
   type PricingRefreshResult,
   type UsageQueryInput,
   type UsageQueryResult,
@@ -76,6 +78,36 @@ export function queryUsage(ctx: RpcContext, params: UsageQueryInput, signal?: Ab
  */
 export function refreshPricing(ctx: RpcContext, force = false, signal?: AbortSignal): Promise<PricingRefreshResult> {
   return invoke<PricingRefreshResult>(ctx, RPC_METHODS.pricingRefresh, { force }, signal)
+}
+
+/** Empty catalog result used when the Host does not expose `pricing.list`. */
+export function emptyPricingListResult(): PricingListResult {
+  return { updatedAt: null, total: 0, matched: 0, items: [] }
+}
+
+/**
+ * List models.dev catalog models and their unit prices.
+ *
+ * Older Hosts reject the unknown `pricing.list` method. The pricing card is a
+ * secondary view, so those failures degrade to an empty catalog instead of
+ * surfacing an error that would disrupt the usage dashboard.
+ * @param ctx - client context carrying its connection service.
+ * @param params - optional keyword and result limit.
+ * @param signal - optional cancellation for superseded search requests.
+ * @returns matching catalog items, or an empty result for an unsupported Host.
+ */
+export async function listPricing(
+  ctx: RpcContext,
+  params: PricingListParams = {},
+  signal?: AbortSignal,
+): Promise<PricingListResult> {
+  try {
+    return await invoke<PricingListResult>(ctx, RPC_METHODS.pricingList, params, signal)
+  } catch (cause: unknown) {
+    // Aborting a superseded request is normal control flow for the search box.
+    if (signal?.aborted) throw cause
+    return emptyPricingListResult()
+  }
 }
 
 /**

@@ -74,6 +74,10 @@ export interface PricingModelEntry {
   family?: string
   /** Canonical cross-provider model id, e.g. `deepseek/deepseek-chat`. */
   canonicalModelId?: string
+  /** models.dev `release_date` as provided (usually `YYYY-MM-DD`). */
+  releaseDate?: string
+  /** models.dev `last_updated` as provided (usually `YYYY-MM-DD`). */
+  lastUpdated?: string
   /** `undefined` means unknown price; `cost.input === 0` is an explicit zero price. */
   cost?: ModelCost
 }
@@ -259,6 +263,33 @@ export interface PricingRefreshResult {
   fromCache: boolean
 }
 
+/** Parameters of the `pricing.list` RPC. */
+export interface PricingListParams {
+  query?: string
+  limit?: number
+}
+
+/** One model in the `pricing.list` catalog view (prices in USD per 1M tokens). */
+export interface PricingCatalogItem {
+  provider: string
+  model: string
+  input: number | null
+  output: number | null
+  cacheRead: number | null
+  cacheWrite: number | null
+}
+
+/** Result of `pricing.list`. */
+export interface PricingListResult {
+  /** Epoch milliseconds of the last successful catalog fetch, or null when none is cached. */
+  updatedAt: number | null
+  /** Total number of models in the cached pricing catalog before filtering. */
+  total: number
+  /** Number of models matching the active filter (query, ledger usage, or recent window). */
+  matched: number
+  items: PricingCatalogItem[]
+}
+
 /** Result of `indexer.status`. */
 export interface IndexerStatus {
   ready: boolean
@@ -274,6 +305,7 @@ export const RPC_CHANNEL = '/ai-usage' as const
 export const RPC_METHODS = {
   usageQuery: 'usage.query',
   pricingRefresh: 'pricing.refresh',
+  pricingList: 'pricing.list',
   indexerStatus: 'indexer.status',
 } as const
 

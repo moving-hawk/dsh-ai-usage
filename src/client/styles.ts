@@ -626,15 +626,6 @@ export const USAGE_PAGE_CSS = `
     grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
     align-items: stretch;
   }
-
-  .dsh-ai-usage-tablePanel {
-    height: 100%;
-    max-height: 420px;
-  }
-
-  .dsh-ai-usage-tableWrap {
-    max-height: none;
-  }
 }
 
 .dsh-ai-usage-loading {
@@ -655,6 +646,7 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-tablePanel {
   display: flex;
   flex-direction: column;
+  height: 380px;
   min-height: 0;
   overflow: hidden;
 }
@@ -677,6 +669,13 @@ export const USAGE_PAGE_CSS = `
   gap: 8px 16px;
   min-height: 34px;
   padding: 8px 12px 4px;
+}
+
+.dsh-ai-usage-barChartPanel {
+  display: flex;
+  flex-direction: column;
+  height: 380px;
+  min-height: 0;
 }
 
 .dsh-ai-usage-barChartContainer {
@@ -789,6 +788,7 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   flex: none;
   align-items: center;
+  justify-content: flex-end;
   box-sizing: border-box;
   padding: 8px 10px;
   border-top: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
@@ -879,7 +879,6 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-tableWrap {
   flex: 1;
   min-height: 0;
-  max-height: 460px;
   overflow-x: auto;
   overflow-y: auto;
   scrollbar-width: thin;

@@ -23,11 +23,8 @@ const MESSAGES: Record<string, string> = {
   'chart.cost': 'Cost',
   'chart.other': 'Other',
   'chart.sources': 'Sources',
-  'chart.sourceDetails': 'Source details',
-  'chart.close': 'Close',
   'chart.totalTokens': 'Total tokens',
   'chart.tooltipCost': 'Cost',
-  'chart.moreSources': 'Click to see all',
   'summary.input': 'Input',
   'summary.output': 'Output',
   'summary.cacheRead': 'Cache read',
@@ -443,7 +440,7 @@ test('stacked cost bars skip zero and unknown quotes and never inflate tiny segm
   assert.doesNotMatch(text, /Known prices only/)
 })
 
-test('hover, focus, and keyboard expose bucket sources; tapping opens the full scrollable list including other members and tapping again closes it', () => {
+test('hover and keyboard focus expose bucket sources in the tooltip without pinning a detail panel', () => {
   const point = makeSourcePoint(0, [
     makeSource('pa', 'vendor/model-a', 1_000, 1),
     makeSource('pb', 'vendor/model-b', 500, 5),
@@ -471,54 +468,27 @@ test('hover, focus, and keyboard expose bucket sources; tapping opens the full s
   assert.doesNotMatch(tooltipText, /vendor\/model-f/)
   assert.doesNotMatch(tooltipText, /Known prices only/)
   const more = byClass(tooltip, 'dsh-ai-usage-tooltipMore')[0]
-  assert.ok(more)
-  assert.equal(collectText(more), 'Click to see all')
+  assert.equal(more, undefined, 'overflowing sources no longer show a click-through hint')
 
-  // Tap/click pins the bucket and opens every raw source below the chart, sorted by cost.
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onClick()
-  tree = render()
-  const details = byClass(tree, 'dsh-ai-usage-sourceDetails')[0]
-  assert.ok(details)
-  assert.equal(details.props.role, 'region')
-  assert.equal(details.props['aria-label'], 'Source details')
-  assert.equal(byClass(details, 'dsh-ai-usage-sourceDetailsList').length, 1)
-  assert.equal(byClass(details, 'dsh-ai-usage-sourceRow').length, 6)
-  assert.deepEqual(modelTexts(details), [
-    'vendor/model-b',
-    'vendor/model-a',
-    'vendor/model-c',
-    'vendor/model-e',
-    'vendor/model-f',
-    'vendor/model-d',
-  ])
-  const detailText = collectText(details)
-  assert.match(detailText, /vendor\/model-f/)
-  assert.match(detailText, /pf/)
-  assert.match(detailText, /—/)
-
-  // Tapping the same slot again closes the panel.
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onClick()
+  // Tapping/clicking no longer pins the bucket or opens a detail panel below the chart.
+  const clickedSlot = byClass(tree, 'dsh-ai-usage-barSlot')[0]!
+  assert.equal(clickedSlot.props.onClick, undefined)
   tree = render()
   assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  assert.equal(collectText(tree).includes('Source details'), false)
 
-  // Keyboard focus shows the tooltip; Enter toggles the pinned panel; Escape closes it.
+  // Keyboard focus shows the tooltip; Enter, Space, and Escape do nothing.
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
   tree = render()
   assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
   let prevented = 0
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: 'Enter', preventDefault() { prevented += 1 } })
-  tree = render()
-  assert.equal(prevented, 1)
-  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
-  tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: ' ', preventDefault() {} })
-  tree = render()
-  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onKeyDown({ key: 'Escape', preventDefault() {} })
   tree = render()
+  assert.equal(prevented, 0)
   assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
 })
 
 test('legend and tooltip source order follow the active metric while the source color stays keyed to the source', () => {
@@ -633,7 +603,7 @@ test('new-source tooltips use the current bucket coverage; only legacy points fa
   assert.equal(collectText(costRow), 'Cost$0.00')
 })
 
-test('empty buckets and legacy points cannot be pinned, and keyboard movement off a source bucket closes the panel', () => {
+test('tap and Enter/Space never open a pinned panel, and keyboard movement still moves the roving tabindex', () => {
   const sourcePoint = makeSourcePoint(0, [makeSource('pa', 'm-a', 10, 1)])
   const emptyPoint = { ...makePoint(1, 0, 0), sources: [] }
   const legacyPoint = makePoint(2, 100, 1)
@@ -641,47 +611,32 @@ test('empty buckets and legacy points cannot be pinned, and keyboard movement of
   const slots = (tree: unknown): JsxElement[] => byClass(tree, 'dsh-ai-usage-barSlot')
 
   let tree = render()
-  slots(tree)[2]!.props.onClick()
-  tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  for (const slot of slots(tree)) assert.equal(slot.props.onClick, undefined)
 
-  slots(tree)[1]!.props.onFocus()
-  tree = render()
-  slots(tree)[1]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
-  tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  // Tapping or Enter/Space on any slot (source, empty, legacy) never pins a panel.
+  for (const index of [0, 1, 2]) {
+    slots(tree)[index]!.props.onFocus()
+    tree = render()
+    for (const key of ['Enter', ' ']) {
+      let prevented = 0
+      slots(tree)[index]!.props.onKeyDown({ key, preventDefault() { prevented += 1 } })
+      assert.equal(prevented, 0)
+    }
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  }
 
-  slots(tree)[2]!.props.onFocus()
-  tree = render()
-  slots(tree)[2]!.props.onKeyDown({ key: ' ', preventDefault() {} })
-  tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
-
-  // Pin the source bucket from the keyboard, then move to the empty neighbor.
+  // Arrow keys still move the single roving tabindex and update the tooltip.
   slots(tree)[0]!.props.onFocus()
   tree = render()
-  slots(tree)[0]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
-  tree = render()
-  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
   slots(tree)[0]!.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
   tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
   assert.equal(slots(tree)[1]!.props.tabIndex, 0)
-
-  // Enter on the empty bucket must not reopen/pin it.
-  slots(tree)[1]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
-  tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
-
-  // Move back, pin again, then click an empty slot to close the panel.
+  assert.equal(slots(tree)[0]!.props.tabIndex, -1)
+  assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
   slots(tree)[1]!.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} })
   tree = render()
-  slots(tree)[0]!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
-  tree = render()
-  assert.ok(byClass(tree, 'dsh-ai-usage-sourceDetails')[0])
-  slots(tree)[1]!.props.onClick()
-  tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  assert.equal(slots(tree)[0]!.props.tabIndex, 0)
 })
 
 test('tooltip source rows show swatch + model/provider on the left and right-aligned tokens/cost without repeated labels', () => {
@@ -727,7 +682,7 @@ test('tooltip source rows show swatch + model/provider on the left and right-ali
   assert.doesNotMatch(tooltipText, /…/)
 })
 
-test('over-budget tooltip shows zero source rows but keeps the click-through hint and full detail list', () => {
+test('over-budget tooltip hides overflowing source rows without a click-through hint or detail panel', () => {
   const longModel = 'm'.repeat(400)
   const point = makeSourcePoint(0, [makeSource('openrouter', longModel, 100, 1)])
   const { render } = setup([point])
@@ -737,20 +692,16 @@ test('over-budget tooltip shows zero source rows but keeps the click-through hin
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 0)
   assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceList').length, 0)
-  const hint = byClass(tooltip, 'dsh-ai-usage-tooltipMore')[0]
-  assert.ok(hint)
-  assert.equal(collectText(hint), 'Click to see all')
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-tooltipMore').length, 0)
+  assert.equal(collectText(tooltip).includes(longModel), false)
 
-  // Clicking still opens the full list with the complete long model name.
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onClick()
+  // No detail panel renders a source row for the overflowing model.
   tree = render()
-  const details = byClass(tree, 'dsh-ai-usage-sourceDetails')[0]
-  assert.ok(details)
-  assert.equal(byClass(details, 'dsh-ai-usage-sourceRow').length, 1)
-  assert.equal(collectText(byClass(details, 'dsh-ai-usage-sourceModel')[0]!), longModel)
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-sourceModel').length, 0)
 })
 
-test('tooltip edges are clamped to the chart width and long source content hides with a click-through hint instead of scrolling', () => {
+test('tooltip edges are clamped to the chart width and long source content hides instead of scrolling', () => {
   const series = Array.from({ length: 10 }, (_, index) => makeSourcePoint(index, [
     makeSource('pa', 'vendor/model-a', 10 + index, 1),
   ]))
@@ -780,8 +731,8 @@ test('tooltip edges are clamped to the chart width and long source content hides
   assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
   const autoScrollRules = CHART_CSS.match(/overflow-y\s*:\s*auto/g) ?? []
-  assert.equal(autoScrollRules.length, 1)
-  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceDetailsList\s*\{[^}]*overflow-y:\s*auto/)
+  assert.equal(autoScrollRules.length, 0)
+  assert.doesNotMatch(CHART_CSS, /sourceDetails|tooltipMore|sourceClose/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*box-sizing:\s*border-box/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*min-width:\s*0/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*max-height:\s*calc\(100% - 44px\)/)

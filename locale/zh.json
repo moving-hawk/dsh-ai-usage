@@ -5,7 +5,7 @@
     "detail": "docs/DETAIL.md"
   },
   "nav": {
-    "title": "AI 用量"
+    "title": "用量"
   },
   "page": {
     "title": "AI 用量",
@@ -109,5 +109,19 @@
       "noPrice": "无价格",
       "unmatched": "未匹配"
     }
+  },
+  "pricing": {
+    "title": "价格目录",
+    "model": "模型",
+    "input": "输入",
+    "output": "输出",
+    "cacheRead": "缓存读",
+    "cacheWrite": "缓存写",
+    "count": "models.dev · {shown} / {total}",
+    "filterPlaceholder": "检索模型 / Provider…",
+    "clearFilter": "清空检索",
+    "empty": "暂无已使用模型的价格。",
+    "noMatch": "没有匹配的模型或 Provider。",
+    "loading": "正在加载价格目录…"
   }
 }

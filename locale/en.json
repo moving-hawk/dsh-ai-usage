@@ -5,7 +5,7 @@
     "detail": "docs/DETAIL.md"
   },
   "nav": {
-    "title": "AI Usage"
+    "title": "Usage"
   },
   "page": {
     "title": "AI Usage",
@@ -109,5 +109,19 @@
       "noPrice": "No price",
       "unmatched": "Unmatched"
     }
+  },
+  "pricing": {
+    "title": "Pricing catalog",
+    "model": "Model",
+    "input": "Input",
+    "output": "Output",
+    "cacheRead": "Cache read",
+    "cacheWrite": "Cache write",
+    "count": "models.dev · {shown} / {total}",
+    "filterPlaceholder": "Search model or provider…",
+    "clearFilter": "Clear search",
+    "empty": "No prices for models used so far.",
+    "noMatch": "No models or providers match this search.",
+    "loading": "Loading pricing catalog…"
   }
 }

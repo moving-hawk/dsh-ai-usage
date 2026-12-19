@@ -1,6 +1,6 @@
 /**
  * Scoped chart additions for source stacking, the compact legend, and the
- * expandable source detail panel. `styles.ts` concatenates `CHART_CSS` into
+ * hover/focus tooltip. `styles.ts` concatenates `CHART_CSS` into
  * `USAGE_PAGE_CSS`; every rule keeps the `.dsh-ai-usage-*` prefix and uses a
  * restrained low-saturation palette so stacked sources stay distinguishable
  * without being glaring in either light or dark themes.
@@ -198,85 +198,4 @@ export const CHART_CSS = `
   grid-row: 1;
 }
 
-.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceTokens,
-.dsh-ai-usage-sourceDetails .dsh-ai-usage-sourceCost {
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.dsh-ai-usage-tooltipMore {
-  margin-top: 4px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10.5px;
-  line-height: 15px;
-  overflow-wrap: anywhere;
-}
-
-.dsh-ai-usage-sourceDetails {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 0.5px solid var(--dsw-alias-border-l4);
-}
-
-.dsh-ai-usage-sourceDetailsHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.dsh-ai-usage-sourceDetailsTitle {
-  min-width: 0;
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-}
-
-.dsh-ai-usage-sourceClose {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font: inherit;
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-sourceClose:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-.dsh-ai-usage-sourceClose:active {
-  background: var(--dsw-alias-interactive-bg-active);
-}
-
-.dsh-ai-usage-sourceClose:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-
-.dsh-ai-usage-sourceDetailsList {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 210px;
-  padding-right: 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
 `

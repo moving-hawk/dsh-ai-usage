@@ -4,8 +4,7 @@
  * the bar is stacked by the raw provider/model combination (top four sources
  * range-wide plus a folded "other" group); without `sources` the legacy single
  * bar is kept. The whole slot is a pointer/touch target and a keyboard-focusable
- * element that shows the detail tooltip; tapping a slot toggles a compact,
- * scrollable source detail panel below the chart.
+ * element that shows the detail tooltip.
  */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { UsageGranularity, UsageSeriesPoint } from '../../shared/types.ts'
@@ -117,7 +116,6 @@ export function UsageBarChart({
   const [actualWidth, setActualWidth] = useState(DEFAULT_CHART_WIDTH)
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
-  const [pinnedIndex, setPinnedIndex] = useState<number | null>(null)
   const [rovingIndex, setRovingIndex] = useState(0)
   const frameRef = useRef<HTMLDivElement>(null)
   const slotRefs = useRef<Array<SVGRectElement | null>>([])
@@ -145,7 +143,6 @@ export function UsageBarChart({
   useEffect(() => {
     setHoverIndex(null)
     setFocusIndex(null)
-    setPinnedIndex(null)
     setRovingIndex(0)
   }, [series, metric])
 
@@ -171,13 +168,10 @@ export function UsageBarChart({
     ? lastPoint.bucketMs - firstPoint.bucketMs
     : 0
   const xTicks = buildXTicks(series.length, plotWidth)
-  const validPinnedIndex = pinnedIndex !== null && series[pinnedIndex] !== undefined ? pinnedIndex : null
-  const activeIndex = validPinnedIndex ?? hoverIndex ?? focusIndex
+  const activeIndex = hoverIndex ?? focusIndex
   const activePoint = activeIndex !== null ? series[activeIndex] : undefined
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
-  const pinnedPoint = validPinnedIndex !== null ? series[validPinnedIndex] : undefined
-  const pinnedBucket = validPinnedIndex !== null ? sourcePlan.buckets[validPinnedIndex] : undefined
   const frameHeight = actualWidth > 0 && width > 0
     ? CHART_HEIGHT * (actualWidth / width)
     : CHART_HEIGHT
@@ -208,7 +202,7 @@ export function UsageBarChart({
   const tooltipHeight = estimateTooltipHeight(
     tooltipSourceCount,
     sideTooltip.width,
-    tooltipSourceBudget,
+    { visibleCount: tooltipSourceBudget.visibleCount, hiddenCount: 0 },
     tooltipSourceRows,
   )
   const tooltipTop = tooltipTopForBar({
@@ -228,34 +222,12 @@ export function UsageBarChart({
     setHoverIndex(previous => previous === index ? previous : index)
   }
 
-  const bucketHasSources = (index: number): boolean => sourcePlan.buckets[index]?.hasSources === true
-
-  const togglePin = (index: number): void => {
-    if (!bucketHasSources(index)) {
-      // Empty buckets and legacy points without sources cannot be pinned;
-      // closing an existing pin keeps the panel from getting stuck open.
-      if (pinnedIndex !== null) setPinnedIndex(null)
-      return
-    }
-    if (pinnedIndex === index) {
-      setPinnedIndex(null)
-      setHoverIndex(previous => previous === index ? null : previous)
-      return
-    }
-    setPinnedIndex(index)
-    setRovingIndex(index)
-  }
-
   const focusSlot = (index: number): void => {
     // Keyboard navigation must not keep a stale pointer hover active: focus
     // highlight, tooltip, and aria-describedby all follow the same slot.
     setHoverIndex(null)
     setRovingIndex(index)
     setFocusIndex(index)
-    // A pinned detail panel follows keyboard navigation rather than staying on
-    // a bucket the user has moved away from, but never pins a bucket that has
-    // no sources (moving onto one closes the panel).
-    if (pinnedIndex !== null) setPinnedIndex(bucketHasSources(index) ? index : null)
     const node = slotRefs.current[index]
     if (node !== null && node !== undefined) node.focus()
   }
@@ -263,17 +235,6 @@ export function UsageBarChart({
   const handleSlotKeyDown = (event: ReactKeyboardEvent<SVGRectElement>, index: number): void => {
     let next: number
     switch (event.key) {
-      case 'Enter':
-      case ' ':
-        event.preventDefault()
-        togglePin(index)
-        return
-      case 'Escape':
-        if (pinnedIndex !== null) {
-          event.preventDefault()
-          setPinnedIndex(null)
-        }
-        return
       case 'ArrowRight':
       case 'ArrowDown':
         next = Math.min(lastIndex, index + 1)
@@ -473,7 +434,6 @@ export function UsageBarChart({
                           onPointerEnter={() => { activate(index) }}
                           onPointerMove={() => { activate(index) }}
                           onPointerDown={() => { activate(index) }}
-                          onClick={() => { togglePin(index) }}
                           onPointerLeave={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onPointerCancel={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onFocus={() => {
@@ -530,13 +490,6 @@ export function UsageBarChart({
                                                 </div>
                                               )
                                             : null}
-                                          {tooltipSourceBudget.hiddenCount > 0
-                                            ? (
-                                                <div className="dsh-ai-usage-tooltipMore">
-                                                  {t('chart.moreSources')}
-                                                </div>
-                                              )
-                                            : null}
                                         </>
                                       )
                                     : null}
@@ -577,42 +530,7 @@ export function UsageBarChart({
                     : null}
                 </>
               )}
-        </div>
-        {validPinnedIndex !== null
-          && pinnedPoint !== undefined
-          && pinnedBucket?.hasSources === true
-          ? (
-              <div
-                className="dsh-ai-usage-sourceDetails"
-                role="region"
-                aria-label={t('chart.sourceDetails')}
-              >
-                <div className="dsh-ai-usage-sourceDetailsHead">
-                  <p className="dsh-ai-usage-sourceDetailsTitle">
-                    {`${t('chart.sourceDetails')} · ${formatPointLabel(pinnedPoint.bucketMs, granularity)}`}
-                  </p>
-                  <button
-                    type="button"
-                    className="dsh-ai-usage-sourceClose"
-                    aria-label={t('chart.close')}
-                    onClick={() => { setPinnedIndex(null) }}
-                  >
-                    ×
-                  </button>
-                </div>
-                <div className="dsh-ai-usage-sourceDetailsList">
-                  {pinnedBucket.rows.map(row => renderSourceRow({
-                    rowKey: row.key,
-                    colorSlot: row.colorSlot,
-                    model: row.model,
-                    provider: row.provider,
-                    tokens: formatTokens(row.totalTokens),
-                    cost: sourceCostLabel(row),
-                  }))}
-                </div>
-              </div>
-            )
-          : null}
+          </div>
       </div>
     </section>
   )

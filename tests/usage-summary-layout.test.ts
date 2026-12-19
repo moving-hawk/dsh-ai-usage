@@ -379,7 +379,12 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.doesNotMatch(tooltipBlock, /transform:\s*translateX/)
 })
 
-test('dual-column layout stretches equal-height panels and the breakdown card clips its rounded content', () => {
+test('chart and breakdown cards share one fixed height in single and dual columns and clip rounded content', () => {
+  const ruleBlock = (selector: string): string => {
+    const start = USAGE_PAGE_CSS.indexOf(`${selector} {`)
+    assert.ok(start >= 0, `${selector} rule exists`)
+    return USAGE_PAGE_CSS.slice(start, USAGE_PAGE_CSS.indexOf('}', start) + 1)
+  }
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-layout\s*\{[^}]*align-items:\s*stretch/)
   const containerStart = USAGE_PAGE_CSS.indexOf('@container (min-width: 1080px)')
   assert.ok(containerStart >= 0, 'dual-column container query exists')
@@ -390,22 +395,26 @@ test('dual-column layout stretches equal-height panels and the breakdown card cl
     /\.dsh-ai-usage-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*54fr\)\s*minmax\(0,\s*46fr\)/,
   )
   assert.match(containerBlock, /\.dsh-ai-usage-layout\s*\{[^}]*align-items:\s*stretch/)
-  assert.match(containerBlock, /\.dsh-ai-usage-tablePanel\s*\{[^}]*height:\s*100%/)
-  assert.match(containerBlock, /\.dsh-ai-usage-tablePanel\s*\{[^}]*max-height:\s*420px/)
-  assert.match(containerBlock, /\.dsh-ai-usage-tableWrap\s*\{[^}]*max-height:\s*none/)
+  assert.doesNotMatch(containerBlock, /\.dsh-ai-usage-tablePanel/)
+  assert.doesNotMatch(containerBlock, /\.dsh-ai-usage-tableWrap/)
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*overflow:\s*hidden/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-xl,\s*20px\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*display:\s*flex/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*flex-direction:\s*column/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*height:\s*380px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*min-height:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*overflow:\s*hidden/)
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tablePanel'), /max-height:/)
+  // The chart card shares the same fixed 380px height as the breakdown card.
+  assert.match(ruleBlock('.dsh-ai-usage-barChartPanel'), /(?:^|[^-])height:\s*380px/)
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-barChartPanel'), /min-height:\s*380px/)
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*flex:\s*1;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*min-height:\s*0;/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*max-height:\s*460px;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-x:\s*auto;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-y:\s*auto;/)
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tableWrap'), /max-height:/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*scrollbar-width:\s*thin;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*color-mix\(/)
@@ -421,6 +430,8 @@ test('dual-column layout stretches equal-height panels and the breakdown card cl
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*transform:\s*translateY\(-50%\);/)
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*align-items:\s*center/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*justify-content:\s*flex-end/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*padding:\s*8px 10px/)
   assert.match(
     USAGE_PAGE_CSS,
@@ -429,6 +440,9 @@ test('dual-column layout stretches equal-height panels and the breakdown card cl
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*border-bottom:\s*none/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchField\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l3\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchField\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
+  assert.match(ruleBlock('.dsh-ai-usage-tableSearchField'), /flex:\s*1;/)
+  assert.match(ruleBlock('.dsh-ai-usage-tableSearchField'), /min-width:\s*0;/)
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tableSearchField'), /width:\s*min\(260px/)
   assert.match(
     USAGE_PAGE_CSS,
     /\.dsh-ai-usage-tableSearchField:focus-within\s*\{[^}]*border-color:\s*var\(--dsw-alias-state-business-primary\)/,

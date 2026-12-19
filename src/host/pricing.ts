@@ -3,13 +3,46 @@
  * durable cache persistence through a caller-supplied store.
  */
 
-import type { ModelCost, PricingCatalogCache, PricingModelEntry, PricingRefreshResult, UsagePricingMeta } from '../shared/types.ts'
+import type {
+  ModelCost,
+  PricingCatalogCache,
+  PricingCatalogItem,
+  PricingListParams,
+  PricingListResult,
+  PricingModelEntry,
+  PricingRefreshResult,
+  UsagePricingMeta,
+} from '../shared/types.ts'
+import { ModelMatcher } from './matcher.ts'
 
 export const MODELS_DEV_API_URL = 'https://models.dev/api.json'
 /** Default cache freshness window (24 hours). */
 export const DEFAULT_PRICING_TTL_MS = 24 * 60 * 60 * 1000
 /** Default network timeout for one catalog fetch. */
 export const DEFAULT_FETCH_TIMEOUT_MS = 30_000
+/** Default `pricing.list` page size. */
+export const DEFAULT_PRICING_LIST_LIMIT = 100
+/** Upper bound on `pricing.list` page size. */
+export const MAX_PRICING_LIST_LIMIT = 500
+/** Window for the full `pricing.list` search and the empty-ledger fallback. */
+export const RECENT_MODEL_WINDOW_MS = 365 * 24 * 60 * 60 * 1000
+
+/** One `(provider, model)` pair recorded in the local ledger. */
+export interface PricingUsedModel {
+  provider: string
+  model: string
+}
+
+export interface PricingListOptions {
+  /** Clock for the release window; defaults to Date.now(). */
+  now?: number
+  /**
+   * Distinct ledger `(provider, model)` pairs. When non-empty, an empty query
+   * is answered from the catalog entries these pairs match; when empty/omitted,
+   * an empty query falls back to the recent catalog.
+   */
+  usedModels?: readonly PricingUsedModel[]
+}
 
 /** Persistence seam for the trimmed catalog (wired to `domain.global`). */
 export interface PricingStorage {
@@ -97,6 +130,10 @@ export function parseModelsDevPayload(raw: unknown): PricingModelEntry[] {
       if (family !== undefined) entry.family = family
       const canonicalModelId = optionalString(modelRaw.canonical_model_id)
       if (canonicalModelId !== undefined) entry.canonicalModelId = canonicalModelId
+      const releaseDate = optionalString(modelRaw.release_date)
+      if (releaseDate !== undefined) entry.releaseDate = releaseDate
+      const lastUpdated = optionalString(modelRaw.last_updated)
+      if (lastUpdated !== undefined) entry.lastUpdated = lastUpdated
       const cost = parseCost(modelRaw.cost)
       if (cost !== undefined) entry.cost = cost
       entries.push(entry)
@@ -324,4 +361,117 @@ function abortError(): Error {
   const error = new Error('pricing refresh aborted')
   error.name = 'AbortError'
   return error
+}
+
+function parseDateMs(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+/** Newest known timestamp of an entry (`last_updated` or `release_date`). */
+function modelTimestampMs(entry: PricingModelEntry): number | undefined {
+  const release = parseDateMs(entry.releaseDate)
+  const updated = parseDateMs(entry.lastUpdated)
+  if (release === undefined) return updated
+  if (updated === undefined) return release
+  return Math.max(release, updated)
+}
+
+function clampListLimit(limit: number | undefined): number {
+  if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_PRICING_LIST_LIMIT
+  return Math.min(MAX_PRICING_LIST_LIMIT, Math.max(1, Math.trunc(limit)))
+}
+
+function compareCatalogItems(left: PricingCatalogItem, right: PricingCatalogItem): number {
+  if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1
+  if (left.model !== right.model) return left.model < right.model ? -1 : 1
+  return 0
+}
+
+function toCatalogItem(entry: PricingModelEntry): PricingCatalogItem {
+  const cost = entry.cost
+  return {
+    provider: entry.providerId,
+    model: entry.modelId,
+    input: cost?.input ?? null,
+    output: cost?.output ?? null,
+    cacheRead: cost?.cacheRead ?? null,
+    cacheWrite: cost?.cacheWrite ?? null,
+  }
+}
+
+/**
+ * Query the trimmed pricing catalog for the `pricing.list` RPC.
+ *
+ * With a non-empty query, entries are searched across the full recent catalog:
+ * models with a `release_date` / `last_updated` within the last 365 days.
+ * Legacy caches without any date metadata are searched unfiltered so an old
+ * cache stays usable until the next refresh.
+ *
+ * With an empty query and ledger usage, only catalog entries matched by the
+ * ledger's `(provider, model)` pairs are returned. With an empty query and an
+ * empty ledger, the recent catalog itself is returned (first `limit` entries).
+ * @param entries - current catalog entries.
+ * @param updatedAt - catalog fetch timestamp, or null when uncached.
+ * @param params - optional case-insensitive query and page size.
+ * @param options - clock and ledger usage.
+ * @returns sorted, filtered, and truncated catalog items plus counts.
+ */
+export function queryPricingList(
+  entries: readonly PricingModelEntry[],
+  updatedAt: number | null,
+  params: PricingListParams = {},
+  options: PricingListOptions = {},
+): PricingListResult {
+  const now = options.now ?? Date.now()
+  const usedModels = options.usedModels ?? []
+  const needle = (params.query ?? '').trim().toLowerCase()
+  const limit = clampListLimit(params.limit)
+  const cutoff = now - RECENT_MODEL_WINDOW_MS
+  const hasAnyDates = entries.some(entry => modelTimestampMs(entry) !== undefined)
+  const isRecent = (entry: PricingModelEntry): boolean => {
+    if (!hasAnyDates) return true
+    const timestamp = modelTimestampMs(entry)
+    return timestamp === undefined || timestamp >= cutoff
+  }
+  const matchesQuery = (entry: PricingModelEntry): boolean => {
+    if (needle === '') return true
+    const provider = entry.providerId
+    const model = entry.modelId
+    const haystack = `${provider}/${model}`.toLowerCase()
+    const providerMatches = provider.toLowerCase().includes(needle)
+    const modelMatches = model.toLowerCase().includes(needle)
+    return providerMatches || modelMatches || haystack.includes(needle)
+  }
+
+  const matched: PricingCatalogItem[] = []
+  if (needle !== '') {
+    for (const entry of entries) {
+      if (isRecent(entry) && matchesQuery(entry)) matched.push(toCatalogItem(entry))
+    }
+  } else if (usedModels.length > 0) {
+    const matcher = new ModelMatcher(entries)
+    const seen = new Set<string>()
+    for (const used of usedModels) {
+      const match = matcher.match(used.provider, used.model)
+      const entry = match.entry
+      if (entry === undefined) continue
+      const key = `${entry.providerId}\u0000${entry.modelId}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      matched.push(toCatalogItem(entry))
+    }
+  } else {
+    for (const entry of entries) {
+      if (isRecent(entry)) matched.push(toCatalogItem(entry))
+    }
+  }
+  matched.sort(compareCatalogItems)
+  return {
+    updatedAt,
+    total: entries.length,
+    matched: matched.length,
+    items: matched.slice(0, limit),
+  }
 }

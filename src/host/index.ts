@@ -15,6 +15,8 @@ import {
   RPC_CHANNEL,
   RPC_METHODS,
   type IndexerStatus,
+  type PricingListParams,
+  type PricingListResult,
   type PricingRefreshResult,
   type UsageQueryInput,
   type UsageQueryResult,
@@ -31,7 +33,12 @@ import {
 import { StorageDomainLedgerStore, UsageLedger, recoverPendingBatch } from './ledger.ts'
 import { UsageIndexer } from './indexer.ts'
 import { ModelMatcher } from './matcher.ts'
-import { PricingCatalog, type PricingStorage } from './pricing.ts'
+import {
+  PricingCatalog,
+  queryPricingList,
+  type PricingStorage,
+  type PricingUsedModel,
+} from './pricing.ts'
 import { queryUsage } from './query.ts'
 
 /** Plugin identity used in diagnostics. */
@@ -129,6 +136,39 @@ export function parseUsageQueryParams(payload: unknown): UsageQueryInput {
     ...(range === undefined ? {} : { range: range as UsageRangePreset }),
     ...filterFields,
   }
+}
+
+/**
+ * Validate and normalize one `pricing.list` RPC payload.
+ * Exported for host unit tests.
+ */
+export function parsePricingListParams(payload: unknown): PricingListParams {
+  if (payload === undefined || payload === null) return {}
+  if (!isRecord(payload)) throw new Error('pricing.list expects an object payload')
+  const { query, limit } = payload
+  if (query !== undefined && typeof query !== 'string') {
+    throw new Error('pricing.list query must be a string')
+  }
+  if (limit !== undefined && (typeof limit !== 'number' || !Number.isFinite(limit))) {
+    throw new Error('pricing.list limit must be a finite number')
+  }
+  return {
+    ...(query === undefined ? {} : { query }),
+    ...(limit === undefined ? {} : { limit }),
+  }
+}
+
+/** Distinct `(provider, model)` pairs recorded in the ledger, preserving order. */
+function collectUsedModels(buckets: readonly { provider: string; model: string }[]): PricingUsedModel[] {
+  const seen = new Set<string>()
+  const used: PricingUsedModel[] = []
+  for (const bucket of buckets) {
+    const key = `${bucket.provider}\u0000${bucket.model}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    used.push({ provider: bucket.provider, model: bucket.model })
+  }
+  return used
 }
 
 function failure(code: string, message: string): ConnectionRpcHandlerResult {
@@ -327,6 +367,13 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
         case RPC_METHODS.pricingRefresh: {
           const force = isRecord(payload) && payload.force === true
           const result = await refreshCatalog(force)
+          return { ok: true, value: result }
+        }
+        case RPC_METHODS.pricingList: {
+          const params = parsePricingListParams(payload)
+          const meta = catalog.getMeta()
+          const usedModels = collectUsedModels(activeLedger.listBuckets())
+          const result: PricingListResult = queryPricingList(catalog.getEntries(), meta.fetchedAt, params, { usedModels })
           return { ok: true, value: result }
         }
         case RPC_METHODS.indexerStatus: {

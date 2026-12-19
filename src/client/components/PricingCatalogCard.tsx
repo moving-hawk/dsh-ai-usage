@@ -1,0 +1,203 @@
+/**
+ * Full-width models.dev pricing catalog card rendered below the usage chart
+ * and breakdown. It reuses the breakdown table's panel, sticky-header table,
+ * scrolling list, and footer search styles so both cards read as one surface.
+ */
+import { useEffect, useRef, useState } from 'react'
+import type { PricingCatalogItem, PricingListResult } from '../../shared/types.ts'
+import { formatCompactCount, formatUnitPrice } from '../format.ts'
+import type { Translate } from '../locales.ts'
+import { listPricing, type RpcConnection } from '../rpc.ts'
+
+export interface PricingCatalogCardProps {
+  /** Locale translator injected by the page. */
+  t: Translate
+  /** Host connection used to read the pricing catalog. */
+  connection: RpcConnection
+  /** Incremented by the page after a pricing refresh so the list reloads. */
+  refreshTick?: number
+}
+
+/** Debounce applied to keyword edits before querying the catalog. */
+export const PRICING_CATALOG_DEBOUNCE_MS = 200
+/** Maximum number of catalog rows fetched for one query. */
+export const PRICING_CATALOG_LIMIT = 100
+
+/**
+ * Format a catalog unit price (USD per 1M tokens), preserving an explicit zero
+ * price while rendering a missing quote as an em dash.
+ * @param value - quoted price, or `null` when the catalog has no quote.
+ * @returns compact `$` price string or `—`.
+ */
+export function formatCatalogPrice(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—'
+  return formatUnitPrice(value)
+}
+
+function SearchIcon() {
+  return (
+    <span className="dsh-ai-usage-tableSearchIcon" aria-hidden="true">
+      <svg
+        width="13"
+        height="13"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle cx="7" cy="7" r="4.25" />
+        <path d="M10.25 10.25 13.5 13.5" />
+      </svg>
+    </span>
+  )
+}
+
+function priceHeader(label: string) {
+  return (
+    <th scope="col" className="dsh-ai-usage-num">
+      {`${label} ($/M)`}
+    </th>
+  )
+}
+
+function priceCell(value: number | null) {
+  return <td className="dsh-ai-usage-num">{formatCatalogPrice(value)}</td>
+}
+
+function emptyResult(): PricingListResult {
+  return { updatedAt: null, total: 0, matched: 0, items: [] }
+}
+
+/**
+ * Render the searchable models.dev pricing catalog card.
+ * @param props - injected translator, Host connection, and refresh tick.
+ * @returns full-width pricing catalog panel.
+ */
+export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCatalogCardProps) {
+  const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [result, setResult] = useState<PricingListResult | null>(null)
+  const [loading, setLoading] = useState(true)
+  const requestSeq = useRef(0)
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query.trim())
+    }, PRICING_CATALOG_DEBOUNCE_MS)
+    return () => { clearTimeout(timer) }
+  }, [query])
+
+  useEffect(() => {
+    const seq = requestSeq.current + 1
+    requestSeq.current = seq
+    const controller = new AbortController()
+    setLoading(true)
+    listPricing(
+      { connection },
+      { query: debouncedQuery, limit: PRICING_CATALOG_LIMIT },
+      controller.signal,
+    )
+      .then((next) => {
+        if (controller.signal.aborted || requestSeq.current !== seq) return
+        setResult(next)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (controller.signal.aborted || requestSeq.current !== seq) return
+        setResult(emptyResult())
+        setLoading(false)
+      })
+    return () => { controller.abort() }
+  }, [connection, debouncedQuery, refreshTick])
+
+  const items: readonly PricingCatalogItem[] = result?.items ?? []
+  const total = result?.total ?? 0
+  const hasQuery = debouncedQuery !== ''
+  const emptyMessage = result === null
+    ? (loading ? t('pricing.loading') : t('pricing.empty'))
+    : hasQuery
+      ? t('pricing.noMatch')
+      : t('pricing.empty')
+
+  return (
+    <section
+      className="dsh-ai-usage-panel dsh-ai-usage-tablePanel"
+      aria-label={t('pricing.title')}
+    >
+      {items.length === 0
+        ? (
+            <div className="dsh-ai-usage-empty dsh-ai-usage-tableEmpty" role="status">
+              {emptyMessage}
+            </div>
+          )
+        : (
+            <div className="dsh-ai-usage-tableWrap">
+              <table className="dsh-ai-usage-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t('pricing.model')}</th>
+                    {priceHeader(t('pricing.input'))}
+                    {priceHeader(t('pricing.output'))}
+                    {priceHeader(t('pricing.cacheRead'))}
+                    {priceHeader(t('pricing.cacheWrite'))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map(item => (
+                    <tr key={`${item.provider}\u0000${item.model}`}>
+                      <td className="dsh-ai-usage-tdModel">
+                        <span className="dsh-ai-usage-modelText">
+                          <span className="dsh-ai-usage-modelName">{item.model}</span>
+                          <span className="dsh-ai-usage-modelProvider">{item.provider}</span>
+                        </span>
+                      </td>
+                      {priceCell(item.input)}
+                      {priceCell(item.output)}
+                      {priceCell(item.cacheRead)}
+                      {priceCell(item.cacheWrite)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+      <div className="dsh-ai-usage-tableSearch">
+        <span
+          className="dsh-ai-usage-modelProvider dsh-ai-usage-tableSearchCount"
+          style={{ marginRight: 'auto' }}
+        >
+          {t('pricing.count', {
+            shown: formatCompactCount(items.length),
+            total: formatCompactCount(total),
+          })}
+        </span>
+        <div className="dsh-ai-usage-tableSearchField">
+          {SearchIcon()}
+          <input
+            type="text"
+            className="dsh-ai-usage-tableSearchInput"
+            value={query}
+            placeholder={t('pricing.filterPlaceholder')}
+            aria-label={t('pricing.filterPlaceholder')}
+            onChange={(event) => { setQuery(event.target.value) }}
+          />
+          {query === ''
+            ? null
+            : (
+                <button
+                  type="button"
+                  className="dsh-ai-usage-tableSearchClear"
+                  aria-label={t('pricing.clearFilter')}
+                  onClick={() => { setQuery('') }}
+                >
+                  ×
+                </button>
+              )}
+        </div>
+      </div>
+    </section>
+  )
+}

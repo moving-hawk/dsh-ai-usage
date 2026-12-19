@@ -26,6 +26,7 @@ import {
 import { BreakdownTable } from './BreakdownTable.tsx'
 import { FilterBar, type FilterBarValue } from './FilterBar.tsx'
 import { HintBubble } from './HintBubble.tsx'
+import { PricingCatalogCard } from './PricingCatalogCard.tsx'
 import { SummaryPills } from './SummaryPills.tsx'
 import { UsageBarChart } from './UsageBarChart.tsx'
 
@@ -91,6 +92,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const [refreshing, setRefreshing] = useState(false)
   const [state, dispatch] = useReducer(usageQueryReducer, undefined, createUsageQueryState)
   const [reloadTick, setReloadTick] = useState(0)
+  const [pricingRefreshTick, setPricingRefreshTick] = useState(0)
   const requestSeq = useRef(0)
   const refreshInFlight = useRef(false)
   const tzOffsetMinutes = -new Date().getTimezoneOffset()
@@ -148,6 +150,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     // Even a failed catalog refresh still re-queries usage with the cached
     // pricing so the dashboard data is refreshed either way.
     setReloadTick(tick => tick + 1)
+    setPricingRefreshTick(tick => tick + 1)
     if (pricingOk) setFeedback('refreshed')
   }
 
@@ -284,6 +287,13 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       t={t}
                     />
                     <BreakdownTable rows={visible.result.breakdown} t={t} />
+                    <div style={{ gridColumn: '1 / -1', minWidth: 0 }}>
+                      <PricingCatalogCard
+                        t={t}
+                        connection={connection}
+                        refreshTick={pricingRefreshTick}
+                      />
+                    </div>
                   </div>
                 )}
           </div>
