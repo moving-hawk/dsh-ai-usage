@@ -237,7 +237,6 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                   <>
                     <SummaryCards
                       summary={visible.result.summary}
-                      breakdown={visible.result.breakdown}
                       costCoverage={costCoverage}
                       t={t}
                     />

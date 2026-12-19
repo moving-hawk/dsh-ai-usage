@@ -280,6 +280,7 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 64px;
   box-sizing: border-box;
   overflow: hidden;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
@@ -291,18 +292,19 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: flex-start;
+  justify-content: center;
+  gap: 2px;
   box-sizing: border-box;
   min-width: 0;
+  height: 64px;
   margin: 0;
-  padding: 8px 10px 9px;
+  padding: 0 14px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
 }
@@ -311,13 +313,21 @@ export const USAGE_PAGE_CSS = `
   border-left: 0.5px solid var(--dsw-alias-border-l4);
 }
 
+.dsh-ai-usage-statInteractive {
+  cursor: pointer;
+}
+
+.dsh-ai-usage-statStatic {
+  cursor: default;
+}
+
 @media (hover: hover) {
-  .dsh-ai-usage-stat:hover {
+  .dsh-ai-usage-statInteractive:hover {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
 
-.dsh-ai-usage-stat.dsh-ai-usage-statActive {
+.dsh-ai-usage-statInteractive[aria-pressed='true'] {
   background: var(--dsw-alias-interactive-bg-active);
 }
 
@@ -328,113 +338,97 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-statLabel {
   max-width: 100%;
-  overflow: hidden;
   color: var(--dsw-alias-label-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 16px;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .dsh-ai-usage-statValue {
   max-width: 100%;
-  margin-top: 2px;
-  overflow: hidden;
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 500;
-  line-height: 22px;
+  line-height: 24px;
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-statNote {
-  margin-top: 1px;
+.dsh-ai-usage-statParts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 4px;
+  row-gap: 2px;
+  align-content: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.dsh-ai-usage-statPart {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-statPartLabel {
+  flex: none;
   color: var(--dsw-alias-label-tertiary);
   font-size: 10.5px;
-  line-height: 14px;
-}
-
-.dsh-ai-usage-summaryExpansion {
-  grid-column: 1 / -1;
-  box-sizing: border-box;
-  min-width: 0;
-  padding: 9px 12px 10px;
-  border-top: 0.5px solid var(--dsw-alias-border-l4);
-}
-
-.dsh-ai-usage-expansionGrid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px 10px;
-  margin: 0;
-}
-
-.dsh-ai-usage-expansionItem {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.dsh-ai-usage-expansionItem dt {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
   line-height: 16px;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-expansionItem dd {
-  margin: 0;
+.dsh-ai-usage-statPartValue {
+  min-width: 0;
+  overflow-wrap: normal;
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
-  font-size: 13px;
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.dsh-ai-usage-expansionList {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-}
-
-.dsh-ai-usage-expansionRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.dsh-ai-usage-expansionRow dt {
-  min-width: 0;
-  color: var(--dsw-alias-label-secondary);
   font-size: 11.5px;
-  line-height: 17px;
-  overflow-wrap: anywhere;
-}
-
-.dsh-ai-usage-expansionRow dd {
-  flex: none;
-  margin: 0;
-  color: var(--dsw-alias-label-primary);
-  font-family: ${MONO_FONT};
-  font-size: 12px;
-  line-height: 17px;
+  font-weight: 500;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-expansionNote {
-  margin: 0;
+.dsh-ai-usage-statRows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.dsh-ai-usage-statRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-statRowLabel {
+  flex: none;
   color: var(--dsw-alias-label-tertiary);
   font-size: 11.5px;
   line-height: 17px;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-statRowValue {
+  min-width: 0;
+  overflow-wrap: normal;
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT};
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-panel {
@@ -479,13 +473,6 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-barChartContainer {
   padding: 0 10px 10px;
-}
-
-.dsh-ai-usage-barChartNote {
-  margin: 0 0 6px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
 }
 
 .dsh-ai-usage-barChartFrame {
@@ -587,13 +574,6 @@ export const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
   font-variant-numeric: tabular-nums;
-}
-
-.dsh-ai-usage-tooltipNote {
-  margin-top: 4px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
 }
 
 .dsh-ai-usage-tableWrap {
@@ -701,31 +681,9 @@ export const USAGE_PAGE_CSS = `
   .dsh-ai-usage-filterDivider {
     display: none;
   }
-
-  .dsh-ai-usage-stat {
-    padding: 7px 8px 8px;
-  }
-
-  .dsh-ai-usage-statLabel {
-    font-size: 11px;
-    line-height: 15px;
-  }
-
-  .dsh-ai-usage-statValue {
-    font-size: 15px;
-    line-height: 20px;
-  }
-
-  .dsh-ai-usage-summaryExpansion {
-    padding: 8px 10px 9px;
-  }
-
-  .dsh-ai-usage-expansionGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
-@container (max-width: 480px) {
+@container (max-width: 760px) {
   .dsh-ai-usage-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -740,6 +698,59 @@ export const USAGE_PAGE_CSS = `
 
   .dsh-ai-usage-stat:nth-child(n + 3) {
     border-top: 0.5px solid var(--dsw-alias-border-l4);
+  }
+}
+
+@container (max-width: 480px) {
+  .dsh-ai-usage-stat {
+    padding: 0 8px;
+  }
+
+  .dsh-ai-usage-statLabel {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .dsh-ai-usage-statValue {
+    font-size: clamp(14px, 5.4cqw, 18px);
+  }
+
+  .dsh-ai-usage-statPartValue {
+    font-size: clamp(10px, 3.4cqw, 11.5px);
+  }
+}
+
+@container (max-width: 440px) {
+  .dsh-ai-usage-statPart {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .dsh-ai-usage-statPartLabel {
+    line-height: 13px;
+  }
+
+  .dsh-ai-usage-statPartValue {
+    align-self: stretch;
+    line-height: 16px;
+  }
+}
+
+@container (min-width: 761px) and (max-width: 880px) {
+  .dsh-ai-usage-statPart {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .dsh-ai-usage-statPartLabel {
+    line-height: 13px;
+  }
+
+  .dsh-ai-usage-statPartValue {
+    align-self: stretch;
+    line-height: 16px;
   }
 }
 ${CHART_CSS}`

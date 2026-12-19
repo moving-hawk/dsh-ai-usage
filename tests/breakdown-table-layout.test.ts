@@ -19,13 +19,13 @@ const MESSAGES: Record<string, string> = {
   'table.inputTokens': 'Input tokens',
   'table.outputTokens': 'Output tokens',
   'table.cacheTokens': 'Cache tokens (read / write)',
-  'table.cost': 'Estimated cost (USD)',
+  'table.cost': 'Cost',
   'table.status': 'Pricing status',
   'table.short.requests': 'Requests',
   'table.short.input': 'Input',
   'table.short.output': 'Output',
   'table.short.cache': 'Read · Write',
-  'table.short.cost': '$',
+  'table.short.cost': 'Cost',
   'table.short.status': 'Status',
   'table.rowCount': 'Rows: {count}',
 }
@@ -65,7 +65,7 @@ test('breakdown headers use concise visible labels while title/aria-label keep f
   assert.equal(headers.length, 8)
   assert.deepEqual(
     headers.map(header => collectText(header)),
-    ['Provider', 'Model', 'Requests', 'Input', 'Output', 'Read · Write', '$', 'Status'],
+    ['Provider', 'Model', 'Requests', 'Input', 'Output', 'Read · Write', 'Cost', 'Status'],
   )
   assert.deepEqual(
     headers.map(header => header.props['aria-label']),
@@ -76,7 +76,7 @@ test('breakdown headers use concise visible labels while title/aria-label keep f
       'Input tokens',
       'Output tokens',
       'Cache tokens (read / write)',
-      'Estimated cost (USD)',
+      'Cost',
       'Pricing status',
     ],
   )
@@ -85,6 +85,6 @@ test('breakdown headers use concise visible labels while title/aria-label keep f
     headers.map(header => header.props['aria-label']),
   )
   for (const visible of headers.map(header => collectText(header))) {
-    assert.doesNotMatch(visible, /USD|Token/)
+    assert.doesNotMatch(visible, /USD|Token|\$/)
   }
 })

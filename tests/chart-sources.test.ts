@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildChartSourcePlan,
+  fitTooltipSources,
   projectTooltipLayout,
   readSources,
   shortModelName,
@@ -201,7 +202,7 @@ test('cost metric ranks by cost, never inflates unknown prices, and keeps the fo
   assert.equal(sourceCostLabel(byStatus.get('reference')!), '$5.00')
 })
 
-test('sourceCostLabel marks a partially known other group by exposing only its known subtotal', () => {
+test('sourceCostLabel shows — for a partially known other group instead of an unqualified subtotal', () => {
   const topA = makeSource('pa', 'm-top-a', 10, 2, 'matched')
   const topB = makeSource('pb', 'm-top-b', 10, 0, 'free')
   const topC = makeSource('pc', 'm-top-c', 9, 1, 'matched')
@@ -217,8 +218,15 @@ test('sourceCostLabel marks a partially known other group by exposing only its k
   assert.equal(other.hasKnownCost, true)
   assert.equal(other.hasUnknownCost, true)
   assert.equal(other.knownCostUsd, 1)
-  assert.equal(sourceCostLabel(other), '$1.00')
+  assert.equal(sourceCostLabel(other), '—')
   assert.equal(other.memberCount, 2)
+
+  const allKnown = buildChartSourcePlan(
+    [makePoint(1, [topA, topB, topC, topD, foldedKnown])],
+    'tokens',
+    'Other',
+  ).buckets[0]!.groups.find(group => group.kind === 'other')!
+  assert.equal(sourceCostLabel(allKnown), '$1.00')
 })
 
 test('legacy points without sources produce no legend or bucket plan', () => {
@@ -272,6 +280,49 @@ test('bucket coverage is derived from that bucket source rows, with legacy point
   }
   const legacyPlan = buildChartSourcePlan([legacy], 'cost', 'Other')
   assert.equal('coverage' in legacyPlan.buckets[0]!, false)
+})
+
+test('fitTooltipSources keeps four desktop sources and folds overflow behind the click hint on narrow frames', () => {
+  assert.deepEqual(fitTooltipSources(4, 280, 260), { visibleCount: 4, hiddenCount: 0 })
+  assert.deepEqual(fitTooltipSources(5, 280, 260), { visibleCount: 4, hiddenCount: 1 })
+  assert.deepEqual(fitTooltipSources(0, 280, 260), { visibleCount: 0, hiddenCount: 0 })
+  assert.deepEqual(fitTooltipSources(1, 280, 260), { visibleCount: 1, hiddenCount: 0 })
+
+  const narrow = fitTooltipSources(5, 184, 185.7)
+  assert.ok(narrow.visibleCount >= 1)
+  assert.ok(narrow.visibleCount < 4)
+  assert.equal(narrow.visibleCount + narrow.hiddenCount, 5)
+  const tight = fitTooltipSources(4, 200, 180)
+  assert.ok(tight.visibleCount < 4)
+  assert.equal(tight.visibleCount + tight.hiddenCount, 4)
+
+  // Wrapped long model labels reduce the visible source count and reserve the hint row.
+  const long = [
+    { label: 'deepseek-v4-flash', provider: 'deepseek' },
+    { label: 'gemini-4-neon', provider: 'google' },
+    { label: 'gpt-5-preview', provider: 'openai' },
+    { label: 'claude-sonnet-4', provider: 'anthropic' },
+  ]
+  assert.deepEqual(fitTooltipSources(4, 280, 260, long), { visibleCount: 4, hiddenCount: 0 })
+  const wrapped = long.map((row, index) => index === 0 ? { ...row, label: 'very-long-model-'.repeat(6) } : row)
+  const limited = fitTooltipSources(4, 280, 260, wrapped)
+  assert.ok(limited.visibleCount < 4)
+  assert.equal(limited.visibleCount + limited.hiddenCount, 4)
+
+  // Acceptance evidence: a 130-char single source does not fit in 184x186; hint wins with zero rows.
+  assert.deepEqual(
+    fitTooltipSources(1, 184, 186, [{ label: 'm'.repeat(130), provider: 'openrouter' }]),
+    { visibleCount: 0, hiddenCount: 1 },
+  )
+  // Four realistic long model names fit completely in a 280x260 tooltip frame.
+  const realistic = Array.from({ length: 4 }, () => ({
+    label: 'deepseek-v3.2-2026-01-01',
+    provider: 'openrouter',
+  }))
+  assert.deepEqual(
+    fitTooltipSources(4, 280, 260, realistic),
+    { visibleCount: 4, hiddenCount: 0 },
+  )
 })
 
 test('tooltipLayout clamps its center and width to the real available container width', () => {

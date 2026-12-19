@@ -17,23 +17,21 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 const MESSAGES: Record<string, string> = {
   'chart.ariaLabel': 'Usage bar chart',
   'chart.slotAria': 'Usage at {time}',
-  'chart.allFree': 'Estimated cost for this period: $0.00',
   'chart.empty': 'No usage in this range.',
-  'chart.emptyCost': 'No estimated cost in this range.',
-  'chart.noPricing': 'No pricing available',
+  'chart.noPricing': 'No cost data in this range.',
   'chart.tokens': 'Token',
-  'chart.cost': '$',
+  'chart.cost': 'Cost',
   'chart.other': 'Other',
   'chart.sources': 'Sources',
   'chart.sourceDetails': 'Source details',
   'chart.close': 'Close',
   'chart.totalTokens': 'Total tokens',
-  'chart.tooltipCost': 'Estimated cost',
+  'chart.tooltipCost': 'Cost',
+  'chart.moreSources': 'Click to see all',
   'summary.input': 'Input',
   'summary.output': 'Output',
   'summary.cacheRead': 'Cache read',
   'summary.cacheWrite': 'Cache write',
-  'summary.knownOnly': 'Known prices only',
 }
 
 function t(key: string, params: Record<string, unknown> = {}): string {
@@ -150,9 +148,9 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
   const chartText = collectText(tree)
   assert.doesNotMatch(chartText, /chart\.title/)
   assert.match(chartText, /Token/)
-  assert.match(chartText, /\$/)
+  assert.match(chartText, /Cost/)
   const metricTabs = findAllElements(tree, element => element.type === 'button')
-  assert.deepEqual(metricTabs.map(button => button.props.children), ['Token', '$'])
+  assert.deepEqual(metricTabs.map(button => button.props.children), ['Token', 'Cost'])
 
   slots[0]!.props.onFocus()
   const focusedTree = render()
@@ -176,7 +174,7 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
   assert.equal(byClass(render(), 'dsh-ai-usage-tooltip').length, 1)
 
   const buttons = findAllElements(tree, element => element.type === 'button')
-  const costButton = buttons.find(button => button.props.children === '$')
+  const costButton = buttons.find(button => button.props.children === 'Cost')
   assert.ok(costButton)
   costButton.props.onClick()
   assert.deepEqual(metricChanges, ['cost'])
@@ -320,7 +318,7 @@ test('hover A then keyboard right to B clears stale hover and keeps highlight, t
   assert.equal(byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.tabIndex, 0)
 })
 
-test('all-zero cost plots a zero baseline with the zero-cost note, not empty or inflated bars', () => {
+test('all-zero cost plots a zero baseline without a redundant hint row or inflated bars', () => {
   const series = Array.from({ length: 24 }, (_, index) => makePoint(index, 100, 0))
   const { render, hooks, UsageBarChart, props } = setup(series, { metric: 'cost' })
   const tree = render()
@@ -328,9 +326,7 @@ test('all-zero cost plots a zero baseline with the zero-cost note, not empty or 
   assert.equal(byClass(tree, 'dsh-ai-usage-bar').length, 0)
   assert.equal(byClass(tree, 'dsh-ai-usage-barBaseline').length, 1)
   assert.equal(byClass(tree, 'dsh-ai-usage-barChartEmpty').length, 0)
-  const notes = byClass(tree, 'dsh-ai-usage-barChartNote')
-  assert.equal(notes.length, 1)
-  assert.equal(collectText(notes[0]), 'Estimated cost for this period: $0.00')
+  assert.equal(byClass(tree, 'dsh-ai-usage-barChartNote').length, 0)
   const texts = findAllElements(tree, element => element.type === 'text')
   assert.ok(texts.some(element => collectText(element) === '$0'))
 
@@ -425,9 +421,7 @@ test('stacked cost bars skip zero and unknown quotes and never inflate tiny segm
   const totalHeight = 232 - topY
   assert.ok(Math.abs(heights.reduce((sum, height) => sum + height, 0) - totalHeight) < 1e-9)
 
-  const notes = byClass(tree, 'dsh-ai-usage-barChartNote')
-  assert.equal(notes.length, 1)
-  assert.equal(collectText(notes[0]), 'Known prices only')
+  assert.equal(byClass(tree, 'dsh-ai-usage-barChartNote').length, 0)
 
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
   const focused = render()
@@ -437,6 +431,7 @@ test('stacked cost bars skip zero and unknown quotes and never inflate tiny segm
   assert.match(text, /—/)
   assert.match(text, /\$0\.00/)
   assert.match(text, /100/)
+  assert.doesNotMatch(text, /Known prices only/)
 })
 
 test('hover, focus, and keyboard expose bucket sources; tapping opens the full scrollable list including other members and tapping again closes it', () => {
@@ -459,13 +454,16 @@ test('hover, focus, and keyboard expose bucket sources; tapping opens the full s
   assert.equal(tooltip.props.role, 'tooltip')
   assert.equal(tooltip.props.id, 'dsh-ai-usage-bar-tooltip')
   assert.equal(byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props['aria-describedby'], 'dsh-ai-usage-bar-tooltip')
-  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 5)
-  assert.deepEqual(modelTexts(tooltip), ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'vendor/model-e', 'Other'])
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 4)
+  assert.deepEqual(modelTexts(tooltip), ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'vendor/model-e'])
   const tooltipText = collectText(tooltip)
   assert.match(tooltipText, /\$5\.00/)
   assert.match(tooltipText, /1,000/)
   assert.doesNotMatch(tooltipText, /vendor\/model-f/)
-  assert.match(tooltipText, /Known prices only/)
+  assert.doesNotMatch(tooltipText, /Known prices only/)
+  const more = byClass(tooltip, 'dsh-ai-usage-tooltipMore')[0]
+  assert.ok(more)
+  assert.equal(collectText(more), 'Click to see all')
 
   // Tap/click pins the bucket and opens every raw source below the chart, sorted by cost.
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onClick()
@@ -593,32 +591,31 @@ test('new-source tooltips use the current bucket coverage; only legacy points fa
   tree = render()
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   let costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
-  assert.equal(collectText(costRow), 'Estimated cost—')
+  assert.equal(collectText(costRow), 'Cost—')
   assert.doesNotMatch(collectText(costRow), /\$0\.00/)
 
   byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onFocus()
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
-  assert.equal(collectText(costRow), 'Estimated cost$2.00')
+  assert.equal(collectText(costRow), 'Cost$2.00')
   assert.doesNotMatch(collectText(tooltip), /Known prices only/)
 
   byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onFocus()
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
-  assert.equal(collectText(costRow), 'Estimated cost$0.00')
+  assert.equal(collectText(costRow), 'Cost$0.00')
   assert.doesNotMatch(collectText(tooltip), /Known prices only/)
 
-  // Legacy points have no per-bucket rows and keep the range-wide coverage and note.
+  // Legacy points have no per-bucket rows and keep the range-wide coverage without a note.
   const legacy = setup([makePoint(0, 100, 0)], { metric: 'cost', costCoverage: 'partial' })
   tree = legacy.render()
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
   tree = legacy.render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow').at(-1)!
-  assert.equal(collectText(costRow), 'Estimated cost$0.00')
-  assert.match(collectText(tooltip), /Known prices only/)
+  assert.equal(collectText(costRow), 'Cost$0.00')
 })
 
 test('empty buckets and legacy points cannot be pinned, and keyboard movement off a source bucket closes the panel', () => {
@@ -672,7 +669,70 @@ test('empty buckets and legacy points cannot be pinned, and keyboard movement of
   assert.equal(byClass(tree, 'dsh-ai-usage-sourceDetails').length, 0)
 })
 
-test('tooltip edges are clamped to the chart width and non-interactive tooltip CSS truncates instead of scrolling', () => {
+test('tooltip source rows render readable full model names on line one and provider/Token/Cost on line two', () => {
+  const point = makeSourcePoint(0, [
+    makeSource('deepseek', 'deepseek-v4-flash', 1_000, 0.123),
+    makeSource('google', 'gemini-4-neon', 900, 0.456),
+    makeSource('openai', 'gpt-5-preview', 800, 0.789),
+    makeSource('anthropic', 'claude-sonnet-4', 700, 1.234),
+  ])
+  const { render } = setup([point])
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  const rows = byClass(tooltip, 'dsh-ai-usage-sourceRow')
+  assert.equal(rows.length, 4)
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-tooltipMore').length, 0)
+  assert.deepEqual(
+    rows.map(row => collectText(byClass(row, 'dsh-ai-usage-sourceModel')[0]!)),
+    ['deepseek-v4-flash', 'gemini-4-neon', 'gpt-5-preview', 'claude-sonnet-4'],
+  )
+  assert.deepEqual(
+    rows.map(row => collectText(byClass(row, 'dsh-ai-usage-sourceProvider')[0]!)),
+    ['deepseek', 'google', 'openai', 'anthropic'],
+  )
+  for (const row of rows) {
+    assert.deepEqual(
+      byClass(row, 'dsh-ai-usage-sourceMetricLabel').map(node => collectText(node)),
+      ['Token', 'Cost'],
+    )
+    const meta = byClass(row, 'dsh-ai-usage-sourceMeta')[0]
+    assert.ok(meta)
+    assert.equal(byClass(meta, 'dsh-ai-usage-sourceProvider').length, 1)
+  }
+  const tooltipText = collectText(tooltip)
+  assert.match(tooltipText, /deepseek-v4-flash/)
+  assert.match(tooltipText, /gemini-4-neon/)
+  assert.match(tooltipText, /Token1,000/)
+  assert.match(tooltipText, /Cost\$0\.12/)
+  assert.doesNotMatch(tooltipText, /…/)
+})
+
+test('over-budget tooltip shows zero source rows but keeps the click-through hint and full detail list', () => {
+  const longModel = 'm'.repeat(400)
+  const point = makeSourcePoint(0, [makeSource('openrouter', longModel, 100, 1)])
+  const { render } = setup([point])
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 0)
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceList').length, 0)
+  const hint = byClass(tooltip, 'dsh-ai-usage-tooltipMore')[0]
+  assert.ok(hint)
+  assert.equal(collectText(hint), 'Click to see all')
+
+  // Clicking still opens the full list with the complete long model name.
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onClick()
+  tree = render()
+  const details = byClass(tree, 'dsh-ai-usage-sourceDetails')[0]
+  assert.ok(details)
+  assert.equal(byClass(details, 'dsh-ai-usage-sourceRow').length, 1)
+  assert.equal(collectText(byClass(details, 'dsh-ai-usage-sourceModel')[0]!), longModel)
+})
+
+test('tooltip edges are clamped to the chart width and long source content hides with a click-through hint instead of scrolling', () => {
   const series = Array.from({ length: 10 }, (_, index) => makeSourcePoint(index, [
     makeSource('pa', 'vendor/model-a', 10 + index, 1),
   ]))
@@ -682,18 +742,27 @@ test('tooltip edges are clamped to the chart width and non-interactive tooltip C
   tree = render()
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.equal(tooltip.props.style.left, '148px')
+  assert.equal(tooltip.props.style.width, '280px')
   assert.equal(tooltip.props.style.maxWidth, '280px')
   assert.equal(tooltip.props.style.minWidth, 0)
+  assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
   byClass(tree, 'dsh-ai-usage-barSlot')[9]!.props.onPointerEnter()
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.equal(tooltip.props.style.left, '572px')
+  // The rightmost bar uses the same explicit clamped width instead of shrink-to-fit.
+  assert.equal(tooltip.props.style.width, '280px')
   assert.equal(tooltip.props.style.maxWidth, '280px')
+  assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
   const autoScrollRules = CHART_CSS.match(/overflow-y\s*:\s*auto/g) ?? []
   assert.equal(autoScrollRules.length, 1)
   assert.match(CHART_CSS, /\.dsh-ai-usage-sourceDetailsList\s*\{[^}]*overflow-y:\s*auto/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*box-sizing:\s*border-box/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*min-width:\s*0/)
-  assert.match(CHART_CSS, /text-overflow:\s*ellipsis/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*max-height:\s*calc\(100% - 16px\)/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-tooltip\s*\{[^}]*overflow:\s*hidden/)
+  assert.doesNotMatch(CHART_CSS, /text-overflow:\s*ellipsis/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceModel\s*\{[^}]*overflow-wrap:\s*anywhere/)
 })

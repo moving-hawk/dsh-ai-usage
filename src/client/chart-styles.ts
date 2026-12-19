@@ -91,85 +91,100 @@ export const CHART_CSS = `
   border-top: 0.5px solid var(--dsw-alias-border-l4);
 }
 
+.dsh-ai-usage-tooltip {
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: calc(100% - 16px);
+  overflow: hidden;
+}
+
 .dsh-ai-usage-sourceRow {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto auto;
-  align-items: baseline;
+  grid-template-columns: 8px minmax(0, 1fr);
   column-gap: 6px;
+  row-gap: 1px;
+  align-items: start;
   min-width: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceRow {
   font-size: 11px;
-  line-height: 16px;
-}
-
-.dsh-ai-usage-tooltip {
-  min-width: 0;
-}
-
-.dsh-ai-usage-tooltip .dsh-ai-usage-sourceName {
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-.dsh-ai-usage-tooltip .dsh-ai-usage-sourceModel,
-.dsh-ai-usage-tooltip .dsh-ai-usage-sourceProvider {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 15px;
 }
 
 .dsh-ai-usage-sourceSwatch {
-  align-self: start;
   width: 8px;
   height: 8px;
-  margin-top: 5px;
+  margin-top: 4px;
   border-radius: 2px;
   background-color: var(--dsh-ai-usage-source-color);
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceSwatch {
-  margin-top: 4px;
-}
-
-.dsh-ai-usage-sourceName {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 4px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  margin-top: 3px;
 }
 
 .dsh-ai-usage-sourceModel {
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
 
-.dsh-ai-usage-sourceProvider {
+.dsh-ai-usage-sourceMeta {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
   min-width: 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
+  line-height: 15px;
+}
+
+.dsh-ai-usage-sourceProvider {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .dsh-ai-usage-sourceTokens,
 .dsh-ai-usage-sourceCost {
-  color: var(--dsw-alias-label-primary);
-  font-family: ${MONO_FONT};
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 15px;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-sourceCost {
-  min-width: 4.2em;
+.dsh-ai-usage-sourceMetricLabel {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-sourceMetricValue {
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT};
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-tooltipMore {
+  margin-top: 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10.5px;
+  line-height: 15px;
+  overflow-wrap: anywhere;
 }
 
 .dsh-ai-usage-sourceDetails {

@@ -47,7 +47,7 @@
   "summary": {
     "aria": "Usage summary",
     "totalTokens": "Total tokens",
-    "cost": "Estimated cost (USD)",
+    "cost": "Cost",
     "requests": "Requests",
     "cacheHitRate": "Cache hit rate",
     "short": {
@@ -63,31 +63,25 @@
     "pricingUpdated": "Pricing updated {time}",
     "pricingNotFetched": "Pricing catalog not loaded",
     "pricingModels": "Models: {count}",
-    "knownOnly": "Known prices only",
     "hit": "Hit",
     "miss": "Miss",
-    "totalInput": "Total input",
-    "hitTitle": "Cache hit tokens (cache read)",
-    "missTitle": "Cache miss tokens (input + cache write)",
-    "totalInputTitle": "Total input tokens (input + cache read + cache write)",
-    "noRequests": "No requests",
-    "costUnknown": "No pricing available"
+    "read": "Read",
+    "write": "Write"
   },
   "chart": {
     "ariaLabel": "Usage bar chart",
     "slotAria": "Usage at {time}",
     "tokens": "Token",
-    "cost": "$",
+    "cost": "Cost",
     "empty": "No usage in this range.",
-    "emptyCost": "No estimated cost in this range.",
     "totalTokens": "Total tokens",
-    "tooltipCost": "Estimated cost",
-    "noPricing": "No pricing available",
-    "allFree": "Estimated cost for this period: $0.00",
+    "tooltipCost": "Cost",
+    "noPricing": "No cost data in this range.",
     "other": "Other",
     "sources": "Sources",
     "sourceDetails": "Source details",
-    "close": "Close"
+    "close": "Close",
+    "moreSources": "Click to see all"
   },
   "table": {
     "title": "Breakdown",
@@ -98,14 +92,14 @@
     "inputTokens": "Input tokens",
     "outputTokens": "Output tokens",
     "cacheTokens": "Cache tokens (read / write)",
-    "cost": "Estimated cost (USD)",
+    "cost": "Cost",
     "status": "Pricing status",
     "short": {
       "requests": "Requests",
       "input": "Input",
       "output": "Output",
       "cache": "Read · Write",
-      "cost": "$",
+      "cost": "Cost",
       "status": "Status"
     },
     "empty": "No usage matches the current filters.",

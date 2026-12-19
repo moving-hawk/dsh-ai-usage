@@ -31,22 +31,17 @@ const MESSAGES: Record<string, string> = {
   'summary.short.requests': 'Requests',
   'summary.short.cacheHitRate': 'Hit rate',
   'summary.totalTokens': 'Total tokens',
-  'summary.cost': 'Estimated cost (USD)',
+  'summary.cost': 'Cost',
   'summary.requests': 'Requests',
   'summary.cacheHitRate': 'Cache hit rate',
   'summary.input': 'Input',
   'summary.output': 'Output',
   'summary.cacheRead': 'Cache read',
   'summary.cacheWrite': 'Cache write',
-  'summary.knownOnly': 'Known prices only',
-  'summary.costUnknown': 'No pricing available',
+  'summary.read': 'Read',
+  'summary.write': 'Write',
   'summary.hit': 'Hit',
   'summary.miss': 'Miss',
-  'summary.totalInput': 'Total input',
-  'summary.hitTitle': 'Cache hit tokens (cache read)',
-  'summary.missTitle': 'Cache miss tokens (input + cache write)',
-  'summary.totalInputTitle': 'Total input tokens (input + cache read + cache write)',
-  'summary.noRequests': 'No requests',
   'summary.pricingUpdated': 'Pricing updated {time}',
   'summary.pricingNotFetched': 'Pricing catalog not loaded',
   'summary.pricingModels': 'Models: {count}',
@@ -123,7 +118,6 @@ function setupSummary(overrides: Record<string, unknown> = {}) {
   }
   const props = {
     summary: summaryData(),
-    breakdown: breakdownData(),
     costCoverage: 'full',
     t,
     ...overrides,
@@ -135,157 +129,181 @@ function setupSummary(overrides: Record<string, unknown> = {}) {
   }
 }
 
-test('summary strip has tappable equal cells, single shared expansion, and tap-again collapse', () => {
+test('summary cells toggle their own content in place, independently, without expansion rows or title', () => {
   const { render } = setupSummary()
   let tree = render()
-  let buttons = findAllElements(tree, element => element.type === 'button')
-  assert.equal(buttons.length, 4)
+  let cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.equal(cells.length, 4)
   assert.equal(findAllElements(tree, element => element.type === 'details').length, 0)
-  assert.deepEqual(
-    buttons.map(button => button.props['aria-expanded']),
-    [false, false, false, false],
-  )
-  assert.deepEqual(
-    byClass(tree, 'dsh-ai-usage-statLabel').map(node => collectText(node)),
-    ['Tokens', 'Cost', 'Requests', 'Hit rate'],
-  )
-  assert.deepEqual(
-    byClass(tree, 'dsh-ai-usage-statValue').map(node => collectText(node)),
-    ['3,750', '$1.25', '12', '61.5%'],
-  )
-  assert.equal(buttons[0]!.props['aria-label'], 'Total tokens: 3,750')
-  assert.equal(buttons[1]!.props['aria-label'], 'Estimated cost (USD): $1.25')
   assert.equal(byClass(tree, 'dsh-ai-usage-summaryExpansion').length, 0)
-
-  buttons[0]!.props.onClick()
-  tree = render()
-  buttons = findAllElements(tree, element => element.type === 'button')
-  assert.deepEqual(buttons.map(button => button.props['aria-expanded']), [true, false, false, false])
-  assert.match(String(buttons[0]!.props.className), /dsh-ai-usage-statActive/)
-  assert.equal(buttons[0]!.props['aria-controls'], 'dsh-ai-usage-summary-expansion')
-  for (const other of buttons.slice(1)) assert.equal(other.props['aria-controls'], undefined)
-  let expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]
-  assert.ok(expansion)
-  assert.equal(expansion.props.id, 'dsh-ai-usage-summary-expansion')
-  assert.equal(expansion.props.role, 'region')
-  assert.equal(expansion.props['aria-label'], 'Total tokens')
-  assert.deepEqual(
-    byClass(expansion, 'dsh-ai-usage-expansionItem').map(item => collectText(item)),
-    ['Input1,000', 'Output500', 'Cache read2,000', 'Cache write250'],
-  )
-
-  // Tapping the active cell again collapses the shared expansion.
-  buttons[0]!.props.onClick()
-  tree = render()
-  assert.equal(byClass(tree, 'dsh-ai-usage-summaryExpansion').length, 0)
-  assert.deepEqual(
-    findAllElements(tree, element => element.type === 'button').map(button => button.props['aria-expanded']),
-    [false, false, false, false],
-  )
-
-  // Selecting another cell switches the single expansion without stacking.
-  let currentButtons = findAllElements(tree, element => element.type === 'button')
-  currentButtons[1]!.props.onClick()
-  tree = render()
-  currentButtons = findAllElements(tree, element => element.type === 'button')
-  assert.deepEqual(currentButtons.map(button => button.props['aria-expanded']), [false, true, false, false])
-  expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]
-  assert.ok(expansion)
-  assert.deepEqual(
-    byClass(expansion, 'dsh-ai-usage-expansionItem').map(item => collectText(item)),
-    ['Input$0.50', 'Output$0.25', 'Cache read$0.30', 'Cache write$0.20'],
-  )
-  assert.equal(byClass(expansion, 'dsh-ai-usage-expansionItem')[0]!.props.children[0].props.title, 'Estimated cost (USD) · Input')
-
-  currentButtons[3]!.props.onClick()
-  tree = render()
-  expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]
-  assert.ok(expansion)
-  assert.deepEqual(
-    byClass(expansion, 'dsh-ai-usage-expansionItem').map(item => collectText(item)),
-    ['Hit2,000', 'Miss1,250', 'Total input3,250'],
-  )
-  const cacheTitles = byClass(expansion, 'dsh-ai-usage-expansionItem').map(item => (
-    String(item.props.children[0]!.props.title)
-  ))
-  assert.deepEqual(cacheTitles, [
-    'Cache hit tokens (cache read)',
-    'Cache miss tokens (input + cache write)',
-    'Total input tokens (input + cache read + cache write)',
+  assert.equal(byClass(tree, 'dsh-ai-usage-statParts').length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-statRows').length, 0)
+  assert.deepEqual(cells.map(cell => cell.type), ['button', 'button', 'div', 'button'])
+  assert.equal(byClass(tree, 'dsh-ai-usage-statStatic').length, 1)
+  assert.deepEqual(cells.map(cell => collectText(cell)), ['Tokens3,750', 'Cost$1.25', 'Requests12', 'Hit rate61.5%'])
+  for (const cell of cells) assert.equal(cell.props.title, undefined)
+  let buttons = findAllElements(tree, element => element.type === 'button')
+  assert.equal(buttons.length, 3)
+  assert.deepEqual(buttons.map(button => button.props['aria-pressed']), [false, false, false])
+  assert.deepEqual(buttons.map(button => button.props['aria-label']), [
+    'Total tokens: 3,750',
+    'Cost: $1.25',
+    'Cache hit rate: 61.5%',
   ])
+  // Requests is static: no hover/interactive class, click handler, or pressed state.
+  assert.equal('onClick' in cells[2]!.props, false)
+  assert.equal(cells[2]!.props['aria-pressed'], undefined)
+  assert.match(String(cells[2]!.props.className), /dsh-ai-usage-statStatic/)
 
-  findAllElements(tree, element => element.type === 'button')[2]!.props.onClick()
+  // Token swaps to an in-cell 2×2 grid of Input/Output/Read/Write.
+  cells[0]!.props.onClick()
   tree = render()
-  expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]
-  assert.ok(expansion)
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.deepEqual(cells.map(cell => cell.props['aria-pressed']), [true, false, undefined, false])
+  assert.equal(byClass(cells[0]!, 'dsh-ai-usage-statPart').length, 4)
   assert.deepEqual(
-    byClass(expansion, 'dsh-ai-usage-expansionRow').map(row => collectText(row)),
-    ['openai9', 'anthropic3'],
+    byClass(cells[0]!, 'dsh-ai-usage-statPartLabel').map(node => collectText(node)),
+    ['Input', 'Output', 'Read', 'Write'],
   )
+  assert.deepEqual(
+    byClass(cells[0]!, 'dsh-ai-usage-statPartValue').map(node => collectText(node)),
+    ['1,000', '500', '2,000', '250'],
+  )
+  assert.equal(
+    cells[0]!.props['aria-label'],
+    'Total tokens: Input 1,000, Output 500, Cache read 2,000, Cache write 250',
+  )
+  assert.equal(byClass(tree, 'dsh-ai-usage-summaryExpansion').length, 0)
+
+  // Cost toggles independently; both Token and Cost stay expanded together.
+  cells[1]!.props.onClick()
+  tree = render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.deepEqual(cells.map(cell => cell.props['aria-pressed']), [true, true, undefined, false])
+  assert.deepEqual(
+    byClass(cells[1]!, 'dsh-ai-usage-statPartLabel').map(node => collectText(node)),
+    ['Input', 'Output', 'Read', 'Write'],
+  )
+  assert.deepEqual(
+    byClass(cells[1]!, 'dsh-ai-usage-statPartValue').map(node => collectText(node)),
+    ['$0.50', '$0.25', '$0.30', '$0.20'],
+  )
+  assert.equal(
+    cells[1]!.props['aria-label'],
+    'Cost: Input $0.50, Output $0.25, Cache read $0.30, Cache write $0.20',
+  )
+  assert.deepEqual(
+    byClass(cells[0]!, 'dsh-ai-usage-statPartValue').map(node => collectText(node)),
+    ['1,000', '500', '2,000', '250'],
+  )
+
+  // Hit rate toggles to Hit/Miss rows only; all three can be compared at once.
+  cells[3]!.props.onClick()
+  tree = render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.deepEqual(cells.map(cell => cell.props['aria-pressed']), [true, true, undefined, true])
+  assert.deepEqual(
+    byClass(cells[3]!, 'dsh-ai-usage-statRowLabel').map(node => collectText(node)),
+    ['Hit', 'Miss'],
+  )
+  assert.deepEqual(
+    byClass(cells[3]!, 'dsh-ai-usage-statRowValue').map(node => collectText(node)),
+    ['2,000', '1,250'],
+  )
+  assert.equal(cells[3]!.props['aria-label'], 'Cache hit rate: Hit 2,000, Miss 1,250')
+  assert.equal(collectText(cells[2]!), 'Requests12')
+  assert.equal(cells[2]!.type, 'div')
+
+  // Tapping again restores only that cell; the others stay toggled.
+  cells[0]!.props.onClick()
+  tree = render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.deepEqual(cells.map(cell => cell.props['aria-pressed']), [false, true, undefined, true])
+  assert.equal(collectText(cells[0]!), 'Tokens3,750')
+  cells[1]!.props.onClick()
+  tree = render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.equal(collectText(cells[1]!), 'Cost$1.25')
+  cells[3]!.props.onClick()
+  tree = render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.equal(collectText(cells[3]!), 'Hit rate61.5%')
+  assert.deepEqual(cells.map(cell => cell.props['aria-pressed']), [false, false, undefined, false])
 })
 
-test('summary cost cell preserves coverage hints and old-Host cost fallback by model', () => {
-  const partial = setupSummary({ costCoverage: 'partial' })
-  let tree = partial.render()
-  let costCell = findAllElements(tree, element => element.type === 'button')[1]!
-  assert.equal(collectText(costCell), 'Cost$1.25Known prices only')
-  assert.match(String(costCell.props['aria-label']), /Known prices only/)
-  costCell.props.onClick()
-  tree = partial.render()
-  assert.match(collectText(byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]), /Input\$0\.50/)
+test('cost cell is static for old Hosts without costParts or fully unknown coverage, never a fabricated breakdown', () => {
+  const legacySummary = summaryData()
+  delete (legacySummary as { costParts?: unknown }).costParts
+  const legacy = setupSummary({ summary: legacySummary, costCoverage: 'partial' })
+  let tree = legacy.render()
+  let cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.deepEqual(cells.map(cell => cell.type), ['button', 'div', 'div', 'button'])
+  assert.equal(collectText(cells[1]!), 'Cost$1.25')
+  assert.equal('onClick' in cells[1]!.props, false)
+  assert.equal(cells[1]!.props['aria-pressed'], undefined)
+  assert.equal(findAllElements(tree, element => element.props.title !== undefined).length, 0)
+  // No fallback list, note, or click-away hint for old Hosts.
+  assert.equal(byClass(tree, 'dsh-ai-usage-expansionList').length, 0)
+  assert.doesNotMatch(collectText(tree), /Known prices only|No pricing available|gpt-4o/)
 
-  const none = setupSummary({
-    costCoverage: 'none',
-    summary: summaryData({ costUsd: 0, costParts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }),
-  })
+  const none = setupSummary({ costCoverage: 'none' })
   tree = none.render()
-  costCell = findAllElements(tree, element => element.type === 'button')[1]!
-  assert.equal(collectText(costCell), 'Cost—No pricing available')
-  costCell.props.onClick()
-  tree = none.render()
-  let expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]!
-  assert.equal(collectText(expansion), 'No pricing available')
-  assert.equal(byClass(expansion, 'dsh-ai-usage-expansionGrid').length, 0)
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.equal(cells[1]!.type, 'div')
+  assert.equal(collectText(cells[1]!), 'Cost—')
+  assert.equal('onClick' in cells[1]!.props, false)
+  assert.doesNotMatch(collectText(tree), /\$0\.00/)
 
   const free = setupSummary({
     summary: summaryData({ costUsd: 0, costParts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }),
   })
   tree = free.render()
-  costCell = findAllElements(tree, element => element.type === 'button')[1]!
-  assert.equal(collectText(costCell), 'Cost$0.00')
-  costCell.props.onClick()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.equal(cells[1]!.type, 'button')
+  assert.equal(collectText(cells[1]!), 'Cost$0.00')
+  cells[1]!.props.onClick()
   tree = free.render()
-  expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]!
+  cells = byClass(tree, 'dsh-ai-usage-stat')
   assert.deepEqual(
-    byClass(expansion, 'dsh-ai-usage-expansionItem').map(item => collectText(item)),
-    ['Input$0.00', 'Output$0.00', 'Cache read$0.00', 'Cache write$0.00'],
+    byClass(cells[1]!, 'dsh-ai-usage-statPartValue').map(node => collectText(node)),
+    ['$0.00', '$0.00', '$0.00', '$0.00'],
   )
 
-  const legacySummary = summaryData()
-  delete (legacySummary as { costParts?: unknown }).costParts
-  const legacy = setupSummary({
-    summary: legacySummary,
-    costCoverage: 'partial',
-    breakdown: [...breakdownData(), breakdownRow('local', 'mystery', 1, 0, 'unmatched')],
+  // Expanded parts keep Output + <$0.0001 fit inside the compact cell without truncation.
+  const tiny = setupSummary({
+    summary: summaryData({
+      costUsd: 0.00002,
+      costParts: { input: 0.00001, output: 0.00001, cacheRead: 0, cacheWrite: 0 },
+    }),
   })
-  tree = legacy.render()
-  costCell = findAllElements(tree, element => element.type === 'button')[1]!
-  costCell.props.onClick()
-  tree = legacy.render()
-  expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]!
-  assert.equal(byClass(expansion, 'dsh-ai-usage-expansionGrid').length, 0)
-  const fallbackText = collectText(expansion)
-  assert.match(fallbackText, /openai · gpt-4o\$0\.80/)
-  assert.match(fallbackText, /anthropic · claude-3\$0\.45/)
-  assert.match(fallbackText, /local · mystery—/)
-  assert.doesNotMatch(fallbackText, /Input|Output|Cache read|Cache write/)
+  tree = tiny.render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  cells[1]!.props.onClick()
+  tree = tiny.render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.deepEqual(
+    byClass(cells[1]!, 'dsh-ai-usage-statPartLabel').map(node => collectText(node)),
+    ['Input', 'Output', 'Read', 'Write'],
+  )
+  assert.deepEqual(
+    byClass(cells[1]!, 'dsh-ai-usage-statPartValue').map(node => collectText(node)),
+    ['<$0.0001', '<$0.0001', '$0.00', '$0.00'],
+  )
 
-  const empty = setupSummary({ breakdown: [], summary: summaryData({ requests: 0, totalTokens: 0 }) })
-  tree = empty.render()
-  findAllElements(tree, element => element.type === 'button')[2]!.props.onClick()
-  tree = empty.render()
-  expansion = byClass(tree, 'dsh-ai-usage-summaryExpansion')[0]!
-  assert.equal(collectText(expansion), 'No requests')
+  // A partial range with costParts stays interactive and shows the supplied parts without a caveat line.
+  const partial = setupSummary({ costCoverage: 'partial' })
+  tree = partial.render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.equal(cells[1]!.type, 'button')
+  assert.equal(collectText(cells[1]!), 'Cost$1.25')
+  cells[1]!.props.onClick()
+  tree = partial.render()
+  cells = byClass(tree, 'dsh-ai-usage-stat')
+  assert.deepEqual(
+    byClass(cells[1]!, 'dsh-ai-usage-statPartValue').map(node => collectText(node)),
+    ['$0.50', '$0.25', '$0.30', '$0.20'],
+  )
+  assert.doesNotMatch(collectText(tree), /Known prices only/)
 })
 
 interface DeferredCall {
@@ -377,7 +395,6 @@ test('header direct update button sends one pricing request, shows Updating then
   assert.match(String(updateButton.props['aria-label']), /^Update pricing: Pricing updated.*Models: 3/)
   assert.doesNotMatch(collectText(header), /Models: 3|Pricing updated/)
 
-  // Two rapid taps still issue a single pricing request; the button disables itself.
   updateButton.props.onClick()
   updateButton.props.onClick()
   assert.equal(page.calls.length, 2)
@@ -398,7 +415,6 @@ test('header direct update button sends one pricing request, shows Updating then
   })
   await page.flush()
   tree = page.render()
-  // Pricing success triggers the query refresh; its metadata stays out of visible header text.
   assert.equal(page.calls.length, 3)
   assert.equal(page.calls[2]!.method, 'usage.query')
   headerButtons = findAllElements(findAllElements(tree, element => element.type === 'header')[0]!, element => element.type === 'button')
@@ -528,7 +544,6 @@ test('load and pricing errors can coexist and each alert retries its own request
   assert.equal(findAllElements(loadAlert, element => element.type === 'button').length, 1)
   assert.equal(findAllElements(pricingAlert, element => element.type === 'button').length, 1)
 
-  // The load-error retry reloads usage data and leaves the pricing error in place.
   findAllElements(loadAlert, element => element.type === 'button')[0]!.props.onClick()
   tree = page.render()
   assert.equal(page.calls.length, 4)
@@ -538,7 +553,6 @@ test('load and pricing errors can coexist and each alert retries its own request
   assert.equal(alerts.length, 1)
   assert.match(collectText(alerts[0]!), /Could not refresh the pricing catalog\./)
 
-  // The pricing-error retry only refreshes pricing, not the usage query.
   findAllElements(alerts[0]!, element => element.type === 'button')[0]!.props.onClick()
   assert.equal(page.calls.length, 5)
   assert.equal(page.calls[4]!.method, 'pricing.refresh')
@@ -548,7 +562,7 @@ test('load and pricing errors can coexist and each alert retries its own request
   page.hooks.dispose()
 })
 
-test('obsolete pricing details styles are removed and compact summary button styles remain', () => {
+test('summary and obsolete styles match the compact in-cell design and container breakpoints', () => {
   for (const obsolete of [
     'dsh-ai-usage-pricingDetails',
     'dsh-ai-usage-pricingSummary',
@@ -557,21 +571,56 @@ test('obsolete pricing details styles are removed and compact summary button sty
     'dsh-ai-usage-statDetails',
     'dsh-ai-usage-statMeta',
     'dsh-ai-usage-split',
+    'dsh-ai-usage-summaryExpansion',
+    'dsh-ai-usage-expansionGrid',
+    'dsh-ai-usage-expansionList',
+    'dsh-ai-usage-statNote',
+    'dsh-ai-usage-barChartNote',
+    'dsh-ai-usage-tooltipNote',
   ]) {
     assert.equal(USAGE_PAGE_CSS.includes(obsolete), false, obsolete)
   }
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-stat:focus-visible/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-stat\.dsh-ai-usage-statActive/)
-  assert.match(USAGE_PAGE_CSS, /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-summaryExpansion\s*\{[^}]*grid-column:\s*1 \/ -1/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-body\s*\{[^}]*container-type:\s*inline-size/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-summary\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-summary\s*\{[^}]*grid-auto-rows:\s*64px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-stat\s*\{[^}]*height:\s*64px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-stat\s*\{[^}]*padding:\s*0 14px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statLabel\s*\{[^}]*font-size:\s*12px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statValue\s*\{[^}]*font-size:\s*18px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statValue\s*\{[^}]*white-space:\s*nowrap/)
-  assert.doesNotMatch(USAGE_PAGE_CSS, /\.dsh-ai-usage-statValue\s*\{[^}]*overflow-wrap:\s*anywhere/)
-  const containerStart = USAGE_PAGE_CSS.indexOf('@container (max-width: 480px)')
-  assert.ok(containerStart >= 0)
-  const narrowContainer = USAGE_PAGE_CSS.slice(containerStart)
-  assert.match(narrowContainer, /\.dsh-ai-usage-summary\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
-  assert.match(narrowContainer, /\.dsh-ai-usage-stat \+ \.dsh-ai-usage-stat\s*\{[^}]*border-left:\s*0;/)
-  assert.match(narrowContainer, /\.dsh-ai-usage-stat:nth-child\(even\)\s*\{[^}]*border-left:\s*0\.5px solid/)
-  assert.match(narrowContainer, /\.dsh-ai-usage-stat:nth-child\(n \+ 3\)\s*\{[^}]*border-top:\s*0\.5px solid/)
+  assert.doesNotMatch(USAGE_PAGE_CSS, /\.dsh-ai-usage-statValue\s*\{[^}]*(?:overflow\s*:|text-overflow:|overflow-wrap:)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-stat:focus-visible/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statInteractive\[aria-pressed='true'\]/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statParts\s*\{[^}]*column-gap:\s*4px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statPart\s*\{[^}]*gap:\s*2px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statPartLabel\s*\{[^}]*font-size:\s*10\.5px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statPartValue\s*\{[^}]*font-size:\s*11\.5px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statPartValue\s*\{[^}]*white-space:\s*nowrap/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statPartValue\s*\{[^}]*text-align:\s*right/)
+  assert.doesNotMatch(USAGE_PAGE_CSS, /\.dsh-ai-usage-statPartValue\s*\{[^}]*(?:overflow\s*:|text-overflow:|overflow-wrap:\s*anywhere)/)
+
+  const mediumStart = USAGE_PAGE_CSS.indexOf('@container (max-width: 760px)')
+  const compactStart = USAGE_PAGE_CSS.indexOf('@container (max-width: 480px)')
+  const narrowStart = USAGE_PAGE_CSS.indexOf('@container (max-width: 440px)')
+  const fourColNarrowStart = USAGE_PAGE_CSS.indexOf('@container (min-width: 761px) and (max-width: 880px)')
+  assert.ok(mediumStart >= 0)
+  assert.ok(compactStart > mediumStart)
+  assert.ok(narrowStart > compactStart)
+  assert.ok(fourColNarrowStart > narrowStart)
+  const medium = USAGE_PAGE_CSS.slice(mediumStart, compactStart)
+  assert.match(medium, /\.dsh-ai-usage-summary\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+  assert.match(medium, /\.dsh-ai-usage-stat \+ \.dsh-ai-usage-stat\s*\{[^}]*border-left:\s*0;/)
+  assert.match(medium, /\.dsh-ai-usage-stat:nth-child\(even\)\s*\{[^}]*border-left:\s*0\.5px solid/)
+  assert.match(medium, /\.dsh-ai-usage-stat:nth-child\(n \+ 3\)\s*\{[^}]*border-top:\s*0\.5px solid/)
+  const compact = USAGE_PAGE_CSS.slice(compactStart, narrowStart)
+  assert.match(compact, /\.dsh-ai-usage-stat\s*\{[^}]*padding:\s*0 8px/)
+  assert.match(compact, /\.dsh-ai-usage-statValue\s*\{[^}]*font-size:\s*clamp\(14px, 5\.4cqw, 18px\)/)
+  const narrow = USAGE_PAGE_CSS.slice(narrowStart, fourColNarrowStart)
+  assert.match(narrow, /\.dsh-ai-usage-statPart\s*\{[^}]*flex-direction:\s*column/)
+  assert.match(narrow, /\.dsh-ai-usage-statPart\s*\{[^}]*align-items:\s*flex-start/)
+  assert.match(narrow, /\.dsh-ai-usage-statPartValue\s*\{[^}]*align-self:\s*stretch/)
+  const fourColNarrow = USAGE_PAGE_CSS.slice(fourColNarrowStart)
+  assert.match(fourColNarrow, /\.dsh-ai-usage-statPart\s*\{[^}]*flex-direction:\s*column/)
+  assert.match(fourColNarrow, /\.dsh-ai-usage-statPart\s*\{[^}]*align-items:\s*flex-start/)
+  assert.match(fourColNarrow, /\.dsh-ai-usage-statPartValue\s*\{[^}]*align-self:\s*stretch/)
 })

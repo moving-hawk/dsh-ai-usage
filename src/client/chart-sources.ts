@@ -391,14 +391,102 @@ export function buildChartSourcePlan(
 }
 
 /**
- * Format a source row's cost: unknown quotes show a dash, while known quotes
- * (including explicit free) show USD. Partially known `other` rows show the
- * known subtotal; the chart-level note marks it as partial.
+ * Format a source row's cost: unknown quotes show a dash, while fully known
+ * quotes (including explicit free) show USD. A folded `other` group that mixes
+ * known and unknown prices also shows a dash instead of an unqualified
+ * subtotal; the click-through source list keeps each row's own value.
  * @param row - source or group cost fields.
  * @returns display string.
  */
-export function sourceCostLabel(row: { hasKnownCost: boolean; knownCostUsd: number }): string {
-  return row.hasKnownCost ? formatUsd(row.knownCostUsd) : '—'
+export function sourceCostLabel(row: {
+  hasKnownCost: boolean
+  hasUnknownCost?: boolean
+  knownCostUsd: number
+}): string {
+  if (!row.hasKnownCost || row.hasUnknownCost === true) return '—'
+  return formatUsd(row.knownCostUsd)
+}
+
+/** Minimum gap between a tooltip and the chart's top/bottom edges. */
+export const TOOLTIP_EDGE_MARGIN_VERTICAL = 8
+
+/** Estimated tooltip height for padding, title, and the two summary rows. */
+const TOOLTIP_FIXED_HEIGHT = 90
+
+/** Estimated height reserved for the "click to see all" hint row. */
+const TOOLTIP_HINT_HEIGHT = 20
+
+export interface TooltipSourceBudget {
+  /** How many leading source groups fit in the tooltip. */
+  visibleCount: number
+  /** Remaining groups available by clicking the chart for the full list. */
+  hiddenCount: number
+}
+
+export interface TooltipSourceEstimate {
+  /** First-line model label (or the localized folded-other label). */
+  label: string
+  /** Second-line provider name, absent for the folded-other group. */
+  provider?: string
+}
+
+const TOOLTIP_SOURCE_LINE_HEIGHT = 15
+const TOOLTIP_SOURCE_MIN_ROW_HEIGHT = 32
+const TOOLTIP_SOURCE_CONTENT_INSET = 34
+
+function estimateTooltipRowHeight(row: TooltipSourceEstimate, maxWidth: number): number {
+  const contentWidth = Math.max(40, maxWidth - TOOLTIP_SOURCE_CONTENT_INSET)
+  const modelLines = Math.max(1, Math.ceil((row.label.length * 6.2) / contentWidth))
+  const metaChars = (row.provider?.length ?? 0) + 24
+  const metaLines = Math.max(1, Math.ceil((metaChars * 5.8) / contentWidth))
+  return Math.max(
+    TOOLTIP_SOURCE_MIN_ROW_HEIGHT,
+    (modelLines + metaLines) * TOOLTIP_SOURCE_LINE_HEIGHT + 2,
+  )
+}
+
+/**
+ * Decide how many tooltip source groups fit inside the chart frame. Each
+ * source is rendered as two lines (model, then provider/tokens/amount); when
+ * row estimates are provided, wrapped model/provider lengths are included.
+ * The estimate uses the tooltip's clamped max width and the frame's real
+ * height. When the full list does not fit, leading groups are kept and one
+ * hint row is reserved for the click-through full source panel.
+ * @param groupCount - number of source groups available for the bucket.
+ * @param maxWidth - tooltip max width already clamped to the chart frame.
+ * @param frameHeight - rendered chart frame height in CSS pixels.
+ * @param rows - optional labels/providers used to estimate wrapped row heights.
+ * @returns visible source count and hidden leftover count.
+ */
+export function fitTooltipSources(
+  groupCount: number,
+  maxWidth: number,
+  frameHeight: number,
+  rows?: readonly TooltipSourceEstimate[],
+): TooltipSourceBudget {
+  const total = Math.max(0, Math.floor(groupCount))
+  if (total === 0) return { visibleCount: 0, hiddenCount: 0 }
+  const availableHeight = Math.max(0, frameHeight - 2 * TOOLTIP_EDGE_MARGIN_VERTICAL)
+  const room = Math.max(0, availableHeight - TOOLTIP_FIXED_HEIGHT)
+  const fallbackRowHeight = maxWidth >= 240 ? 32 : maxWidth >= 160 ? 38 : 44
+  const heights = Array.from({ length: total }, (_, index) => {
+    const row = rows?.[index]
+    return row === undefined
+      ? fallbackRowHeight
+      : estimateTooltipRowHeight(row, maxWidth)
+  })
+  const totalHeight = heights.reduce((sum, height) => sum + height, 0)
+  if (totalHeight <= room) return { visibleCount: total, hiddenCount: 0 }
+  // Reserve the full click-through hint first; rows get only what remains.
+  // If even the first row does not fit, show zero rows and keep the hint.
+  const limit = Math.max(0, room - TOOLTIP_HINT_HEIGHT)
+  let used = 0
+  let visibleCount = 0
+  while (visibleCount < total - 1 && used + heights[visibleCount]! <= limit) {
+    used += heights[visibleCount]!
+    visibleCount += 1
+  }
+  return { visibleCount, hiddenCount: total - visibleCount }
 }
 
 /** Preferred maximum tooltip width in pixels. */

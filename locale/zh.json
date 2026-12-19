@@ -47,12 +47,12 @@
   "summary": {
     "aria": "用量概览",
     "totalTokens": "总 Token",
-    "cost": "预估费用 (USD)",
+    "cost": "金额",
     "requests": "请求次数",
     "cacheHitRate": "缓存命中率",
     "short": {
       "tokens": "Token",
-      "cost": "费用",
+      "cost": "金额",
       "requests": "请求",
       "cacheHitRate": "命中率"
     },
@@ -63,31 +63,25 @@
     "pricingUpdated": "价格表更新于 {time}",
     "pricingNotFetched": "价格表尚未加载",
     "pricingModels": "模型数：{count}",
-    "knownOnly": "仅含已知报价",
     "hit": "命中",
     "miss": "未命中",
-    "totalInput": "总输入",
-    "hitTitle": "命中 Token（缓存读）",
-    "missTitle": "未命中 Token（输入 + 缓存写）",
-    "totalInputTitle": "总输入 Token（输入 + 缓存读 + 缓存写）",
-    "noRequests": "暂无请求",
-    "costUnknown": "无报价"
+    "read": "读",
+    "write": "写"
   },
   "chart": {
     "ariaLabel": "用量柱状图",
     "slotAria": "{time} 用量",
     "tokens": "Token",
-    "cost": "$",
+    "cost": "金额",
     "empty": "该时间范围内暂无用量。",
-    "emptyCost": "该时间范围内暂无预估费用。",
     "totalTokens": "总 Token",
-    "tooltipCost": "预估费用",
-    "noPricing": "无报价",
-    "allFree": "该区间预估费用为 $0.00",
+    "tooltipCost": "金额",
+    "noPricing": "该时间范围内暂无金额数据。",
     "other": "其他",
     "sources": "来源",
     "sourceDetails": "来源明细",
-    "close": "关闭"
+    "close": "关闭",
+    "moreSources": "点击查看全部"
   },
   "table": {
     "title": "明细",
@@ -98,14 +92,14 @@
     "inputTokens": "输入 Token",
     "outputTokens": "输出 Token",
     "cacheTokens": "缓存 Token（读 / 写）",
-    "cost": "预估费用 (USD)",
+    "cost": "金额",
     "status": "定价状态",
     "short": {
       "requests": "请求",
       "input": "输入",
       "output": "输出",
       "cache": "读·写",
-      "cost": "$",
+      "cost": "金额",
       "status": "状态"
     },
     "empty": "当前筛选条件下暂无用量数据。",
