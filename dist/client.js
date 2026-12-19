@@ -632,6 +632,13 @@ function HintBubble({ label, children, placement = "top", id, className }) {
 }
 
 // src/client/components/BreakdownTable.tsx
+/**
+* Compact breakdown table: one merged model column (model and muted provider,
+* with a small status dot on the far left), right-aligned tabular numbers where
+* every token column stacks its USD cost share underneath, and a final total
+* column. The standard API unit price lives in the status dot's hint bubble so
+* it stays available without taking table width.
+*/
 const STATUS_KEYS = {
 	matched: "table.statusValue.matched",
 	reference: "table.statusValue.reference",
@@ -653,6 +660,28 @@ function colHeader({ short, full, numeric = false }) {
 		className: numeric ? "dsh-ai-usage-num" : void 0,
 		"aria-label": full,
 		children: short
+	});
+}
+function SearchIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		className: "dsh-ai-usage-tableSearchIcon",
+		"aria-hidden": "true",
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+			width: "13",
+			height: "13",
+			viewBox: "0 0 16 16",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: "1.5",
+			strokeLinecap: "round",
+			"aria-hidden": "true",
+			focusable: "false",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("circle", {
+				cx: "7",
+				cy: "7",
+				r: "4.25"
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M10.25 10.25 13.5 13.5" })]
+		})
 	});
 }
 /**
@@ -678,14 +707,44 @@ function metricCell(main, sub) {
 	})] });
 }
 function BreakdownTable({ rows, t }) {
+	const [query, setQuery] = (0, react.useState)("");
 	const visibleRows = rows.filter((row) => !isHiddenUnknownRow(row));
 	const orderedRows = sortBreakdownRows(visibleRows);
-	const hasCacheWrite = orderedRows.some((row) => row.cacheWriteTokens > 0);
+	const keyword = query.trim().toLowerCase();
+	const filteredRows = keyword === "" ? orderedRows : orderedRows.filter((row) => row.model.toLowerCase().includes(keyword) || row.provider.toLowerCase().includes(keyword));
+	const hasCacheWrite = filteredRows.some((row) => row.cacheWriteTokens > 0);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
 		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel",
 		children: orderedRows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-empty",
 			children: t("table.empty")
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "dsh-ai-usage-tableSearch",
+			children: [
+				SearchIcon(),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					type: "text",
+					className: "dsh-ai-usage-tableSearchInput",
+					value: query,
+					placeholder: t("table.filterPlaceholder"),
+					"aria-label": t("table.filterPlaceholder"),
+					onChange: (event) => {
+						setQuery(event.target.value);
+					}
+				}),
+				query === "" ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: "dsh-ai-usage-tableSearchClear",
+					"aria-label": t("table.clearFilter"),
+					onClick: () => {
+						setQuery("");
+					},
+					children: "×"
+				})
+			]
+		}), filteredRows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "dsh-ai-usage-empty dsh-ai-usage-tableEmpty",
+			children: t("table.noMatch")
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-tableWrap",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
@@ -724,7 +783,7 @@ function BreakdownTable({ rows, t }) {
 						full: t("table.total"),
 						numeric: true
 					})
-				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: orderedRows.map((row, index) => {
+				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: filteredRows.map((row, index) => {
 					const statusText = t(STATUS_KEYS[row.pricingStatus]);
 					const hintId = `dsh-ai-usage-status-${index}`;
 					const unitPricing = row.unitPricing;
@@ -781,7 +840,7 @@ function BreakdownTable({ rows, t }) {
 					] }, `${row.provider}\u0000${row.model}`);
 				}) })]
 			})
-		})
+		})] })
 	});
 }
 
@@ -2747,6 +2806,9 @@ var en_default = {
 		"unitPricingAria": "Standard API price per 1M tokens: {prices}",
 		"unitPricingLine": "{prices} /M",
 		"empty": "No usage matches the current filters.",
+		"filterPlaceholder": "Filter model or provider…",
+		"clearFilter": "Clear filter",
+		"noMatch": "No models or providers match this filter.",
 		"statusValue": {
 			"matched": "Matched",
 			"reference": "Reference price",
@@ -2857,6 +2919,9 @@ var zh_default = {
 		"unitPricingAria": "标准 API 单价（$/1M）：{prices}",
 		"unitPricingLine": "{prices} /M",
 		"empty": "当前筛选条件下暂无用量数据。",
+		"filterPlaceholder": "筛选模型 / Provider…",
+		"clearFilter": "清空筛选",
+		"noMatch": "没有匹配的模型或 Provider。",
 		"statusValue": {
 			"matched": "已匹配",
 			"reference": "参考官方价",
@@ -3717,8 +3782,10 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-statusHint > .dsh-ai-usage-hintBubble {
-  left: 0;
-  transform: none;
+  top: 50%;
+  bottom: auto;
+  left: calc(100% + 8px);
+  transform: translateY(-50%);
 }
 
 .dsh-ai-usage-statusDot {
@@ -3782,12 +3849,22 @@ const USAGE_PAGE_CSS = `
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
 @container (min-width: 1080px) {
   .dsh-ai-usage-layout {
     grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+    align-items: stretch;
+  }
+
+  .dsh-ai-usage-tablePanel {
+    height: 100%;
+    max-height: 420px;
+  }
+
+  .dsh-ai-usage-tableWrap {
+    max-height: none;
   }
 }
 
@@ -3802,12 +3879,15 @@ const USAGE_PAGE_CSS = `
   min-width: 0;
   overflow: hidden;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-xl);
+  border-radius: var(--dsw-radius-xl, 20px);
   background: var(--dsw-alias-settings-card-fill);
 }
 
 .dsh-ai-usage-tablePanel {
-  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .dsh-ai-usage-panelHead {
@@ -3936,8 +4016,111 @@ const USAGE_PAGE_CSS = `
   font-variant-numeric: tabular-nums;
 }
 
+.dsh-ai-usage-tableSearch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 28px;
+  margin: 8px 10px 6px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-tableSearch:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-tableSearchIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-tableSearchInput {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+}
+
+.dsh-ai-usage-tableSearchInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-tableSearchClear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-tableSearchClear:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-tableSearchClear:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.dsh-ai-usage-tableEmpty {
+  padding: 28px 20px;
+}
+
 .dsh-ai-usage-tableWrap {
+  flex: 1;
+  min-height: 0;
+  max-height: 460px;
   overflow-x: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 55%, transparent) transparent;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 50%, transparent) padding-box;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 72%, transparent) padding-box;
 }
 
 .dsh-ai-usage-table {
@@ -3950,12 +4133,19 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-table th {
   padding: 7px 6px;
-  background: var(--dsw-alias-bg-module-platform);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform));
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
+}
+
+.dsh-ai-usage-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform));
 }
 
 .dsh-ai-usage-table th:first-child,

@@ -550,8 +550,10 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-statusHint > .dsh-ai-usage-hintBubble {
-  left: 0;
-  transform: none;
+  top: 50%;
+  bottom: auto;
+  left: calc(100% + 8px);
+  transform: translateY(-50%);
 }
 
 .dsh-ai-usage-statusDot {
@@ -615,12 +617,22 @@ export const USAGE_PAGE_CSS = `
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
 @container (min-width: 1080px) {
   .dsh-ai-usage-layout {
     grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+    align-items: stretch;
+  }
+
+  .dsh-ai-usage-tablePanel {
+    height: 100%;
+    max-height: 420px;
+  }
+
+  .dsh-ai-usage-tableWrap {
+    max-height: none;
   }
 }
 
@@ -635,12 +647,15 @@ export const USAGE_PAGE_CSS = `
   min-width: 0;
   overflow: hidden;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-xl);
+  border-radius: var(--dsw-radius-xl, 20px);
   background: var(--dsw-alias-settings-card-fill);
 }
 
 .dsh-ai-usage-tablePanel {
-  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .dsh-ai-usage-panelHead {
@@ -769,8 +784,111 @@ export const USAGE_PAGE_CSS = `
   font-variant-numeric: tabular-nums;
 }
 
+.dsh-ai-usage-tableSearch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 28px;
+  margin: 8px 10px 6px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-tableSearch:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-tableSearchIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-tableSearchInput {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+}
+
+.dsh-ai-usage-tableSearchInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-tableSearchClear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-tableSearchClear:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-tableSearchClear:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.dsh-ai-usage-tableEmpty {
+  padding: 28px 20px;
+}
+
 .dsh-ai-usage-tableWrap {
+  flex: 1;
+  min-height: 0;
+  max-height: 460px;
   overflow-x: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 55%, transparent) transparent;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 50%, transparent) padding-box;
+}
+
+.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 72%, transparent) padding-box;
 }
 
 .dsh-ai-usage-table {
@@ -783,12 +901,19 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-table th {
   padding: 7px 6px;
-  background: var(--dsw-alias-bg-module-platform);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform));
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
+}
+
+.dsh-ai-usage-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform));
 }
 
 .dsh-ai-usage-table th:first-child,

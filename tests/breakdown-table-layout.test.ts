@@ -37,6 +37,9 @@ const MESSAGES: Record<string, string> = {
   'table.statusValue.free': 'Free',
   'table.statusValue.noPrice': 'No price',
   'table.statusValue.unmatched': 'Unmatched',
+  'table.filterPlaceholder': 'Filter model or provider…',
+  'table.clearFilter': 'Clear filter',
+  'table.noMatch': 'No models or providers match this filter.',
 }
 
 function t(key: string, params: Record<string, unknown> = {}): string {
@@ -65,13 +68,20 @@ function row(overrides: Record<string, unknown>) {
   }
 }
 
-function renderTable(rows: unknown[]) {
+function setupTable(rows: unknown[]) {
   const hooks = createHooks()
   const load = createLoader(hooks.react, createJsxRuntime())
   const { BreakdownTable } = load(path.join(projectRoot, 'src/client/components/BreakdownTable.tsx')).exports as {
     BreakdownTable: (props: unknown) => unknown
   }
-  return hooks.render(BreakdownTable, { rows, t })
+  const props = { rows, t }
+  return {
+    render: () => hooks.render(BreakdownTable, props),
+  }
+}
+
+function renderTable(rows: unknown[]) {
+  return setupTable(rows).render()
 }
 
 function byClass(node: unknown, className: string): JsxElement[] {
@@ -94,6 +104,10 @@ function bodyRows(tree: unknown): JsxElement[] {
 
 function bodyCells(row: JsxElement): JsxElement[] {
   return findAllElements(row, element => element.type === 'td')
+}
+
+function modelNames(tree: unknown): string[] {
+  return byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node))
 }
 
 test('breakdown has no title bar, slims to six columns, and starts directly at the table header', () => {
@@ -332,8 +346,71 @@ test('all placeholder rows render the empty state without a title bar', () => {
   ])
   assert.equal(byClass(tree, 'dsh-ai-usage-tdModel').length, 0)
   assert.equal(byClass(tree, 'dsh-ai-usage-panelHead').length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearch').length, 0)
   assert.equal(findAllElements(tree, element => element.type === 'table').length, 0)
   const empty = byClass(tree, 'dsh-ai-usage-empty')[0]
   assert.ok(empty)
   assert.equal(collectText(empty!), 'No usage matches the current filters.')
+})
+
+test('search filters rows case-insensitively by model or provider and clear restores all rows', () => {
+  const { render } = setupTable([
+    row({ provider: 'OpenAI', model: 'GPT-4o', costUsd: 5, totalTokens: 500 }),
+    row({ provider: 'anthropic', model: 'Claude-3', costUsd: 4, totalTokens: 400 }),
+    row({ provider: 'ollama', model: 'llama3', costUsd: 1, totalTokens: 100 }),
+  ])
+  let tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearch').length, 1)
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchIcon').length, 1)
+  let input = byClass(tree, 'dsh-ai-usage-tableSearchInput')[0]!
+  assert.equal(input.props.type, 'text')
+  assert.equal(input.props.value, '')
+  assert.equal(input.props.placeholder, 'Filter model or provider…')
+  assert.equal(input.props['aria-label'], 'Filter model or provider…')
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchClear').length, 0)
+  assert.deepEqual(modelNames(tree), ['GPT-4o', 'Claude-3', 'llama3'])
+
+  input.props.onChange({ target: { value: 'gPt' } })
+  tree = render()
+  assert.deepEqual(modelNames(tree), ['GPT-4o'], 'model match ignores case')
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchClear').length, 1)
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchClear')[0]!.props['aria-label'], 'Clear filter')
+
+  byClass(tree, 'dsh-ai-usage-tableSearchInput')[0]!.props.onChange({ target: { value: 'ANTHROPIC' } })
+  tree = render()
+  assert.deepEqual(modelNames(tree), ['Claude-3'], 'provider match ignores case')
+
+  byClass(tree, 'dsh-ai-usage-tableSearchInput')[0]!.props.onChange({ target: { value: '  ollama  ' } })
+  tree = render()
+  assert.deepEqual(modelNames(tree), ['llama3'], 'surrounding whitespace is ignored')
+
+  byClass(tree, 'dsh-ai-usage-tableSearchClear')[0]!.props.onClick()
+  tree = render()
+  assert.deepEqual(modelNames(tree), ['GPT-4o', 'Claude-3', 'llama3'])
+  input = byClass(tree, 'dsh-ai-usage-tableSearchInput')[0]!
+  assert.equal(input.props.value, '')
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchClear').length, 0)
+})
+
+test('search with no matching model or provider shows an empty result while keeping the search and clear controls', () => {
+  const { render } = setupTable([
+    row({ provider: 'openai', model: 'gpt-4o', costUsd: 5, totalTokens: 500 }),
+    row({ provider: 'anthropic', model: 'claude-3', costUsd: 4, totalTokens: 400 }),
+  ])
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-tableSearchInput')[0]!.props.onChange({ target: { value: 'no-such-model' } })
+  tree = render()
+  assert.equal(findAllElements(tree, element => element.type === 'table').length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-tdModel').length, 0)
+  const empty = byClass(tree, 'dsh-ai-usage-tableEmpty')[0]!
+  assert.ok(empty)
+  assert.equal(collectText(empty), 'No models or providers match this filter.')
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchInput').length, 1)
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableSearchClear').length, 1)
+
+  byClass(tree, 'dsh-ai-usage-tableSearchClear')[0]!.props.onClick()
+  tree = render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-tableEmpty').length, 0)
+  assert.equal(findAllElements(tree, element => element.type === 'table').length, 1)
+  assert.deepEqual(modelNames(tree), ['gpt-4o', 'claude-3'])
 })

@@ -99,6 +99,9 @@
     "unitPricingAria": "标准 API 单价（$/1M）：{prices}",
     "unitPricingLine": "{prices} /M",
     "empty": "当前筛选条件下暂无用量数据。",
+    "filterPlaceholder": "筛选模型 / Provider…",
+    "clearFilter": "清空筛选",
+    "noMatch": "没有匹配的模型或 Provider。",
     "statusValue": {
       "matched": "已匹配",
       "reference": "参考官方价",

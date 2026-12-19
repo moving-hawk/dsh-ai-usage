@@ -99,6 +99,9 @@
     "unitPricingAria": "Standard API price per 1M tokens: {prices}",
     "unitPricingLine": "{prices} /M",
     "empty": "No usage matches the current filters.",
+    "filterPlaceholder": "Filter model or provider…",
+    "clearFilter": "Clear filter",
+    "noMatch": "No models or providers match this filter.",
     "statusValue": {
       "matched": "Matched",
       "reference": "Reference price",

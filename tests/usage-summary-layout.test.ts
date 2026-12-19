@@ -299,7 +299,7 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading h1\s*\{[^}]*font-weight:\s*500/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading\s*\{[^}]*padding-top:\s*28px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-settings-card-stroke\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-xl\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-xl,\s*20px\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*align-items:\s*center/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*justify-content:\s*space-between/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*flex-wrap:\s*wrap/)
@@ -359,4 +359,49 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   const tooltipBlock = USAGE_PAGE_CSS.slice(tooltipStart, USAGE_PAGE_CSS.indexOf('}', tooltipStart) + 1)
   assert.doesNotMatch(tooltipBlock, /top:\s*8px/)
   assert.doesNotMatch(tooltipBlock, /transform:\s*translateX/)
+})
+
+test('dual-column layout stretches equal-height panels and the breakdown card clips its rounded content', () => {
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-layout\s*\{[^}]*align-items:\s*stretch/)
+  const containerStart = USAGE_PAGE_CSS.indexOf('@container (min-width: 1080px)')
+  assert.ok(containerStart >= 0, 'dual-column container query exists')
+  const containerEnd = USAGE_PAGE_CSS.indexOf('.dsh-ai-usage-loading', containerStart)
+  const containerBlock = USAGE_PAGE_CSS.slice(containerStart, containerEnd === -1 ? undefined : containerEnd)
+  assert.match(
+    containerBlock,
+    /\.dsh-ai-usage-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*54fr\)\s*minmax\(0,\s*46fr\)/,
+  )
+  assert.match(containerBlock, /\.dsh-ai-usage-layout\s*\{[^}]*align-items:\s*stretch/)
+  assert.match(containerBlock, /\.dsh-ai-usage-tablePanel\s*\{[^}]*height:\s*100%/)
+  assert.match(containerBlock, /\.dsh-ai-usage-tablePanel\s*\{[^}]*max-height:\s*420px/)
+  assert.match(containerBlock, /\.dsh-ai-usage-tableWrap\s*\{[^}]*max-height:\s*none/)
+
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*overflow:\s*hidden/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-panel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-xl,\s*20px\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*flex-direction:\s*column/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*min-height:\s*0/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*overflow:\s*hidden/)
+
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*flex:\s*1;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*min-height:\s*0;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*max-height:\s*460px;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-x:\s*auto;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-y:\s*auto;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*scrollbar-width:\s*thin;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*color-mix\(/)
+
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*position:\s*sticky;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*top:\s*0;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*z-index:\s*2;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-table thead th\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,/)
+
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*top:\s*50%;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*bottom:\s*auto;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*left:\s*calc\(100% \+ 8px\);/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*transform:\s*translateY\(-50%\);/)
+
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchClear\s*\{[^}]*border-radius:\s*50%/)
 })
