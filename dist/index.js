@@ -5187,6 +5187,8 @@ const pricingModelEntrySchema = object({
 	name: string(),
 	family: string().optional(),
 	canonicalModelId: string().optional(),
+	releaseDate: string().optional(),
+	lastUpdated: string().optional(),
 	cost: modelCostSchema.optional()
 }).strict();
 const hourBucketSchema = object({

@@ -10,6 +10,7 @@ import {
   type LegacyUsageGlobal,
   type PendingLedgerBatch,
 } from '../src/host/domain.ts'
+import { PricingCatalog, parseModelsDevPayload } from '../src/host/pricing.ts'
 import type { PricingCatalogCache } from '../src/shared/types.ts'
 
 function cache(tag = 'legacy'): PricingCatalogCache {
@@ -146,6 +147,146 @@ test('domain specs preserve ai_usage buckets/cursors and isolate pricing', () =>
   assert.equal(aiUsagePricingDomain.global.schema.safeParse({ ...cache(), pendingBatch: PENDING }).success, false)
   assert.equal(hasPricingCacheData(cache()), true)
   assert.equal(hasPricingCacheData(EMPTY_PRICING_CACHE), false)
+})
+
+test('parsed models.dev pricing cache survives JSON serialization and restart schema readback', async () => {
+  const rawPayload = {
+    openai: {
+      name: 'OpenAI',
+      models: {
+        'gpt-4o': {
+          name: 'GPT-4o',
+          family: 'gpt-4o',
+          canonical_model_id: 'openai/gpt-4o',
+          release_date: '2024-05-13',
+          last_updated: '2025-03-27',
+          cost: { input: 2.5, output: 10, cache_read: 1.25, cache_write: 0, reasoning: 5 },
+        },
+        'release-only': {
+          name: 'Release Only',
+          release_date: '2025-01-15',
+          cost: { input: 0, output: 0 },
+        },
+        'updated-only': {
+          name: 'Updated Only',
+          last_updated: '2025-06-01',
+        },
+        undated: {
+          name: 'Undated',
+        },
+      },
+    },
+  }
+
+  let persistedJson: string | undefined
+  const writer = new PricingCatalog({
+    storage: {
+      load: () => undefined,
+      save: (snapshot) => {
+        persistedJson = JSON.stringify(snapshot)
+      },
+    },
+    fetch: (async () => new Response(JSON.stringify(rawPayload), {
+      status: 200,
+      headers: { etag: '"v-dates"' },
+    })) as typeof fetch,
+    now: () => 1_750_000_000_000,
+  })
+
+  const refreshResult = await writer.refresh(false)
+  assert.equal(refreshResult.ok, true)
+  assert.equal(refreshResult.modelCount, 4)
+  assert.equal(typeof persistedJson, 'string')
+
+  const restartedGlobal: unknown = JSON.parse(persistedJson!)
+  const pricingParsed = aiUsagePricingDomain.global.schema.safeParse(restartedGlobal)
+  assert.equal(pricingParsed.success, true)
+  const legacyParsed = aiUsageDomain.global.schema.safeParse(restartedGlobal)
+  assert.equal(legacyParsed.success, true)
+
+  if (!pricingParsed.success) return
+  assert.deepEqual(pricingParsed.data.models, parseModelsDevPayload(rawPayload))
+  const gpt = pricingParsed.data.models.find(item => item.modelId === 'gpt-4o')
+  assert.equal(gpt?.releaseDate, '2024-05-13')
+  assert.equal(gpt?.lastUpdated, '2025-03-27')
+  const releaseOnly = pricingParsed.data.models.find(item => item.modelId === 'release-only')
+  assert.equal(releaseOnly?.releaseDate, '2025-01-15')
+  assert.equal(releaseOnly?.lastUpdated, undefined)
+  const updatedOnly = pricingParsed.data.models.find(item => item.modelId === 'updated-only')
+  assert.equal(updatedOnly?.releaseDate, undefined)
+  assert.equal(updatedOnly?.lastUpdated, '2025-06-01')
+
+  const restartedCatalog = new PricingCatalog({
+    storage: {
+      load: () => pricingParsed.data,
+      save: () => undefined,
+    },
+  })
+  const loaded = await restartedCatalog.loadCache()
+  assert.deepEqual(loaded, pricingParsed.data)
+})
+
+test('pricing schemas accept legacy entries without date fields and validate date field types', () => {
+  const legacyWithoutDates: PricingCatalogCache = {
+    etag: '"legacy-no-dates"',
+    fetchedAt: 500_000,
+    models: [
+      {
+        providerId: 'openai',
+        providerName: 'OpenAI',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        family: 'gpt-4o',
+        canonicalModelId: 'openai/gpt-4o',
+        cost: { input: 2.5, output: 10 },
+      },
+      {
+        providerId: 'anthropic',
+        providerName: 'Anthropic',
+        modelId: 'claude-sonnet-4',
+        name: 'Claude Sonnet 4',
+      },
+    ],
+  }
+
+  assert.equal(aiUsagePricingDomain.global.schema.safeParse(legacyWithoutDates).success, true)
+  assert.equal(aiUsageDomain.global.schema.safeParse(legacyWithoutDates).success, true)
+
+  const badDateCases: unknown[] = [
+    {
+      fetchedAt: 1,
+      models: [{ providerId: 'p', providerName: 'P', modelId: 'm', name: 'M', releaseDate: 20250101 }],
+    },
+    {
+      fetchedAt: 1,
+      models: [{ providerId: 'p', providerName: 'P', modelId: 'm', name: 'M', lastUpdated: null }],
+    },
+  ]
+  for (const invalid of badDateCases) {
+    assert.equal(aiUsagePricingDomain.global.schema.safeParse(invalid).success, false)
+    assert.equal(aiUsageDomain.global.schema.safeParse(invalid).success, false)
+  }
+})
+
+test('pricing schemas stay strict and reject unknown fields on model entries', () => {
+  const baseEntry = {
+    providerId: 'openai',
+    providerName: 'OpenAI',
+    modelId: 'gpt-4o',
+    name: 'GPT-4o',
+    releaseDate: '2024-05-13',
+    lastUpdated: '2025-03-27',
+  }
+  const unknownFieldEntries: unknown[] = [
+    { ...baseEntry, unexpectedField: 'boom' },
+    { ...baseEntry, release_date: '2024-05-13' },
+    { ...baseEntry, last_updated: '2025-03-27' },
+  ]
+  for (const entry of unknownFieldEntries) {
+    const candidate = { fetchedAt: 1, models: [entry] }
+    assert.equal(aiUsagePricingDomain.global.schema.safeParse(candidate).success, false)
+    assert.equal(aiUsageDomain.global.schema.safeParse(candidate).success, false)
+  }
 })
 
 test('legacy pricing is cleared only after the new-domain copy is durably persisted', async () => {

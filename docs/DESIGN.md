@@ -68,6 +68,8 @@ export interface PricingModelEntry {
   modelId: string;
   name: string;
   family?: string;
+  releaseDate?: string;     // 模型发布日期，旧缓存可缺省
+  lastUpdated?: string;     // 模型最后更新日期，旧缓存可缺省
   canonicalModelId?: string; // 如 "deepseek/deepseek-v4-pro-0813"
   cost?: ModelCost;          // undefined 表示未知价格；输入零价不代表输出免费
 }

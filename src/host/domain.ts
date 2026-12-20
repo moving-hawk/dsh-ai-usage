@@ -27,6 +27,8 @@ const pricingModelEntrySchema: z.ZodType<PricingModelEntry> = z.object({
   name: z.string(),
   family: z.string().optional(),
   canonicalModelId: z.string().optional(),
+  releaseDate: z.string().optional(),
+  lastUpdated: z.string().optional(),
   cost: modelCostSchema.optional(),
 }).strict()
 
