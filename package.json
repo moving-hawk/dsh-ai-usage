@@ -1,8 +1,11 @@
 {
   "name": "@moving-hawk/dsh-ai-usage",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "DeepSeek Harness plugin that tracks token usage and estimates API cost by provider and model, with a stacked chart, breakdown table, and models.dev pricing catalog.",
   "repository": {
     "type": "git",
@@ -59,7 +62,8 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"tests/**/*.test.ts\""
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

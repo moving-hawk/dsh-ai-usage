@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI Usage",
-    "description": "Adds a Usage panel to the sidebar with token counts and estimated API cost by provider and model. The AI Usage page has three cards: a stacked hourly or daily Token/Cost chart, a breakdown table with per-model requests, tokens, cost splits, and pricing status dots, and a searchable models.dev pricing catalog. Use the toolbar to choose 24h, 7d, 30d, All, or a custom date range, switch granularity, filter by provider or model, and click Refresh to re-fetch pricing and usage. Costs are USD estimates from public models.dev list prices (shown per 1M tokens), not your provider's bill; models with no quote show —. Usage statistics, request counts, and cost estimates stay in local DSH storage and are never uploaded; the only outbound request fetches the models.dev pricing catalog. Disabling the plugin removes the panel and stops new accounting while keeping recorded history.",
+    "description": "Tracks token usage and estimates API cost by provider and model, with trend charts, breakdown tables, and a pricing catalog.",
     "detail": "docs/detail.en.md"
   },
   "nav": {

@@ -17,9 +17,15 @@ Token usage and estimated API cost dashboard plugin for [DeepSeek Harness (DSH)]
 
 Requires DeepSeek Harness `^0.3.0-rc.4`.
 
+### Option 1: CLI
+
 ```bash
-dsh plugin install https://github.com/moving-hawk/dsh-ai-usage
+dsh plugin install @moving-hawk/dsh-ai-usage
 ```
+
+### Option 2: Web UI
+
+Open the **Plugins** page in the DSH Web GUI, click install, and enter `@moving-hawk/dsh-ai-usage`.
 
 ## Development
 

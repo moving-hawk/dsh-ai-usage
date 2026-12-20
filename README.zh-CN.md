@@ -17,9 +17,15 @@
 
 需要 DeepSeek Harness `^0.3.0-rc.4`。
 
+### 方式一：CLI 安装
+
 ```bash
-dsh plugin install https://github.com/moving-hawk/dsh-ai-usage
+dsh plugin install @moving-hawk/dsh-ai-usage
 ```
+
+### 方式二：Web 插件页安装
+
+在 DSH Web 界面的侧栏打开「插件」页面，点击安装并输入 `@moving-hawk/dsh-ai-usage` 即可。
 
 ## 开发
 
