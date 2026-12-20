@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import * as hostPlugin from '../src/host/index.ts'
 import {
   EMPTY_PRICING_CACHE,
@@ -574,6 +574,20 @@ async function statusFrom(rpcHandler: () => HostRpcHandler | undefined): Promise
   return { ok: result.ok, ready: result.value?.ready }
 }
 
+async function waitForReady(
+  rpcHandler: () => HostRpcHandler | undefined,
+  ready: boolean,
+  timeoutMs = 1_000,
+): Promise<void> {
+  const startedAt = Date.now()
+  for (;;) {
+    const status = await statusFrom(rpcHandler)
+    if (status.ok && status.ready === ready) return
+    if (Date.now() - startedAt > timeoutMs) throw new Error('indexer readiness was not reached in time')
+    await new Promise<void>(resolve => setTimeout(resolve, 5))
+  }
+}
+
 test('host automatically retries a failed listSessions cold scan and recovers buffered live events', async () => {
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
@@ -748,4 +762,268 @@ test('host cancels pending scan retry timers on dispose and the scheduler handle
   scheduler.reset()
   await new Promise<void>(resolve => setTimeout(resolve, 40))
   assert.equal(fired, 0)
+})
+
+test('host rescans when sessionPersistence becomes available after the completed cold scan', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let listCalls = 0
+  let readCalls = 0
+  const events = historyEvents()
+  const ctx = hostContext(legacyDomain, pricingDomain, {
+    async listSessions() {
+      listCalls += 1
+      return [{ header: { id: 's1' }, live: false, persisted: true }]
+    },
+    async readSession() {
+      readCalls += 1
+      return { session: { id: 's1' }, inheritedEventCount: 0, events }
+    },
+  })
+  const rpcHandler = provideConnection(ctx)
+  const fiber = ctx.plugin(hostPlugin, {})
+  try {
+    await fiber
+    await waitForReady(rpcHandler, true)
+    // The degraded first scan recorded usage but had no persistence watermark.
+    assert.equal(legacyDomain.cursors.get('s1')?.scannedEventCount, undefined)
+    assert.equal(listCalls, 1)
+    assert.equal(readCalls, 1)
+
+    let persistenceListCalls = 0
+    ctx.provide('sessionPersistence', {
+      async list() {
+        persistenceListCalls += 1
+        return [{ header: { id: 's1' }, eventCount: 2, sizeBytes: 1024 }]
+      },
+      async stat() {
+        return undefined
+      },
+    })
+
+    await waitFor(() => legacyDomain.cursors.get('s1')?.scannedEventCount === 2)
+    await new Promise<void>(resolve => setTimeout(resolve, 20))
+    assert.equal(persistenceListCalls, 1)
+    assert.equal(legacyDomain.cursors.get('s1')?.scannedSizeBytes, 1024)
+    assert.equal(listCalls, 2)
+    assert.equal(readCalls, 2)
+    assert.equal(legacyDomain.buckets.get(RECOVERY_KEY)?.requests, 2)
+    assert.deepEqual(await statusFrom(rpcHandler), { ok: true, ready: true })
+  } finally {
+    await fiber.dispose()
+  }
+})
+
+test('host queues a single rescan when sessionPersistence arrives while the cold scan is in flight', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let listCalls = 0
+  let readCalls = 0
+  let releaseFirstRead: (() => void) | undefined
+  let markFirstReadStarted: (() => void) | undefined
+  const firstReadStarted = new Promise<void>((resolve) => {
+    markFirstReadStarted = resolve
+  })
+  const events = historyEvents()
+  const ctx = hostContext(legacyDomain, pricingDomain, {
+    async listSessions() {
+      listCalls += 1
+      return [{ header: { id: 's1' }, live: false, persisted: true }]
+    },
+    async readSession() {
+      readCalls += 1
+      if (readCalls === 1) {
+        markFirstReadStarted?.()
+        return new Promise<unknown>((resolve) => {
+          releaseFirstRead = () => resolve({ session: { id: 's1' }, inheritedEventCount: 0, events })
+        })
+      }
+      return { session: { id: 's1' }, inheritedEventCount: 0, events }
+    },
+  })
+  const fiber = ctx.plugin(hostPlugin, {})
+  try {
+    await fiber
+    await firstReadStarted
+    assert.equal(legacyDomain.cursors.get('s1'), undefined)
+
+    let persistenceListCalls = 0
+    ctx.provide('sessionPersistence', {
+      async list() {
+        persistenceListCalls += 1
+        return [{ header: { id: 's1' }, eventCount: 2, sizeBytes: 1024 }]
+      },
+    })
+    // Let the reactive binding observe the new service while the first read is pending.
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    releaseFirstRead?.()
+
+    await waitFor(() => legacyDomain.cursors.get('s1')?.scannedEventCount === 2)
+    await new Promise<void>(resolve => setTimeout(resolve, 20))
+    assert.equal(persistenceListCalls, 1)
+    assert.equal(listCalls, 2)
+    assert.equal(readCalls, 2)
+    assert.equal(legacyDomain.cursors.get('s1')?.scannedSizeBytes, 1024)
+    assert.equal(legacyDomain.buckets.get(RECOVERY_KEY)?.requests, 2)
+  } finally {
+    await fiber.dispose()
+  }
+})
+
+test('host does not double-scan when sessionPersistence is ready before startup', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let listCalls = 0
+  let readCalls = 0
+  let persistenceListCalls = 0
+  const events = historyEvents()
+  const ctx = hostContext(
+    legacyDomain,
+    pricingDomain,
+    {
+      async listSessions() {
+        listCalls += 1
+        return [{ header: { id: 's1' }, live: false, persisted: true }]
+      },
+      async readSession() {
+        readCalls += 1
+        return { session: { id: 's1' }, inheritedEventCount: 0, events }
+      },
+    },
+    {
+      async list() {
+        persistenceListCalls += 1
+        return [{ header: { id: 's1' }, eventCount: 2, sizeBytes: 1024 }]
+      },
+    },
+  )
+  const rpcHandler = provideConnection(ctx)
+  const fiber = ctx.plugin(hostPlugin, {})
+  try {
+    await fiber
+    await waitFor(() => legacyDomain.cursors.get('s1')?.scannedEventCount === 2)
+    await waitForReady(rpcHandler, true)
+    await new Promise<void>(resolve => setTimeout(resolve, 30))
+    assert.equal(persistenceListCalls, 1)
+    assert.equal(listCalls, 1)
+    assert.equal(readCalls, 1)
+    assert.equal(legacyDomain.cursors.get('s1')?.scannedSizeBytes, 1024)
+  } finally {
+    await fiber.dispose()
+  }
+})
+
+test('host does not double-scan with a real Cordis Service sessionPersistence ready at startup', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let listCalls = 0
+  let readCalls = 0
+  const events = historyEvents()
+  const ctx = hostContext(legacyDomain, pricingDomain, {
+    async listSessions() {
+      listCalls += 1
+      return [{ header: { id: 's1' }, live: false, persisted: true }]
+    },
+    async readSession() {
+      readCalls += 1
+      return { session: { id: 's1' }, inheritedEventCount: 0, events }
+    },
+  })
+  const serviceState = { listCalls: 0, statCalls: 0 }
+  class PersistenceService extends Service {
+    constructor() {
+      super(ctx, 'sessionPersistence')
+    }
+    async list() {
+      serviceState.listCalls += 1
+      return [{ header: { id: 's1' }, revision: 1, eventCount: 2, sizeBytes: 1024 }]
+    }
+    async stat() {
+      serviceState.statCalls += 1
+      return undefined
+    }
+  }
+  new PersistenceService()
+
+  // Real Cordis wraps each service read in a fresh traceable proxy.
+  assert.notEqual(ctx.get('sessionPersistence'), ctx.get('sessionPersistence'))
+
+  const rpcHandler = provideConnection(ctx)
+  const fiber = ctx.plugin(hostPlugin, {})
+  try {
+    await fiber
+    await waitFor(() => legacyDomain.cursors.get('s1')?.scannedEventCount === 2)
+    await waitForReady(rpcHandler, true)
+    await new Promise<void>(resolve => setTimeout(resolve, 30))
+    assert.equal(serviceState.listCalls, 1)
+    assert.equal(listCalls, 1)
+    assert.equal(readCalls, 1)
+    assert.equal(legacyDomain.cursors.get('s1')?.scannedSizeBytes, 1024)
+  } finally {
+    await fiber.dispose()
+  }
+})
+
+test('host dispose cancels pending live watermark-sync debounce timers', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let statCalls = 0
+  const events = historyEvents()
+  const ctx = hostContext(
+    legacyDomain,
+    pricingDomain,
+    {
+      async listSessions() {
+        return [{ header: { id: 's1' }, live: false, persisted: true }]
+      },
+      async readSession() {
+        return { session: { id: 's1' }, inheritedEventCount: 0, events }
+      },
+    },
+    {
+      async list() {
+        return [{ header: { id: 's1' }, eventCount: 2, sizeBytes: 1024 }]
+      },
+      async stat() {
+        statCalls += 1
+        return { header: { id: 's1' }, eventCount: 3, sizeBytes: 2048 }
+      },
+    },
+  )
+  const rpcHandler = provideConnection(ctx)
+  const fiber = ctx.plugin(hostPlugin.createHostPlugin({ watermarkSyncDelayMs: 100 }), {})
+  await fiber
+  await waitForReady(rpcHandler, true)
+  assert.equal(legacyDomain.cursors.get('s1')?.scannedSizeBytes, 1024)
+
+  ctx.emit('session/event', { id: 's1' } as never, {
+    type: 'session/end-seed',
+    seq: 3,
+    time: RECOVERY_HOUR + 120_000,
+    data: {},
+  } as never)
+  await fiber.dispose()
+  await new Promise<void>(resolve => setTimeout(resolve, 150))
+  assert.equal(statCalls, 0)
+  assert.equal(legacyDomain.cursors.get('s1')?.scannedSizeBytes, 1024)
 })

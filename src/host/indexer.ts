@@ -30,6 +30,14 @@ export interface PersistedSessionMetaLike {
 /** Optional session-persistence subset used to skip unchanged cold scans. */
 export interface SessionPersistenceSource {
   list(options?: { signal?: AbortSignal }): Promise<readonly PersistedSessionMetaLike[]>
+  /**
+   * Lightweight metadata lookup for one persisted session (DSH
+   * `dsh-session-persistence` `stat(id, { signal })`).
+   */
+  stat?(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<{ eventCount?: number; sizeBytes?: number } | undefined | null>
 }
 
 /** Persisted-artifact watermark keyed by session id. */
@@ -152,6 +160,14 @@ export interface UsageIndexerOptions {
    * persisted history. Defaults to {@link DEFAULT_MAX_BUFFERED_EVENTS}.
    */
   maxBufferedEvents?: number
+  /**
+   * Debounce delay before refreshing a session's persisted watermark through
+   * `sessionPersistence.stat`, in milliseconds. Defaults to
+   * {@link DEFAULT_WATERMARK_SYNC_DELAY_MS}.
+   */
+  watermarkSyncDelayMs?: number
+  /** Optional initial session-persistence source for live watermark refreshes. */
+  persistence?: SessionPersistenceSource
 }
 
 interface BufferedEvent {
@@ -161,6 +177,18 @@ interface BufferedEvent {
 
 /** Default bound on live events buffered while the cold scan is incomplete. */
 export const DEFAULT_MAX_BUFFERED_EVENTS = 10_000
+
+/** Default debounce before syncing a live session's watermark via `stat`. */
+export const DEFAULT_WATERMARK_SYNC_DELAY_MS = 2_000
+
+/** Options for {@link UsageIndexer.scanHistory}. */
+export interface ScanHistoryOptions {
+  /**
+   * Re-run a cooling-down history scan even when a previous scan completed
+   * (used when `sessionPersistence` becomes available late or is replaced).
+   */
+  forceRescan?: boolean
+}
 
 /** Session-query subset needed for the cold scan (eases tests and stubs). */
 export type HistorySource = Pick<SessionQueryEngine, 'listSessions' | 'readSession'>
@@ -176,9 +204,15 @@ export class UsageIndexer {
   private readonly ledger: UsageLedger
   private readonly onError: ((error: unknown) => void) | undefined
   private readonly maxBufferedEvents: number
+  private readonly watermarkSyncDelayMs: number
   private readonly abortController = new AbortController()
   private readonly buffer: BufferedEvent[] = []
   private readonly failedSessionIds = new Set<string>()
+  private readonly watermarkTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly latestWatermarkRequest = new Map<string, number>()
+  private persistence: SessionPersistenceSource | undefined
+  private watermarkEpoch = 0
+  private watermarkRequestSeq = 0
   private listFailed = false
   private scanning = false
   private scanCompleted = false
@@ -193,6 +227,18 @@ export class UsageIndexer {
     this.maxBufferedEvents = typeof configured === 'number' && Number.isFinite(configured) && configured >= 0
       ? Math.floor(configured)
       : DEFAULT_MAX_BUFFERED_EVENTS
+    const configuredDelay = options.watermarkSyncDelayMs
+    this.watermarkSyncDelayMs =
+      typeof configuredDelay === 'number' && Number.isFinite(configuredDelay) && configuredDelay >= 0
+        ? Math.floor(configuredDelay)
+        : DEFAULT_WATERMARK_SYNC_DELAY_MS
+    this.persistence = options.persistence
+  }
+
+  /** Update the optional session-persistence source used for live `stat` syncs. */
+  setPersistence(persistence: SessionPersistenceSource | undefined): void {
+    this.persistence = persistence
+    this.invalidateWatermarks()
   }
 
   /** Current indexer status for the `indexer.status` RPC. */
@@ -214,6 +260,9 @@ export class UsageIndexer {
   stop(): void {
     this.stopped = true
     this.abortController.abort()
+    this.invalidateWatermarks()
+    for (const timer of this.watermarkTimers.values()) clearTimeout(timer)
+    this.watermarkTimers.clear()
   }
 
   /**
@@ -228,6 +277,7 @@ export class UsageIndexer {
       return
     }
     this.dispatch(session.id, event)
+    if (this.scanCompleted) this.scheduleWatermarkSync(session.id)
   }
 
   private bufferEvent(sessionId: string, event: SessionEventLike): void {
@@ -244,10 +294,20 @@ export class UsageIndexer {
    * @param source - session query service (`listSessions` / `readSession`).
    * @param persistence - optional session-persistence service; when available,
    *   unchanged non-live sessions are skipped using their persisted watermark.
+   * @param options - pass `forceRescan: true` to re-run after a completed scan.
    */
-  async scanHistory(source: HistorySource, persistence?: SessionPersistenceSource): Promise<void> {
-    if (this.scanning || this.scanCompleted || this.stopped) return
+  async scanHistory(
+    source: HistorySource,
+    persistence?: SessionPersistenceSource,
+    options: ScanHistoryOptions = {},
+  ): Promise<void> {
+    if (persistence !== undefined) this.setPersistence(persistence)
+    if (this.scanning || this.stopped) return
+    if (this.scanCompleted && options.forceRescan !== true) return
+    if (options.forceRescan === true) this.scanCompleted = false
     this.scanning = true
+    this.invalidateWatermarks()
+    const activePersistence = persistence ?? this.persistence
     const pendingWatermarks: Promise<void>[] = []
     try {
       let records: Awaited<ReturnType<HistorySource['listSessions']>> = []
@@ -261,7 +321,7 @@ export class UsageIndexer {
         }
       }
       if (!this.listFailed && !this.abortController.signal.aborted) {
-        const persistedMeta = await this.listPersistedMeta(persistence)
+        const persistedMeta = await this.listPersistedMeta(activePersistence)
         const listedSessionIds = new Set<string>()
         for (const record of records) {
           if (this.abortController.signal.aborted) break
@@ -319,6 +379,7 @@ export class UsageIndexer {
         this.drainBuffer()
       }
       this.scanning = false
+      this.invalidateWatermarks()
       this.scanCompleted = !this.abortController.signal.aborted
         && !this.listFailed
         && this.failedSessionIds.size === 0
@@ -367,6 +428,62 @@ export class UsageIndexer {
       return new Map()
     }
     return metas
+  }
+
+  private scheduleWatermarkSync(sessionId: string): void {
+    const existing = this.watermarkTimers.get(sessionId)
+    if (existing !== undefined) clearTimeout(existing)
+    const timer = setTimeout(() => {
+      this.watermarkTimers.delete(sessionId)
+      void this.syncWatermark(sessionId).catch(() => undefined)
+    }, this.watermarkSyncDelayMs)
+    timer.unref?.()
+    this.watermarkTimers.set(sessionId, timer)
+  }
+
+  private invalidateWatermarks(): void {
+    this.watermarkEpoch += 1
+    this.latestWatermarkRequest.clear()
+  }
+
+  private canSyncWatermark(sessionId: string): boolean {
+    return !this.stopped && !this.scanning && !this.listFailed && !this.failedSessionIds.has(sessionId)
+  }
+
+  private async syncWatermark(sessionId: string): Promise<void> {
+    if (!this.canSyncWatermark(sessionId)) return
+    const persistence = this.persistence
+    if (persistence === undefined || typeof persistence.stat !== 'function') return
+    const epoch = this.watermarkEpoch
+    const requestId = ++this.watermarkRequestSeq
+    this.latestWatermarkRequest.set(sessionId, requestId)
+    const isLatest = (): boolean => this.latestWatermarkRequest.get(sessionId) === requestId
+    let snapshot: { eventCount?: number; sizeBytes?: number } | undefined | null
+    try {
+      snapshot = await persistence.stat(sessionId, { signal: this.abortController.signal })
+    } catch {
+      // Watermark sync is a best-effort optimization; stat failures are silent.
+      if (isLatest()) this.latestWatermarkRequest.delete(sessionId)
+      return
+    }
+    if (!isLatest()) return
+    if (epoch !== this.watermarkEpoch || !this.canSyncWatermark(sessionId)) {
+      this.latestWatermarkRequest.delete(sessionId)
+      return
+    }
+    this.latestWatermarkRequest.delete(sessionId)
+    if (snapshot === undefined || snapshot === null) return
+    const eventCount = readScanNumber(snapshot.eventCount)
+    const sizeBytes = readScanNumber(snapshot.sizeBytes)
+    if (eventCount === undefined && sizeBytes === undefined) return
+    try {
+      await this.ledger.markSessionScanned(sessionId, {
+        ...(eventCount === undefined ? {} : { eventCount }),
+        ...(sizeBytes === undefined ? {} : { sizeBytes }),
+      })
+    } catch (error) {
+      if (!this.stopped && !this.abortController.signal.aborted) this.onError?.(error)
+    }
   }
 
   private dispatch(sessionId: string, event: SessionEventLike): void {

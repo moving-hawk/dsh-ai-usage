@@ -5937,6 +5937,8 @@ function extractUsageFromSessionEvent(event) {
 }
 /** Default bound on live events buffered while the cold scan is incomplete. */
 const DEFAULT_MAX_BUFFERED_EVENTS = 1e4;
+/** Default debounce before syncing a live session's watermark via `stat`. */
+const DEFAULT_WATERMARK_SYNC_DELAY_MS = 2e3;
 /**
 * Feeds the ledger from session history and live `session/event` deliveries.
 *
@@ -5948,9 +5950,15 @@ var UsageIndexer = class {
 	ledger;
 	onError;
 	maxBufferedEvents;
+	watermarkSyncDelayMs;
 	abortController = new AbortController();
 	buffer = [];
 	failedSessionIds = /* @__PURE__ */ new Set();
+	watermarkTimers = /* @__PURE__ */ new Map();
+	latestWatermarkRequest = /* @__PURE__ */ new Map();
+	persistence;
+	watermarkEpoch = 0;
+	watermarkRequestSeq = 0;
 	listFailed = false;
 	scanning = false;
 	scanCompleted = false;
@@ -5962,6 +5970,14 @@ var UsageIndexer = class {
 		this.onError = options.onError;
 		const configured = options.maxBufferedEvents;
 		this.maxBufferedEvents = typeof configured === "number" && Number.isFinite(configured) && configured >= 0 ? Math.floor(configured) : DEFAULT_MAX_BUFFERED_EVENTS;
+		const configuredDelay = options.watermarkSyncDelayMs;
+		this.watermarkSyncDelayMs = typeof configuredDelay === "number" && Number.isFinite(configuredDelay) && configuredDelay >= 0 ? Math.floor(configuredDelay) : DEFAULT_WATERMARK_SYNC_DELAY_MS;
+		this.persistence = options.persistence;
+	}
+	/** Update the optional session-persistence source used for live `stat` syncs. */
+	setPersistence(persistence) {
+		this.persistence = persistence;
+		this.invalidateWatermarks();
 	}
 	/** Current indexer status for the `indexer.status` RPC. */
 	get status() {
@@ -5980,6 +5996,9 @@ var UsageIndexer = class {
 	stop() {
 		this.stopped = true;
 		this.abortController.abort();
+		this.invalidateWatermarks();
+		for (const timer of this.watermarkTimers.values()) clearTimeout(timer);
+		this.watermarkTimers.clear();
 	}
 	/**
 	* Handle one live `session/event`.
@@ -5993,6 +6012,7 @@ var UsageIndexer = class {
 			return;
 		}
 		this.dispatch(session.id, event);
+		if (this.scanCompleted) this.scheduleWatermarkSync(session.id);
 	}
 	bufferEvent(sessionId, event) {
 		if (this.maxBufferedEvents <= 0) return;
@@ -6008,10 +6028,16 @@ var UsageIndexer = class {
 	* @param source - session query service (`listSessions` / `readSession`).
 	* @param persistence - optional session-persistence service; when available,
 	*   unchanged non-live sessions are skipped using their persisted watermark.
+	* @param options - pass `forceRescan: true` to re-run after a completed scan.
 	*/
-	async scanHistory(source, persistence) {
-		if (this.scanning || this.scanCompleted || this.stopped) return;
+	async scanHistory(source, persistence, options = {}) {
+		if (persistence !== void 0) this.setPersistence(persistence);
+		if (this.scanning || this.stopped) return;
+		if (this.scanCompleted && options.forceRescan !== true) return;
+		if (options.forceRescan === true) this.scanCompleted = false;
 		this.scanning = true;
+		this.invalidateWatermarks();
+		const activePersistence = persistence ?? this.persistence;
 		const pendingWatermarks = [];
 		try {
 			let records = [];
@@ -6025,7 +6051,7 @@ var UsageIndexer = class {
 				}
 			}
 			if (!this.listFailed && !this.abortController.signal.aborted) {
-				const persistedMeta = await this.listPersistedMeta(persistence);
+				const persistedMeta = await this.listPersistedMeta(activePersistence);
 				const listedSessionIds = /* @__PURE__ */ new Set();
 				for (const record of records) {
 					if (this.abortController.signal.aborted) break;
@@ -6063,6 +6089,7 @@ var UsageIndexer = class {
 		} finally {
 			if (!this.abortController.signal.aborted && !this.listFailed) this.drainBuffer();
 			this.scanning = false;
+			this.invalidateWatermarks();
 			this.scanCompleted = !this.abortController.signal.aborted && !this.listFailed && this.failedSessionIds.size === 0;
 		}
 	}
@@ -6104,6 +6131,57 @@ var UsageIndexer = class {
 			return /* @__PURE__ */ new Map();
 		}
 		return metas;
+	}
+	scheduleWatermarkSync(sessionId) {
+		const existing = this.watermarkTimers.get(sessionId);
+		if (existing !== void 0) clearTimeout(existing);
+		const timer = setTimeout(() => {
+			this.watermarkTimers.delete(sessionId);
+			this.syncWatermark(sessionId).catch(() => void 0);
+		}, this.watermarkSyncDelayMs);
+		timer.unref?.();
+		this.watermarkTimers.set(sessionId, timer);
+	}
+	invalidateWatermarks() {
+		this.watermarkEpoch += 1;
+		this.latestWatermarkRequest.clear();
+	}
+	canSyncWatermark(sessionId) {
+		return !this.stopped && !this.scanning && !this.listFailed && !this.failedSessionIds.has(sessionId);
+	}
+	async syncWatermark(sessionId) {
+		if (!this.canSyncWatermark(sessionId)) return;
+		const persistence = this.persistence;
+		if (persistence === void 0 || typeof persistence.stat !== "function") return;
+		const epoch = this.watermarkEpoch;
+		const requestId = ++this.watermarkRequestSeq;
+		this.latestWatermarkRequest.set(sessionId, requestId);
+		const isLatest = () => this.latestWatermarkRequest.get(sessionId) === requestId;
+		let snapshot;
+		try {
+			snapshot = await persistence.stat(sessionId, { signal: this.abortController.signal });
+		} catch {
+			if (isLatest()) this.latestWatermarkRequest.delete(sessionId);
+			return;
+		}
+		if (!isLatest()) return;
+		if (epoch !== this.watermarkEpoch || !this.canSyncWatermark(sessionId)) {
+			this.latestWatermarkRequest.delete(sessionId);
+			return;
+		}
+		this.latestWatermarkRequest.delete(sessionId);
+		if (snapshot === void 0 || snapshot === null) return;
+		const eventCount = readScanNumber(snapshot.eventCount);
+		const sizeBytes = readScanNumber(snapshot.sizeBytes);
+		if (eventCount === void 0 && sizeBytes === void 0) return;
+		try {
+			await this.ledger.markSessionScanned(sessionId, {
+				...eventCount === void 0 ? {} : { eventCount },
+				...sizeBytes === void 0 ? {} : { sizeBytes }
+			});
+		} catch (error) {
+			if (!this.stopped && !this.abortController.signal.aborted) this.onError?.(error);
+		}
 	}
 	dispatch(sessionId, event) {
 		if (this.stopped) return;
@@ -7302,6 +7380,28 @@ function createHostPlugin(options = {}) {
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+const CORDIS_ORIGINAL = Symbol.for("cordis.original");
+/**
+* Unwrap Cordis traceable service proxies to the original service object so
+* identity comparisons stay stable across separate reads. The proxy is still
+* used for `list` / `stat` calls.
+*/
+function persistenceIdentity(value) {
+	if (value === void 0) return void 0;
+	let current = value;
+	for (let depth = 0; depth < 8; depth += 1) {
+		if (current === null || typeof current !== "object" && typeof current !== "function") return current;
+		let next;
+		try {
+			next = current[CORDIS_ORIGINAL];
+		} catch {
+			return current;
+		}
+		if (next === void 0 || next === current) return current;
+		current = next;
+	}
+	return current;
+}
 const USAGE_QUERY_RANGES = [
 	"24h",
 	"7d",
@@ -7427,6 +7527,14 @@ async function applyWithRetry(ctx, _config, retryOptions) {
 	let timer;
 	let scan;
 	let scanRetry;
+	let currentPersistence;
+	let currentPersistenceId;
+	let scannedPersistenceId;
+	let scanInFlight = false;
+	let scanHasRun = false;
+	let pendingRescan = false;
+	let bindingCounter = 0;
+	let activeBindingToken = 0;
 	let migrationPending = true;
 	let migrationAttempt;
 	let closing = false;
@@ -7434,6 +7542,7 @@ async function applyWithRetry(ctx, _config, retryOptions) {
 	let refreshInFlight;
 	ctx.effect(() => async () => {
 		closing = true;
+		pendingRescan = false;
 		refreshAbort.abort();
 		scanRetry?.cancel();
 		indexer?.stop();
@@ -7530,7 +7639,8 @@ async function applyWithRetry(ctx, _config, retryOptions) {
 	};
 	indexer = new UsageIndexer({
 		ledger: activeLedger,
-		onError: reportError
+		onError: reportError,
+		...retryOptions.watermarkSyncDelayMs === void 0 ? {} : { watermarkSyncDelayMs: retryOptions.watermarkSyncDelayMs }
 	});
 	const activeIndexer = indexer;
 	ctx.on("session/event", (session, event) => {
@@ -7578,16 +7688,78 @@ async function applyWithRetry(ctx, _config, retryOptions) {
 	ctx.inject(["connection"], (scope) => {
 		scope.effect(() => scope.connection.rpc.handle(RPC_CHANNEL, handler), "ai-usage: rpc");
 	});
-	const sessionPersistence = ctx.get("sessionPersistence");
-	const runScan = () => {
+	const readPersistence = (from = ctx) => {
+		try {
+			const get = from.get;
+			if (typeof get !== "function") return void 0;
+			return get.call(from, "sessionPersistence");
+		} catch {
+			return;
+		}
+	};
+	const updatePersistence = (next) => {
+		currentPersistence = next;
+		currentPersistenceId = persistenceIdentity(next);
+		activeIndexer.setPersistence(next);
+	};
+	const requestRescan = () => {
+		if (closing) return;
+		if (scanInFlight) {
+			pendingRescan = true;
+			return;
+		}
+		runScan(true);
+	};
+	const bindPersistence = (service) => {
+		if (service === void 0) return;
+		const serviceId = persistenceIdentity(service);
+		const changed = serviceId !== currentPersistenceId;
+		if (changed) updatePersistence(service);
+		if (!changed || closing || !scanHasRun || scannedPersistenceId === serviceId) return;
+		if (scanInFlight) pendingRescan = true;
+		else requestRescan();
+	};
+	updatePersistence(readPersistence());
+	if (typeof ctx.inject === "function") ctx.inject(["sessionPersistence"], (scope) => {
+		const token = ++bindingCounter;
+		activeBindingToken = token;
+		const service = scope.sessionPersistence ?? readPersistence(scope);
+		bindPersistence(service);
+		scope.effect(() => () => {
+			if (activeBindingToken !== token) return;
+			activeBindingToken = 0;
+			updatePersistence(void 0);
+		}, "ai-usage: session-persistence");
+	});
+	const runScan = (forceRescan = false) => {
 		if (closing) return Promise.resolve();
-		const tracked = activeIndexer.scanHistory(ctx.sessionQuery, sessionPersistence).then(() => {
-			if (closing) return;
+		if (scanInFlight) {
+			if (forceRescan) pendingRescan = true;
+			return scan ?? Promise.resolve();
+		}
+		if (currentPersistence === void 0) {
+			const late = readPersistence();
+			if (late !== void 0) updatePersistence(late);
+		}
+		scanRetry?.cancel();
+		scanHasRun = true;
+		scanInFlight = true;
+		scannedPersistenceId = persistenceIdentity(currentPersistence);
+		const tracked = activeIndexer.scanHistory(ctx.sessionQuery, currentPersistence, { forceRescan }).then(() => void 0, (error) => {
+			reportError(error);
+		}).finally(() => {
+			scanInFlight = false;
+			if (closing) {
+				pendingRescan = false;
+				return;
+			}
+			if (pendingRescan) {
+				pendingRescan = false;
+				runScan(true);
+				return;
+			}
 			if (activeIndexer.getStatus().ready) scanRetry?.reset();
 			else scanRetry?.schedule();
-		}, (error) => {
-			reportError(error);
-			if (!closing) scanRetry?.schedule();
 		});
 		scan = tracked;
 		return tracked;
@@ -7595,7 +7767,7 @@ async function applyWithRetry(ctx, _config, retryOptions) {
 	scanRetry = createScanRetryScheduler(() => {
 		runScan();
 	}, retryOptions);
-	runScan();
+	runScan(false);
 	if (!catalog.isFresh()) refreshCatalog(false).catch(reportError);
 	timer = setInterval(() => {
 		if (closing) return;

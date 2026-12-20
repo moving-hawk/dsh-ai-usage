@@ -98,7 +98,8 @@ export interface PricingCatalogCache {
   - 对于新增、live、元数据有变化或缺少元数据/游标的会话，才调用 `readSession(id)`，跳过 `event.seq <= cursor.lastSeq` 的事件，将新事件累加进 `HourBucket`，并在该会话完整扫描成功后持久化最新的 `scannedEventCount` / `scannedSizeBytes`（即使该会话无新增 usage 也会记录扫描水位，供下次启动跳过）；读取失败时不更新扫描水位以便下次重试。
   - 若历史会话已被删除，不会出现在 `listSessions()` 中，已入账的 `HourBucket` 永不扣减。
   - 冷启动扫描未完成（`listSessions()` 失败或某些会话读取失败）时，Indexer 保持 `ready = false` 并保留实时事件缓冲；Host 以指数退避（默认 2s 起、上限 60s）自动重试，插件销毁时取消待执行定时器并中止扫描。缓冲有上限（默认 10,000 条，超限丢弃最旧），依赖重试成功后重读会话日志补齐。
-- **实时增量**：监听 `ctx.on('session/event', (session, event) => ...)`，当收到 `assistant/message` 或 `assistant/attempt` 时，检查 `event.seq > cursor.lastSeq`，立即累加到对应 `HourBucket` 并持久化。
+- **实时增量**：监听 `ctx.on('session/event', (session, event) => ...)`，当收到 `assistant/message` 或 `assistant/attempt` 时，检查 `event.seq > cursor.lastSeq`，立即累加到对应 `HourBucket` 并持久化。对于已就绪且未处于失败隔离状态的会话，收到任意实时事件（含 `session/end-seed`、`model/selection` 等非 usage 事件）后，通过防抖调用 `sessionPersistence.stat(id)` 轻量刷新该会话的 `scannedEventCount` / `scannedSizeBytes` 水位，避免下次重启因非 usage 事件导致大日志整文件重读。
+- **`sessionPersistence` 响应式绑定**：保持 `sessionPersistence` 为可选依赖，通过 `ctx.inject(['sessionPersistence'], ...)` 响应式追踪服务就绪与替换；若 `sessionPersistence` 晚于首次扫描才就绪，自动排队触发一次串行补扫，避免静默退化为全量扫描或漏扫持久化历史。
 
 ---
 

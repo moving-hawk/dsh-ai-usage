@@ -146,7 +146,10 @@ export function createScanRetryScheduler(
   }
 }
 
-export interface HostScanRetryOptions extends ScanRetrySchedulerOptions {}
+export interface HostScanRetryOptions extends ScanRetrySchedulerOptions {
+  /** Override the live watermark-sync debounce delay; defaults to the indexer default. */
+  watermarkSyncDelayMs?: number
+}
 
 /**
  * Build the Host plugin with custom cold-scan retry backoff. Exported for
@@ -163,6 +166,30 @@ export function createHostPlugin(options: HostScanRetryOptions = {}) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const CORDIS_ORIGINAL = Symbol.for('cordis.original')
+
+/**
+ * Unwrap Cordis traceable service proxies to the original service object so
+ * identity comparisons stay stable across separate reads. The proxy is still
+ * used for `list` / `stat` calls.
+ */
+function persistenceIdentity(value: SessionPersistenceSource | undefined): unknown {
+  if (value === undefined) return undefined
+  let current: unknown = value
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (current === null || (typeof current !== 'object' && typeof current !== 'function')) return current
+    let next: unknown
+    try {
+      next = (current as unknown as Record<PropertyKey, unknown>)[CORDIS_ORIGINAL]
+    } catch {
+      return current
+    }
+    if (next === undefined || next === current) return current
+    current = next
+  }
+  return current
 }
 
 const USAGE_QUERY_RANGES: readonly string[] = ['24h', '7d', '30d', 'custom', 'all']
@@ -304,6 +331,14 @@ async function applyWithRetry(ctx: Context, _config: Config, retryOptions: HostS
   let timer: ReturnType<typeof setInterval> | undefined
   let scan: Promise<void> | undefined
   let scanRetry: ScanRetryScheduler | undefined
+  let currentPersistence: SessionPersistenceSource | undefined
+  let currentPersistenceId: unknown
+  let scannedPersistenceId: unknown
+  let scanInFlight = false
+  let scanHasRun = false
+  let pendingRescan = false
+  let bindingCounter = 0
+  let activeBindingToken = 0
   let migrationPending = true
   let migrationAttempt: Promise<void> | undefined
   let closing = false
@@ -313,6 +348,7 @@ async function applyWithRetry(ctx: Context, _config: Config, retryOptions: HostS
   // One cleanup effect owns every long-lived resource and the domain handle.
   ctx.effect(() => async () => {
     closing = true
+    pendingRescan = false
     refreshAbort.abort()
     scanRetry?.cancel()
     indexer?.stop()
@@ -428,6 +464,9 @@ async function applyWithRetry(ctx: Context, _config: Config, retryOptions: HostS
   indexer = new UsageIndexer({
     ledger: activeLedger,
     onError: reportError,
+    ...(retryOptions.watermarkSyncDelayMs === undefined
+      ? {}
+      : { watermarkSyncDelayMs: retryOptions.watermarkSyncDelayMs }),
   })
   const activeIndexer = indexer
 
@@ -483,31 +522,99 @@ async function applyWithRetry(ctx: Context, _config: Config, retryOptions: HostS
     scope.effect(() => scope.connection.rpc.handle(RPC_CHANNEL, handler), 'ai-usage: rpc')
   })
 
+  // `sessionPersistence` is optional: read it through `ctx.get` for the first
+  // scan and bind reactively so a late/replaced service triggers a rescan.
+  const readPersistence = (from: Context = ctx): SessionPersistenceSource | undefined => {
+    try {
+      const get = (from as unknown as { get?: (name: string) => unknown }).get
+      if (typeof get !== 'function') return undefined
+      return get.call(from, 'sessionPersistence') as SessionPersistenceSource | undefined
+    } catch {
+      return undefined
+    }
+  }
+  const updatePersistence = (next: SessionPersistenceSource | undefined): void => {
+    currentPersistence = next
+    currentPersistenceId = persistenceIdentity(next)
+    activeIndexer.setPersistence(next)
+  }
+  const requestRescan = (): void => {
+    if (closing) return
+    if (scanInFlight) {
+      pendingRescan = true
+      return
+    }
+    void runScan(true)
+  }
+  const bindPersistence = (service: SessionPersistenceSource | undefined): void => {
+    if (service === undefined) return
+    const serviceId = persistenceIdentity(service)
+    const changed = serviceId !== currentPersistenceId
+    if (changed) updatePersistence(service)
+    if (!changed || closing || !scanHasRun || scannedPersistenceId === serviceId) return
+    if (scanInFlight) pendingRescan = true
+    else requestRescan()
+  }
+  updatePersistence(readPersistence())
+  if (typeof (ctx as unknown as { inject?: unknown }).inject === 'function') {
+    ctx.inject(['sessionPersistence'], (scope) => {
+      const token = ++bindingCounter
+      activeBindingToken = token
+      const service = (scope as unknown as { sessionPersistence?: SessionPersistenceSource }).sessionPersistence
+        ?? readPersistence(scope)
+      bindPersistence(service)
+      scope.effect(() => () => {
+        if (activeBindingToken !== token) return
+        activeBindingToken = 0
+        updatePersistence(undefined)
+      }, 'ai-usage: session-persistence')
+    })
+  }
+
   // Cold history scan runs in the background; live events buffer meanwhile.
-  const sessionPersistence = ctx.get('sessionPersistence') as SessionPersistenceSource | undefined
-  const runScan = (): Promise<void> => {
+  const runScan = (forceRescan = false): Promise<void> => {
     if (closing) return Promise.resolve()
-    const tracked = activeIndexer.scanHistory(ctx.sessionQuery, sessionPersistence).then(
-      () => {
-        if (closing) return
-        if (activeIndexer.getStatus().ready) {
-          scanRetry?.reset()
-        } else {
-          scanRetry?.schedule()
+    if (scanInFlight) {
+      if (forceRescan) pendingRescan = true
+      return scan ?? Promise.resolve()
+    }
+    if (currentPersistence === undefined) {
+      const late = readPersistence()
+      if (late !== undefined) updatePersistence(late)
+    }
+    scanRetry?.cancel()
+    scanHasRun = true
+    scanInFlight = true
+    scannedPersistenceId = persistenceIdentity(currentPersistence)
+    const tracked = activeIndexer
+      .scanHistory(ctx.sessionQuery, currentPersistence, { forceRescan })
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          reportError(error)
+        },
+      )
+      .finally(() => {
+        scanInFlight = false
+        if (closing) {
+          pendingRescan = false
+          return
         }
-      },
-      (error: unknown) => {
-        reportError(error)
-        if (!closing) scanRetry?.schedule()
-      },
-    )
+        if (pendingRescan) {
+          pendingRescan = false
+          void runScan(true)
+          return
+        }
+        if (activeIndexer.getStatus().ready) scanRetry?.reset()
+        else scanRetry?.schedule()
+      })
     scan = tracked
     return tracked
   }
   scanRetry = createScanRetryScheduler(() => {
     void runScan()
   }, retryOptions)
-  void runScan()
+  void runScan(false)
 
   // Refresh a stale/absent catalog, then check hourly while the plugin lives.
   if (!catalog.isFresh()) {

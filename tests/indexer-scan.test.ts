@@ -49,6 +49,7 @@ class FakeHistorySource {
   readonly readCalls: string[] = []
   readonly failRead = new Set<string>()
   failList = false
+  listGate: Promise<void> | undefined
   records: FakeRecord[]
   sessions: Map<string, SessionEventLike[]>
 
@@ -58,6 +59,7 @@ class FakeHistorySource {
   }
 
   async listSessions(_signal?: AbortSignal): Promise<unknown> {
+    if (this.listGate !== undefined) await this.listGate
     if (this.failList) throw new Error('list failed')
     return this.records.map(item => ({
       header: { ...item.header },
@@ -90,8 +92,11 @@ interface FakeSnapshot {
 
 class FakePersistence {
   listCalls = 0
+  readonly statCalls: string[] = []
   fail = false
+  statFail = false
   snapshots: FakeSnapshot[]
+  private readonly statHolds: Array<{ gate: Promise<void>; markStarted: () => void }> = []
 
   constructor(snapshots: FakeSnapshot[] = []) {
     this.snapshots = snapshots
@@ -108,8 +113,56 @@ class FakePersistence {
     }))
   }
 
+  /**
+   * Hold the next `stat` call until the returned release callback runs.
+   * Snapshot metadata is captured when `stat` is invoked.
+   */
+  holdStat(): { started: Promise<void>; release: () => void } {
+    let markStarted: (() => void) | undefined
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    this.statHolds.push({ gate, markStarted: () => markStarted?.() })
+    return {
+      started,
+      release: () => release?.(),
+    }
+  }
+
+  async stat(id: string, _options?: { signal?: AbortSignal }): Promise<unknown> {
+    this.statCalls.push(id)
+    const snapshot = this.snapshots.find(item => item.id === id)
+    const result = snapshot === undefined
+      ? undefined
+      : {
+          header: { id: snapshot.id },
+          revision: 1,
+          ...(snapshot.eventCount === undefined ? {} : { eventCount: snapshot.eventCount }),
+          ...(snapshot.sizeBytes === undefined ? {} : { sizeBytes: snapshot.sizeBytes }),
+        }
+    const held = this.statHolds.shift()
+    if (held !== undefined) {
+      held.markStarted()
+      await held.gate
+    }
+    if (this.statFail) throw new Error('persistence stat failed')
+    return result
+  }
+
   asSource(): SessionPersistenceSource {
     return this as unknown as SessionPersistenceSource
+  }
+}
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+  const startedAt = Date.now()
+  while (!predicate()) {
+    if (Date.now() - startedAt > timeoutMs) throw new Error('condition was not met in time')
+    await new Promise<void>(resolve => setTimeout(resolve, 5))
   }
 }
 
@@ -672,5 +725,306 @@ test('buffered live events are bounded by maxBufferedEvents, dropping the oldest
   assert.equal(bucket?.inputTokens, 13)
   assert.equal(ledger.getCursor('s1')?.lastSeq, 5)
   assert.equal(indexer.status.ready, true)
+  await ledger.dispose()
+})
+
+test('live non-usage events debounce a stat watermark sync and the next restart skips readSession', async () => {
+  const store = new MemoryLedgerStore()
+  const first = await UsageLedger.create(store)
+  const source1 = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  const persistence1 = new FakePersistence([{ id: 's1', eventCount: 1, sizeBytes: 512 }])
+  const indexer1 = new UsageIndexer({
+    ledger: first,
+    watermarkSyncDelayMs: 10,
+    persistence: persistence1.asSource(),
+  })
+  await indexer1.scanHistory(source1.asSource(), persistence1.asSource())
+  await first.flush()
+  assert.equal(indexer1.status.ready, true)
+  assert.equal(first.getCursor('s1')?.scannedSizeBytes, 512)
+  assert.deepEqual(persistence1.statCalls, [])
+
+  // Resuming the session appends non-usage events that grow the artifact.
+  persistence1.snapshots = [{ id: 's1', eventCount: 3, sizeBytes: 1024 }]
+  indexer1.onSessionEvent(
+    { id: 's1' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  indexer1.onSessionEvent(
+    { id: 's1' },
+    { type: 'model/selection', seq: 3, time: HOUR_10 + 180_000, data: {} },
+  )
+  await waitForCondition(() => first.getCursor('s1')?.scannedSizeBytes === 1024)
+  await first.flush()
+
+  // The debounce coalesces both events into a single stat call.
+  assert.deepEqual(persistence1.statCalls, ['s1'])
+  assert.equal(first.getCursor('s1')?.scannedEventCount, 3)
+  assert.equal(first.bucketCount, 1)
+  assert.equal(first.getBucket(HOUR_10, 'openai', 'gpt-4o')?.requests, 1)
+  indexer1.stop()
+
+  const second = await UsageLedger.create(store)
+  const source2 = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  const persistence2 = new FakePersistence([{ id: 's1', eventCount: 3, sizeBytes: 1024 }])
+  const indexer2 = new UsageIndexer({ ledger: second })
+  await indexer2.scanHistory(source2.asSource(), persistence2.asSource())
+  await second.flush()
+
+  assert.deepEqual(source2.readCalls, [])
+  assert.equal(second.getBucket(HOUR_10, 'openai', 'gpt-4o')?.requests, 1)
+  await second.dispose()
+  await first.dispose()
+})
+
+test('live events during a scan never schedule a stat watermark sync', async () => {
+  const store = new MemoryLedgerStore()
+  const ledger = await UsageLedger.create(store)
+  const persistence = new FakePersistence([{ id: 's1', eventCount: 1, sizeBytes: 512 }])
+  let releaseList: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => {
+    releaseList = resolve
+  })
+  const source = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  source.listGate = gate
+  const indexer = new UsageIndexer({
+    ledger,
+    watermarkSyncDelayMs: 10,
+    persistence: persistence.asSource(),
+  })
+  const scan = indexer.scanHistory(source.asSource(), persistence.asSource())
+  // The scan is still waiting on listSessions, so the event stays buffered.
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  releaseList?.()
+  await scan
+  await new Promise<void>(resolve => setTimeout(resolve, 30))
+  await ledger.flush()
+
+  assert.deepEqual(persistence.statCalls, [])
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 1)
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 512)
+  indexer.stop()
+  await ledger.dispose()
+})
+
+test('live events for failed-session isolation never schedule a stat watermark sync', async () => {
+  const store = new MemoryLedgerStore()
+  const ledger = await UsageLedger.create(store)
+  const errors: unknown[] = []
+  const persistence = new FakePersistence([
+    { id: 'bad', eventCount: 1, sizeBytes: 512 },
+    { id: 'good', eventCount: 1, sizeBytes: 512 },
+  ])
+  const source = new FakeHistorySource(
+    [record('bad'), record('good')],
+    sessionsOf({ bad: [usageEvent(1, 10)], good: [usageEvent(1, 10)] }),
+  )
+  source.failRead.add('bad')
+  const indexer = new UsageIndexer({
+    ledger,
+    watermarkSyncDelayMs: 10,
+    onError: error => errors.push(error),
+    persistence: persistence.asSource(),
+  })
+  await indexer.scanHistory(source.asSource(), persistence.asSource())
+  assert.equal(indexer.status.ready, false)
+  assert.equal(errors.length, 1)
+
+  persistence.snapshots = [
+    { id: 'bad', eventCount: 2, sizeBytes: 1024 },
+    { id: 'good', eventCount: 2, sizeBytes: 1024 },
+  ]
+  indexer.onSessionEvent(
+    { id: 'bad' },
+    { type: 'model/selection', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  indexer.onSessionEvent(
+    { id: 'good' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  await new Promise<void>(resolve => setTimeout(resolve, 30))
+  await ledger.flush()
+
+  assert.deepEqual(persistence.statCalls, [])
+  assert.equal(ledger.getCursor('bad'), undefined)
+  assert.equal(ledger.getCursor('good')?.scannedEventCount, 1)
+  assert.equal(ledger.getCursor('good')?.scannedSizeBytes, 512)
+  indexer.stop()
+  await ledger.dispose()
+})
+
+test('stop cancels pending watermark sync debounce timers', async () => {
+  const ledger = await UsageLedger.create(new MemoryLedgerStore())
+  const persistence = new FakePersistence([{ id: 's1', eventCount: 1, sizeBytes: 512 }])
+  const source = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  const indexer = new UsageIndexer({
+    ledger,
+    watermarkSyncDelayMs: 30,
+    persistence: persistence.asSource(),
+  })
+  await indexer.scanHistory(source.asSource(), persistence.asSource())
+  await ledger.flush()
+  assert.equal(indexer.status.ready, true)
+
+  persistence.snapshots = [{ id: 's1', eventCount: 2, sizeBytes: 1024 }]
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  indexer.stop()
+  await new Promise<void>(resolve => setTimeout(resolve, 60))
+  await ledger.flush()
+
+  assert.deepEqual(persistence.statCalls, [])
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 1)
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 512)
+  await ledger.dispose()
+})
+
+test('stat failures are swallowed during live watermark sync', async () => {
+  const ledger = await UsageLedger.create(new MemoryLedgerStore())
+  const errors: unknown[] = []
+  const persistence = new FakePersistence([{ id: 's1', eventCount: 1, sizeBytes: 512 }])
+  const source = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  const indexer = new UsageIndexer({
+    ledger,
+    watermarkSyncDelayMs: 10,
+    onError: error => errors.push(error),
+    persistence: persistence.asSource(),
+  })
+  await indexer.scanHistory(source.asSource(), persistence.asSource())
+  await ledger.flush()
+
+  persistence.statFail = true
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  await waitForCondition(() => persistence.statCalls.length === 1)
+  await new Promise<void>(resolve => setTimeout(resolve, 20))
+  await ledger.flush()
+
+  assert.deepEqual(errors, [])
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 1)
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 512)
+  indexer.stop()
+  await ledger.dispose()
+})
+
+test('in-flight stat is discarded after the persistence source switches', async () => {
+  const ledger = await UsageLedger.create(new MemoryLedgerStore())
+  const source = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  const persistence1 = new FakePersistence([{ id: 's1', eventCount: 1, sizeBytes: 512 }])
+  const indexer = new UsageIndexer({
+    ledger,
+    watermarkSyncDelayMs: 5,
+    persistence: persistence1.asSource(),
+  })
+  await indexer.scanHistory(source.asSource(), persistence1.asSource())
+  await ledger.flush()
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 512)
+
+  persistence1.snapshots = [{ id: 's1', eventCount: 2, sizeBytes: 1024 }]
+  const held = persistence1.holdStat()
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  await held.started
+
+  const persistence2 = new FakePersistence([{ id: 's1', eventCount: 3, sizeBytes: 2048 }])
+  indexer.setPersistence(persistence2.asSource())
+  held.release()
+  await new Promise<void>(resolve => setTimeout(resolve, 20))
+  await ledger.flush()
+  // The stale stat result from the old persistence must never win.
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 512)
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 1)
+
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'model/selection', seq: 3, time: HOUR_10 + 180_000, data: {} },
+  )
+  await waitForCondition(() => ledger.getCursor('s1')?.scannedSizeBytes === 2048)
+  await ledger.flush()
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 3)
+  assert.deepEqual(persistence1.statCalls, ['s1'])
+  indexer.stop()
+  await ledger.dispose()
+})
+
+test('in-flight stat is discarded after a forced rescan writes a newer watermark', async () => {
+  const ledger = await UsageLedger.create(new MemoryLedgerStore())
+  const source1 = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  const persistence = new FakePersistence([{ id: 's1', eventCount: 1, sizeBytes: 512 }])
+  const indexer = new UsageIndexer({ ledger, watermarkSyncDelayMs: 5, persistence: persistence.asSource() })
+  await indexer.scanHistory(source1.asSource(), persistence.asSource())
+  await ledger.flush()
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 512)
+
+  persistence.snapshots = [{ id: 's1', eventCount: 2, sizeBytes: 1024 }]
+  const held = persistence.holdStat()
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  await held.started
+
+  // A newer persistence snapshot drives the forced rescan while stat is pending.
+  persistence.snapshots = [{ id: 's1', eventCount: 3, sizeBytes: 2048 }]
+  const source2 = new FakeHistorySource(
+    [record('s1')],
+    sessionsOf({ s1: [usageEvent(1, 10), usageEvent(2, 20), usageEvent(3, 30)] }),
+  )
+  await indexer.scanHistory(source2.asSource(), persistence.asSource(), { forceRescan: true })
+  await ledger.flush()
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 3)
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 2048)
+
+  held.release()
+  await new Promise<void>(resolve => setTimeout(resolve, 20))
+  await ledger.flush()
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 3)
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 2048)
+  assert.deepEqual(persistence.statCalls, ['s1'])
+  indexer.stop()
+  await ledger.dispose()
+})
+
+test('older stat for the same session cannot overwrite a newer stat result', async () => {
+  const ledger = await UsageLedger.create(new MemoryLedgerStore())
+  const source = new FakeHistorySource([record('s1')], sessionsOf({ s1: [usageEvent(1, 10)] }))
+  const persistence = new FakePersistence([{ id: 's1', eventCount: 1, sizeBytes: 512 }])
+  const indexer = new UsageIndexer({ ledger, watermarkSyncDelayMs: 5, persistence: persistence.asSource() })
+  await indexer.scanHistory(source.asSource(), persistence.asSource())
+  await ledger.flush()
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 512)
+
+  persistence.snapshots = [{ id: 's1', eventCount: 2, sizeBytes: 1024 }]
+  const held = persistence.holdStat()
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'session/end-seed', seq: 2, time: HOUR_10 + 120_000, data: {} },
+  )
+  await held.started
+
+  persistence.snapshots = [{ id: 's1', eventCount: 3, sizeBytes: 2048 }]
+  indexer.onSessionEvent(
+    { id: 's1' },
+    { type: 'model/selection', seq: 3, time: HOUR_10 + 180_000, data: {} },
+  )
+  await waitForCondition(() => ledger.getCursor('s1')?.scannedSizeBytes === 2048)
+  await ledger.flush()
+
+  held.release()
+  await new Promise<void>(resolve => setTimeout(resolve, 20))
+  await ledger.flush()
+  assert.equal(ledger.getCursor('s1')?.scannedEventCount, 3)
+  assert.equal(ledger.getCursor('s1')?.scannedSizeBytes, 2048)
+  assert.deepEqual(persistence.statCalls, ['s1', 's1'])
+  indexer.stop()
   await ledger.dispose()
 })
