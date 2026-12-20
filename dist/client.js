@@ -3161,8 +3161,8 @@ function UsagePage({ t, connection }) {
 var en_default = {
 	meta: {
 		"title": "AI Usage",
-		"description": "Tracks token consumption and estimated API cost across providers and models, with hourly and daily trend charts and filters.",
-		"detail": "docs/DETAIL.md"
+		"description": "Adds a Usage panel to the sidebar with token counts and estimated API cost by provider and model. The AI Usage page has three cards: a stacked hourly or daily Token/Cost chart, a breakdown table with per-model requests, tokens, cost splits, and pricing status dots, and a searchable models.dev pricing catalog. Use the toolbar to choose 24h, 7d, 30d, All, or a custom date range, switch granularity, filter by provider or model, and click Refresh to re-fetch pricing and usage. Costs are USD estimates from public models.dev list prices (shown per 1M tokens), not your provider's bill; models with no quote show —. Usage statistics, request counts, and cost estimates stay in local DSH storage and are never uploaded; the only outbound request fetches the models.dev pricing catalog. Disabling the plugin removes the panel and stops new accounting while keeping recorded history.",
+		"detail": "docs/detail.en.md"
 	},
 	nav: { "title": "Usage" },
 	page: {
@@ -3297,8 +3297,8 @@ var en_default = {
 var zh_default = {
 	meta: {
 		"title": "AI 用量",
-		"description": "统计不同 Provider 与模型的 Token 消耗量及 API 预估费用，提供按小时/按天筛选与趋势图表。",
-		"detail": "docs/DETAIL.md"
+		"description": "在侧栏中新增「用量」面板，按 Provider 与模型统计 Token 消耗量并估算 API 费用。打开「AI 用量」页面可看到三张卡片：按小时或按天堆叠的 Token / 金额趋势柱状图、展示各模型请求数、Token、费用拆分与报价状态圆点的明细表，以及可检索的 models.dev 价格目录。顶部工具栏支持 24h、7d、30d、全部与自定义日期范围，切换粒度，按 Provider 或模型筛选，并可点击「刷新」重新拉取价格表与用量数据。金额是按 models.dev 公开标准 API 价（$/1M tokens）估算的美元费用，不等同于服务商实际账单；暂无报价的模型金额显示为 —。用量统计、请求次数与费用估算只保存在本地 DSH 存储中，不会上传；唯一的对外请求是拉取 models.dev 价格目录。禁用插件会隐藏面板并停止新的统计，已记录的历史数据仍会保留。",
+		"detail": "docs/detail.zh.md"
 	},
 	nav: { "title": "用量" },
 	page: {

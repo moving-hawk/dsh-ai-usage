@@ -200,6 +200,12 @@ export interface UsageLedgerEvent {
   usage: RawTokenUsage
 }
 
+/** Persisted-artifact watermark observed by one complete session scan. */
+export interface SessionScanWatermark {
+  eventCount?: number
+  sizeBytes?: number
+}
+
 export interface RecordEventResult {
   /** False when the event was already accounted (or invalid) and nothing changed. */
   recorded: boolean
@@ -231,6 +237,11 @@ function cleanLabel(value: unknown): string | undefined {
 function nonNegative(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
   return value
+}
+
+function scanWatermarkValue(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined
+  return Math.floor(value)
 }
 
 function tokenTotal(bucket: Pick<HourBucket, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>): number {
@@ -395,6 +406,8 @@ export class UsageLedger {
       lastSeq: event.seq,
       lastProvider: provider,
       lastModel: model,
+      ...(cursor?.scannedEventCount === undefined ? {} : { scannedEventCount: cursor.scannedEventCount }),
+      ...(cursor?.scannedSizeBytes === undefined ? {} : { scannedSizeBytes: cursor.scannedSizeBytes }),
       updatedAt: now,
     }
 
@@ -422,8 +435,10 @@ export class UsageLedger {
    * @param sessionId - session whose cursor is updated.
    * @param provider - observed provider id.
    * @param model - observed model id.
+   * @param seq - event sequence, when replaying history. A stale event
+   *   (`seq <= cursor.lastSeq`) never overwrites an already observed route.
    */
-  observeRoute(sessionId: string, provider?: string, model?: string): Promise<void> {
+  observeRoute(sessionId: string, provider?: string, model?: string, seq?: number): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('usage ledger is disposed'))
     const id = cleanLabel(sessionId)
     const nextProvider = cleanLabel(provider)
@@ -432,6 +447,15 @@ export class UsageLedger {
       return Promise.resolve()
     }
     const existing = this.cursors.get(id)
+    if (
+      seq !== undefined
+      && existing !== undefined
+      && Number.isFinite(seq)
+      && seq <= existing.lastSeq
+      && (existing.lastProvider !== undefined || existing.lastModel !== undefined)
+    ) {
+      return Promise.resolve()
+    }
     const lastProvider = nextProvider ?? existing?.lastProvider
     const lastModel = nextModel ?? existing?.lastModel
     if (existing !== undefined && existing.lastProvider === lastProvider && existing.lastModel === lastModel) {
@@ -442,7 +466,51 @@ export class UsageLedger {
       lastSeq: existing?.lastSeq ?? -1,
       ...(lastProvider === undefined ? {} : { lastProvider }),
       ...(lastModel === undefined ? {} : { lastModel }),
+      ...(existing?.scannedEventCount === undefined ? {} : { scannedEventCount: existing.scannedEventCount }),
+      ...(existing?.scannedSizeBytes === undefined ? {} : { scannedSizeBytes: existing.scannedSizeBytes }),
       updatedAt: this.clock(),
+    }
+    this.cursors.set(id, cursor)
+    this.dirtyCursors.set(id, cursor)
+    const drained = this.waitForDrain()
+    this.requestPump()
+    return drained
+  }
+
+  /**
+   * Record the persisted-artifact watermark of a fully scanned session. The
+   * cursor is created (with `lastSeq: -1`) when the session has no usage
+   * events yet, so unchanged sessions can be skipped on the next startup, and
+   * the watermark rides the same coalescing batch/WAL path as ledger writes.
+   * @param sessionId - session whose cursor is updated.
+   * @param watermark - persisted event count and/or byte size observed by the scan.
+   */
+  markSessionScanned(sessionId: string, watermark: SessionScanWatermark): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('usage ledger is disposed'))
+    const id = cleanLabel(sessionId)
+    if (id === undefined) return Promise.resolve()
+    const eventCount = scanWatermarkValue(watermark.eventCount)
+    const sizeBytes = scanWatermarkValue(watermark.sizeBytes)
+    if (eventCount === undefined && sizeBytes === undefined) return Promise.resolve()
+    const existing = this.cursors.get(id)
+    const cursor: SessionCursor = {
+      sessionId: id,
+      lastSeq: existing?.lastSeq ?? -1,
+      ...(existing?.lastProvider === undefined ? {} : { lastProvider: existing.lastProvider }),
+      ...(existing?.lastModel === undefined ? {} : { lastModel: existing.lastModel }),
+      ...(eventCount === undefined ? {} : { scannedEventCount: eventCount }),
+      ...(sizeBytes === undefined ? {} : { scannedSizeBytes: sizeBytes }),
+      updatedAt: this.clock(),
+    }
+    if (
+      existing !== undefined
+      && existing.lastSeq === cursor.lastSeq
+      && existing.lastProvider === cursor.lastProvider
+      && existing.lastModel === cursor.lastModel
+      && existing.scannedEventCount === cursor.scannedEventCount
+      && existing.scannedSizeBytes === cursor.scannedSizeBytes
+    ) {
+      return Promise.resolve()
     }
     this.cursors.set(id, cursor)
     this.dirtyCursors.set(id, cursor)

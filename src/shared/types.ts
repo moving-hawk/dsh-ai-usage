@@ -53,6 +53,10 @@ export interface SessionCursor {
   lastSeq: number
   lastProvider?: string
   lastModel?: string
+  /** Persisted event count observed by the last complete history scan. */
+  scannedEventCount?: number
+  /** Persisted artifact size in bytes observed by the last complete history scan. */
+  scannedSizeBytes?: number
   updatedAt: number
 }
 

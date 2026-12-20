@@ -31,7 +31,7 @@ import {
   pricingFieldsOf,
 } from './domain.ts'
 import { StorageDomainLedgerStore, UsageLedger, recoverPendingBatch } from './ledger.ts'
-import { UsageIndexer } from './indexer.ts'
+import { UsageIndexer, type SessionPersistenceSource } from './indexer.ts'
 import { ModelMatcher } from './matcher.ts'
 import {
   PricingCatalog,
@@ -44,7 +44,13 @@ import { queryUsage } from './query.ts'
 /** Plugin identity used in diagnostics. */
 export const name = 'ai-usage'
 
-/** Required Host services: durable storage and the session query corpus. */
+/**
+ * Required Host services: durable storage and the session query corpus.
+ * `sessionPersistence` is optional and read with `ctx.get` at scan time:
+ * Cordis 4.2.1 `inject` has no optional-entry form (its object form maps a
+ * service name to intercept config), so declaring it there would make it a
+ * hard dependency.
+ */
 export const inject = ['storageDomain', 'sessionQuery']
 
 /** No configuration keys are defined yet; `config: {}` is the only accepted value. */
@@ -75,6 +81,84 @@ export const Config = {
       return { value: {} }
     },
   },
+}
+
+/** Default initial delay before retrying an incomplete cold history scan. */
+export const DEFAULT_SCAN_RETRY_INITIAL_DELAY_MS = 2_000
+/** Default upper bound for cold-scan retry backoff. */
+export const DEFAULT_SCAN_RETRY_MAX_DELAY_MS = 60_000
+
+export interface ScanRetrySchedulerOptions {
+  initialDelayMs?: number
+  maxDelayMs?: number
+}
+
+export interface ScanRetryScheduler {
+  /** Schedule the next attempt if none is pending; the delay doubles each time. */
+  schedule(): void
+  /** Cancel a pending attempt without resetting the backoff. */
+  cancel(): void
+  /** Cancel a pending attempt and restore the initial backoff delay. */
+  reset(): void
+}
+
+function readRetryDelay(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return fallback
+  return Math.floor(value)
+}
+
+/**
+ * Create a cancellable exponential-backoff timer used to retry an incomplete
+ * cold history scan. Kept as a small pure helper so tests can exercise custom
+ * delays without changing production defaults.
+ */
+export function createScanRetryScheduler(
+  task: () => void,
+  options: ScanRetrySchedulerOptions = {},
+): ScanRetryScheduler {
+  const initialDelayMs = readRetryDelay(options.initialDelayMs, DEFAULT_SCAN_RETRY_INITIAL_DELAY_MS)
+  const maxDelayMs = Math.max(initialDelayMs, readRetryDelay(options.maxDelayMs, DEFAULT_SCAN_RETRY_MAX_DELAY_MS))
+  let delayMs = initialDelayMs
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return {
+    schedule() {
+      if (timer !== undefined) return
+      const waitMs = delayMs
+      delayMs = Math.min(delayMs * 2, maxDelayMs)
+      timer = setTimeout(() => {
+        timer = undefined
+        task()
+      }, waitMs)
+      timer.unref?.()
+    },
+    cancel() {
+      if (timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
+    },
+    reset() {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      delayMs = initialDelayMs
+    },
+  }
+}
+
+export interface HostScanRetryOptions extends ScanRetrySchedulerOptions {}
+
+/**
+ * Build the Host plugin with custom cold-scan retry backoff. Exported for
+ * tests and diagnostics; `apply` uses the production defaults.
+ */
+export function createHostPlugin(options: HostScanRetryOptions = {}) {
+  return {
+    name,
+    inject,
+    Config,
+    apply: (ctx: Context, config: Config = {}) => applyWithRetry(ctx, config, options),
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -199,9 +283,13 @@ async function settleWithin(promise: Promise<unknown>, timeoutMs: number): Promi
 /**
  * Mount the AI usage Host plugin.
  * @param ctx - plugin context.
- * @param _config - validated empty configuration.
+ * @param config - validated empty configuration.
  */
-export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  return applyWithRetry(ctx, config, {})
+}
+
+async function applyWithRetry(ctx: Context, _config: Config, retryOptions: HostScanRetryOptions): Promise<void> {
   const legacyDomain = await ctx.storageDomain.open(aiUsageDomain)
   let pricingDomain: Domain<typeof aiUsagePricingDomain>
   try {
@@ -215,6 +303,7 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
   let indexer: UsageIndexer | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   let scan: Promise<void> | undefined
+  let scanRetry: ScanRetryScheduler | undefined
   let migrationPending = true
   let migrationAttempt: Promise<void> | undefined
   let closing = false
@@ -225,6 +314,7 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
   ctx.effect(() => async () => {
     closing = true
     refreshAbort.abort()
+    scanRetry?.cancel()
     indexer?.stop()
     if (timer !== undefined) clearInterval(timer)
     if (scan !== undefined) {
@@ -394,7 +484,30 @@ export async function apply(ctx: Context, _config: Config = {}): Promise<void> {
   })
 
   // Cold history scan runs in the background; live events buffer meanwhile.
-  scan = activeIndexer.scanHistory(ctx.sessionQuery)
+  const sessionPersistence = ctx.get('sessionPersistence') as SessionPersistenceSource | undefined
+  const runScan = (): Promise<void> => {
+    if (closing) return Promise.resolve()
+    const tracked = activeIndexer.scanHistory(ctx.sessionQuery, sessionPersistence).then(
+      () => {
+        if (closing) return
+        if (activeIndexer.getStatus().ready) {
+          scanRetry?.reset()
+        } else {
+          scanRetry?.schedule()
+        }
+      },
+      (error: unknown) => {
+        reportError(error)
+        if (!closing) scanRetry?.schedule()
+      },
+    )
+    scan = tracked
+    return tracked
+  }
+  scanRetry = createScanRetryScheduler(() => {
+    void runScan()
+  }, retryOptions)
+  void runScan()
 
   // Refresh a stale/absent catalog, then check hourly while the plugin lives.
   if (!catalog.isFresh()) {

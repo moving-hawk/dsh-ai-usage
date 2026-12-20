@@ -48,6 +48,8 @@ const sessionCursorSchema: z.ZodType<SessionCursor> = z.object({
   lastSeq: z.number().int().min(-1),
   lastProvider: z.string().optional(),
   lastModel: z.string().optional(),
+  scannedEventCount: z.number().int().nonnegative().optional(),
+  scannedSizeBytes: z.number().int().nonnegative().optional(),
   updatedAt: z.number(),
 }).strict()
 

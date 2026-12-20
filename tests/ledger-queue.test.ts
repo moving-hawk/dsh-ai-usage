@@ -538,3 +538,42 @@ test('MemoryLedgerStore recovers three-session replay after failed cursor writes
   assert.equal(restarted.getCursor('b')?.lastSeq, 1)
   assert.equal(restarted.getCursor('c')?.lastSeq, 1)
 })
+
+test('scan watermarks ride the batch log and recover without any usage events', async () => {
+  const store = new RecordingStore()
+  const ledger = await UsageLedger.create(store)
+  await ledger.markSessionScanned('s1', { eventCount: 3, sizeBytes: 128 })
+  assert.equal(store.bucketAttempts, 0)
+  assert.equal(store.cursorAttempts, 1)
+  assert.deepEqual(store.log, ['putPendingBatch', 'cursor', 'clearPendingBatch'])
+  assert.equal(store.pendingLogs[0]?.cursors[0]?.scannedEventCount, 3)
+  assert.equal(store.pendingLogs[0]?.cursors[0]?.scannedSizeBytes, 128)
+  assert.equal(ledger.pendingWrites, 0)
+  const reloaded = await UsageLedger.create(store)
+  assert.equal(reloaded.getCursor('s1')?.lastSeq, -1)
+  assert.equal(reloaded.getCursor('s1')?.scannedEventCount, 3)
+  assert.equal(reloaded.getCursor('s1')?.scannedSizeBytes, 128)
+  await reloaded.dispose()
+  await ledger.dispose()
+
+  const failing = new RecordingStore()
+  const errors: unknown[] = []
+  failing.failCursor = 1
+  const failingLedger = await UsageLedger.create(failing, { onError: error => errors.push(error) })
+  await assert.rejects(
+    failingLedger.markSessionScanned('s2', { eventCount: 7 }),
+    /cursor write failed/u,
+  )
+  assert.equal(errors.length, 1)
+  assert.equal(failing.readPendingBatch()?.cursors[0]?.scannedEventCount, 7)
+  failing.failCursor = 1
+  await assert.rejects(failingLedger.dispose(), /cursor write failed/u)
+
+  // Restart recovers the logged watermark cursor even though no bucket was written.
+  failing.failCursor = 0
+  const restarted = await UsageLedger.create(failing)
+  assert.equal(failing.readPendingBatch(), undefined)
+  assert.equal(restarted.bucketCount, 0)
+  assert.equal(restarted.getCursor('s2')?.scannedEventCount, 7)
+  await restarted.dispose()
+})

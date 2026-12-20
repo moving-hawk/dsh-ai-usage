@@ -130,6 +130,15 @@ test('domain specs preserve ai_usage buckets/cursors and isolate pricing', () =>
   assert.equal(aiUsageDomain.tables.buckets.valueSchema.safeParse(bucket).success, true)
   const cursor = { sessionId: 's1', lastSeq: 2, lastProvider: 'openai', lastModel: 'gpt-4o', updatedAt: 7 }
   assert.equal(aiUsageDomain.tables.cursors.valueSchema.safeParse(cursor).success, true)
+  const scannedCursor = { ...cursor, scannedEventCount: 2, scannedSizeBytes: 4096 }
+  assert.equal(aiUsageDomain.tables.cursors.valueSchema.safeParse(scannedCursor).success, true)
+  assert.equal(
+    aiUsageDomain.global.schema.safeParse({
+      ...cache(),
+      pendingBatch: { ...PENDING, cursors: [scannedCursor] },
+    }).success,
+    true,
+  )
   assert.equal(aiUsageDomain.global.schema.safeParse(cache()).success, true)
   assert.equal(aiUsageDomain.global.schema.safeParse({ ...cache(), pendingBatch: PENDING }).success, true)
   assert.equal(aiUsageDomain.global.schema.safeParse({ fetchedAt: 0, models: [] }).success, true)

@@ -10,7 +10,7 @@ import {
   type PendingLedgerBatch,
 } from '../src/host/domain.ts'
 import { hourBucketKey } from '../src/host/ledger.ts'
-import type { HourBucket, PricingCatalogCache, SessionCursor } from '../src/shared/types.ts'
+import { RPC_CHANNEL, type HourBucket, type PricingCatalogCache, type SessionCursor } from '../src/shared/types.ts'
 
 class FakeTable<V> {
   readonly records = new Map<string, V>()
@@ -273,7 +273,24 @@ function samplePriceCache(fetchedAt = Date.now()): PricingCatalogCache {
   }
 }
 
-function hostContext(legacy: FakeLegacyDomain, pricing: FakePricingDomain): Context {
+interface HostSessionQuery {
+  listSessions(signal?: AbortSignal): Promise<unknown[]>
+  readSession(sessionId: string): Promise<unknown>
+}
+
+function hostContext(
+  legacy: FakeLegacyDomain,
+  pricing: FakePricingDomain,
+  sessionQuery: HostSessionQuery = {
+    async listSessions(): Promise<never[]> {
+      return []
+    },
+    async readSession(): Promise<never> {
+      throw new Error('no sessions to read')
+    },
+  },
+  sessionPersistence?: unknown,
+): Context {
   const storageDomain = {
     async open(spec: { name: string }) {
       if (spec.name === 'ai_usage') return legacy
@@ -283,14 +300,8 @@ function hostContext(legacy: FakeLegacyDomain, pricing: FakePricingDomain): Cont
   }
   const ctx = new Context()
   ctx.provide('storageDomain', storageDomain)
-  ctx.provide('sessionQuery', {
-    async listSessions(): Promise<never[]> {
-      return []
-    },
-    async readSession(): Promise<never> {
-      throw new Error('no sessions to read')
-    },
-  })
+  ctx.provide('sessionQuery', sessionQuery)
+  if (sessionPersistence !== undefined) ctx.provide('sessionPersistence', sessionPersistence)
   return ctx
 }
 
@@ -432,4 +443,309 @@ test('dispose aborts an in-flight pricing refresh and blocks its late save', asy
       // The first dispose may already have completed; ignore idempotent teardown errors.
     }
   }
+})
+
+test('host passes optional sessionPersistence to the cold scan and skips unchanged sessions', async () => {
+  const hour = Date.UTC(2025, 0, 1, 10)
+  const key = hourBucketKey(hour, 'openai', 'gpt-4o')
+  const bucket: HourBucket = sampleBucket({ hourEpochMs: hour, inputTokens: 10 })
+  const cursor: SessionCursor = {
+    sessionId: 's1',
+    lastSeq: 1,
+    lastProvider: 'openai',
+    lastModel: 'gpt-4o',
+    scannedEventCount: 2,
+    updatedAt: 1,
+  }
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: { [key]: bucket },
+    cursors: { s1: cursor },
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain()
+  let reads = 0
+  let listCalls = 0
+  const ctx = hostContext(
+    legacyDomain,
+    pricingDomain,
+    {
+      async listSessions() {
+        return [{ header: { id: 's1' }, live: false, persisted: true }]
+      },
+      async readSession() {
+        reads += 1
+        throw new Error('unchanged session should be skipped')
+      },
+    },
+    {
+      async list() {
+        listCalls += 1
+        return [{ header: { id: 's1' }, eventCount: 2 }]
+      },
+    },
+  )
+
+  const fiber = ctx.plugin(hostPlugin, {})
+  await fiber
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(listCalls, 1)
+  assert.equal(reads, 0)
+  assert.deepEqual(legacyDomain.buckets.get(key), bucket)
+  assert.deepEqual(legacyDomain.cursors.get('s1'), cursor)
+  assert.equal(legacyDomain.buckets.putCalls.length, 0)
+  assert.equal(legacyDomain.cursors.putCalls.length, 0)
+  await fiber.dispose()
+})
+
+
+async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+  const startedAt = Date.now()
+  while (!predicate()) {
+    if (Date.now() - startedAt > timeoutMs) throw new Error('condition was not met in time')
+    await new Promise<void>(resolve => setTimeout(resolve, 5))
+  }
+}
+
+function historyEvents(): unknown[] {
+  return [
+    {
+      type: 'assistant/message',
+      seq: 0,
+      time: RECOVERY_HOUR,
+      data: {
+        message: { source: { provider: 'openai', model: 'gpt-4o' } },
+        usage: { inputTokens: 1, outputTokens: 0 },
+        stream: [],
+      },
+    },
+    {
+      type: 'assistant/message',
+      seq: 1,
+      time: RECOVERY_HOUR + 60_000,
+      data: {
+        message: { source: { provider: 'openai', model: 'gpt-4o' } },
+        usage: { inputTokens: 2, outputTokens: 0 },
+        stream: [],
+      },
+    },
+  ]
+}
+
+function liveEvent(): never {
+  return {
+    type: 'assistant/message',
+    seq: 1,
+    time: RECOVERY_HOUR + 60_000,
+    data: {
+      message: { source: { provider: 'openai', model: 'gpt-4o' } },
+      usage: { inputTokens: 2, outputTokens: 0 },
+      stream: [],
+    },
+  } as never
+}
+
+type HostRpcHandler = (
+  method: string,
+  payload: unknown,
+  signal: AbortSignal,
+  peer: { principal: { kind: string } },
+) => Promise<{ ok: boolean; value?: { ready: boolean } }>
+
+function provideConnection(ctx: Context): () => HostRpcHandler | undefined {
+  let handler: HostRpcHandler | undefined
+  ctx.provide('connection', {
+    rpc: {
+      handle(channel: string, next: unknown) {
+        assert.equal(channel, RPC_CHANNEL)
+        handler = next as HostRpcHandler
+        return () => undefined
+      },
+    },
+  })
+  return () => handler
+}
+
+async function statusFrom(rpcHandler: () => HostRpcHandler | undefined): Promise<{ ok: boolean; ready?: boolean }> {
+  const handler = rpcHandler()
+  assert.ok(handler)
+  const result = await handler('indexer.status', {}, new AbortController().signal, {
+    principal: { kind: 'owner' },
+  })
+  return { ok: result.ok, ready: result.value?.ready }
+}
+
+test('host automatically retries a failed listSessions cold scan and recovers buffered live events', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let listCalls = 0
+  let rejectFirstList: ((error: Error) => void) | undefined
+  let markFirstListStarted: (() => void) | undefined
+  const firstListStarted = new Promise<void>((resolve) => {
+    markFirstListStarted = resolve
+  })
+  const events = historyEvents()
+  const ctx = hostContext(
+    legacyDomain,
+    pricingDomain,
+    {
+      async listSessions() {
+        listCalls += 1
+        if (listCalls === 1) {
+          markFirstListStarted?.()
+          return new Promise<unknown[]>((_resolve, reject) => {
+            rejectFirstList = reject
+          })
+        }
+        return [{ header: { id: 's1' }, live: false, persisted: true }]
+      },
+      async readSession() {
+        return { session: { id: 's1' }, inheritedEventCount: 0, events }
+      },
+    },
+    {
+      async list() {
+        return [{ header: { id: 's1' }, eventCount: 2 }]
+      },
+    },
+  )
+  const rpcHandler = provideConnection(ctx)
+  const fiber = ctx.plugin(hostPlugin.createHostPlugin({ initialDelayMs: 5, maxDelayMs: 20 }), {})
+  try {
+    await fiber
+    await firstListStarted
+    // A live event arrives while the first listSessions call is failing.
+    ctx.emit('session/event', { id: 's1' } as never, liveEvent())
+    rejectFirstList?.(new Error('list failed'))
+
+    await waitFor(() => legacyDomain.cursors.get('s1')?.scannedEventCount === 2)
+    assert.ok(listCalls >= 2)
+    assert.equal(legacyDomain.buckets.get(RECOVERY_KEY)?.requests, 2)
+    assert.equal(legacyDomain.buckets.get(RECOVERY_KEY)?.inputTokens, 3)
+    assert.equal(legacyDomain.cursors.get('s1')?.lastSeq, 1)
+    assert.deepEqual(await statusFrom(rpcHandler), { ok: true, ready: true })
+  } finally {
+    await fiber.dispose()
+  }
+})
+
+test('host automatically retries a failed readSession cold scan and recovers buffered live events', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let readCalls = 0
+  let rejectFirstRead: ((error: Error) => void) | undefined
+  let markFirstReadStarted: (() => void) | undefined
+  const firstReadStarted = new Promise<void>((resolve) => {
+    markFirstReadStarted = resolve
+  })
+  const events = historyEvents()
+  const ctx = hostContext(
+    legacyDomain,
+    pricingDomain,
+    {
+      async listSessions() {
+        return [{ header: { id: 's1' }, live: false, persisted: true }]
+      },
+      async readSession() {
+        readCalls += 1
+        if (readCalls === 1) {
+          markFirstReadStarted?.()
+          return new Promise<unknown>((_resolve, reject) => {
+            rejectFirstRead = reject
+          })
+        }
+        return { session: { id: 's1' }, inheritedEventCount: 0, events }
+      },
+    },
+    {
+      async list() {
+        return [{ header: { id: 's1' }, eventCount: 2 }]
+      },
+    },
+  )
+  const rpcHandler = provideConnection(ctx)
+  const fiber = ctx.plugin(hostPlugin.createHostPlugin({ initialDelayMs: 5, maxDelayMs: 20 }), {})
+  try {
+    await fiber
+    await firstReadStarted
+    // A live event arrives while the first readSession call is failing.
+    ctx.emit('session/event', { id: 's1' } as never, liveEvent())
+    rejectFirstRead?.(new Error('read failed'))
+
+    await waitFor(() => legacyDomain.cursors.get('s1')?.scannedEventCount === 2)
+    assert.ok(readCalls >= 2)
+    assert.equal(legacyDomain.buckets.get(RECOVERY_KEY)?.requests, 2)
+    assert.equal(legacyDomain.buckets.get(RECOVERY_KEY)?.inputTokens, 3)
+    assert.equal(legacyDomain.cursors.get('s1')?.lastSeq, 1)
+    assert.deepEqual(await statusFrom(rpcHandler), { ok: true, ready: true })
+  } finally {
+    await fiber.dispose()
+  }
+})
+
+test('host cancels pending scan retry timers on dispose and the scheduler handles cancel/reset', async () => {
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: {},
+    cursors: {},
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain(samplePriceCache())
+  let listCalls = 0
+  let rejectFirstList: ((error: Error) => void) | undefined
+  let markFirstListStarted: (() => void) | undefined
+  const firstListStarted = new Promise<void>((resolve) => {
+    markFirstListStarted = resolve
+  })
+  const ctx = hostContext(
+    legacyDomain,
+    pricingDomain,
+    {
+      async listSessions() {
+        listCalls += 1
+        if (listCalls === 1) {
+          markFirstListStarted?.()
+          return new Promise<unknown[]>((_resolve, reject) => {
+            rejectFirstList = reject
+          })
+        }
+        return []
+      },
+      async readSession() {
+        throw new Error('no sessions to read')
+      },
+    },
+  )
+  const fiber = ctx.plugin(hostPlugin.createHostPlugin({ initialDelayMs: 60, maxDelayMs: 120 }), {})
+  await fiber
+  await firstListStarted
+  rejectFirstList?.(new Error('list failed'))
+  // Let the first scan settle and its retry timer (60 ms) be armed.
+  await new Promise<void>(resolve => setTimeout(resolve, 10))
+  await fiber.dispose()
+  await new Promise<void>(resolve => setTimeout(resolve, 100))
+  assert.equal(listCalls, 1)
+  assert.equal(legacyDomain.closed, true)
+  assert.equal(pricingDomain.closed, true)
+
+  // Direct scheduler contract: cancel prevents the task from running; reset
+  // restores the initial delay after a pending attempt is canceled.
+  let fired = 0
+  const scheduler = hostPlugin.createScanRetryScheduler(() => {
+    fired += 1
+  }, { initialDelayMs: 15, maxDelayMs: 30 })
+  scheduler.schedule()
+  scheduler.cancel()
+  await new Promise<void>(resolve => setTimeout(resolve, 40))
+  assert.equal(fired, 0)
+  scheduler.schedule()
+  scheduler.reset()
+  await new Promise<void>(resolve => setTimeout(resolve, 40))
+  assert.equal(fired, 0)
 })

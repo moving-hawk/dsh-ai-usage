@@ -5206,6 +5206,8 @@ const sessionCursorSchema = object({
 	lastSeq: number().int().min(-1),
 	lastProvider: string().optional(),
 	lastModel: string().optional(),
+	scannedEventCount: number().int().nonnegative().optional(),
+	scannedSizeBytes: number().int().nonnegative().optional(),
 	updatedAt: number()
 }).strict();
 const pendingLedgerBatchSchema = object({
@@ -5478,6 +5480,10 @@ function nonNegative(value) {
 	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
 	return value;
 }
+function scanWatermarkValue(value) {
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
+	return Math.floor(value);
+}
 /**
 * In-memory authoritative ledger with a coalescing durable write queue.
 *
@@ -5602,6 +5608,8 @@ var UsageLedger = class UsageLedger {
 			lastSeq: event.seq,
 			lastProvider: provider,
 			lastModel: model,
+			...cursor?.scannedEventCount === void 0 ? {} : { scannedEventCount: cursor.scannedEventCount },
+			...cursor?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: cursor.scannedSizeBytes },
 			updatedAt: now
 		};
 		this.buckets.set(key, bucket);
@@ -5624,14 +5632,17 @@ var UsageLedger = class UsageLedger {
 	* @param sessionId - session whose cursor is updated.
 	* @param provider - observed provider id.
 	* @param model - observed model id.
+	* @param seq - event sequence, when replaying history. A stale event
+	*   (`seq <= cursor.lastSeq`) never overwrites an already observed route.
 	*/
-	observeRoute(sessionId, provider, model) {
+	observeRoute(sessionId, provider, model, seq) {
 		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
 		const id = cleanLabel(sessionId);
 		const nextProvider = cleanLabel(provider);
 		const nextModel = cleanLabel(model);
 		if (id === void 0 || nextProvider === void 0 && nextModel === void 0) return Promise.resolve();
 		const existing = this.cursors.get(id);
+		if (seq !== void 0 && existing !== void 0 && Number.isFinite(seq) && seq <= existing.lastSeq && (existing.lastProvider !== void 0 || existing.lastModel !== void 0)) return Promise.resolve();
 		const lastProvider = nextProvider ?? existing?.lastProvider;
 		const lastModel = nextModel ?? existing?.lastModel;
 		if (existing !== void 0 && existing.lastProvider === lastProvider && existing.lastModel === lastModel) return Promise.resolve();
@@ -5640,8 +5651,42 @@ var UsageLedger = class UsageLedger {
 			lastSeq: existing?.lastSeq ?? -1,
 			...lastProvider === void 0 ? {} : { lastProvider },
 			...lastModel === void 0 ? {} : { lastModel },
+			...existing?.scannedEventCount === void 0 ? {} : { scannedEventCount: existing.scannedEventCount },
+			...existing?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: existing.scannedSizeBytes },
 			updatedAt: this.clock()
 		};
+		this.cursors.set(id, cursor);
+		this.dirtyCursors.set(id, cursor);
+		const drained = this.waitForDrain();
+		this.requestPump();
+		return drained;
+	}
+	/**
+	* Record the persisted-artifact watermark of a fully scanned session. The
+	* cursor is created (with `lastSeq: -1`) when the session has no usage
+	* events yet, so unchanged sessions can be skipped on the next startup, and
+	* the watermark rides the same coalescing batch/WAL path as ledger writes.
+	* @param sessionId - session whose cursor is updated.
+	* @param watermark - persisted event count and/or byte size observed by the scan.
+	*/
+	markSessionScanned(sessionId, watermark) {
+		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
+		const id = cleanLabel(sessionId);
+		if (id === void 0) return Promise.resolve();
+		const eventCount = scanWatermarkValue(watermark.eventCount);
+		const sizeBytes = scanWatermarkValue(watermark.sizeBytes);
+		if (eventCount === void 0 && sizeBytes === void 0) return Promise.resolve();
+		const existing = this.cursors.get(id);
+		const cursor = {
+			sessionId: id,
+			lastSeq: existing?.lastSeq ?? -1,
+			...existing?.lastProvider === void 0 ? {} : { lastProvider: existing.lastProvider },
+			...existing?.lastModel === void 0 ? {} : { lastModel: existing.lastModel },
+			...eventCount === void 0 ? {} : { scannedEventCount: eventCount },
+			...sizeBytes === void 0 ? {} : { scannedSizeBytes: sizeBytes },
+			updatedAt: this.clock()
+		};
+		if (existing !== void 0 && existing.lastSeq === cursor.lastSeq && existing.lastProvider === cursor.lastProvider && existing.lastModel === cursor.lastModel && existing.scannedEventCount === cursor.scannedEventCount && existing.scannedSizeBytes === cursor.scannedSizeBytes) return Promise.resolve();
 		this.cursors.set(id, cursor);
 		this.dirtyCursors.set(id, cursor);
 		const drained = this.waitForDrain();
@@ -5830,6 +5875,16 @@ function readUsage(raw) {
 	}
 	return any ? usage : void 0;
 }
+function readScanNumber(value) {
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
+	return Math.floor(value);
+}
+function cursorMatchesMeta(cursor, meta) {
+	if (cursor === void 0 || meta === void 0) return false;
+	if (meta.eventCount !== void 0) return cursor.scannedEventCount === meta.eventCount;
+	if (meta.sizeBytes !== void 0) return cursor.scannedSizeBytes === meta.sizeBytes;
+	return false;
+}
 /**
 * Find the last `{ type: 'usage' }` stream chunk's usage.
 * @param stream - `event.data.stream` (compact `AssistantStreamRecord[]`).
@@ -5880,6 +5935,8 @@ function extractUsageFromSessionEvent(event) {
 		usage
 	};
 }
+/** Default bound on live events buffered while the cold scan is incomplete. */
+const DEFAULT_MAX_BUFFERED_EVENTS = 1e4;
 /**
 * Feeds the ledger from session history and live `session/event` deliveries.
 *
@@ -5890,8 +5947,11 @@ function extractUsageFromSessionEvent(event) {
 var UsageIndexer = class {
 	ledger;
 	onError;
+	maxBufferedEvents;
 	abortController = new AbortController();
 	buffer = [];
+	failedSessionIds = /* @__PURE__ */ new Set();
+	listFailed = false;
 	scanning = false;
 	scanCompleted = false;
 	scannedSessions = 0;
@@ -5900,6 +5960,8 @@ var UsageIndexer = class {
 	constructor(options) {
 		this.ledger = options.ledger;
 		this.onError = options.onError;
+		const configured = options.maxBufferedEvents;
+		this.maxBufferedEvents = typeof configured === "number" && Number.isFinite(configured) && configured >= 0 ? Math.floor(configured) : DEFAULT_MAX_BUFFERED_EVENTS;
 	}
 	/** Current indexer status for the `indexer.status` RPC. */
 	get status() {
@@ -5909,6 +5971,10 @@ var UsageIndexer = class {
 			bucketCount: this.ledger.bucketCount,
 			lastEventAt: this.lastEventAtValue
 		};
+	}
+	/** Current indexer status; alias of {@link status} for callers. */
+	getStatus() {
+		return this.status;
 	}
 	/** Stop accepting new work and abort the in-flight history scan. */
 	stop() {
@@ -5922,55 +5988,122 @@ var UsageIndexer = class {
 	*/
 	onSessionEvent(session, event) {
 		if (this.stopped) return;
-		if (this.scanning) {
-			this.buffer.push({
-				sessionId: session.id,
-				event
-			});
+		if (this.scanning || this.listFailed || this.failedSessionIds.has(session.id)) {
+			this.bufferEvent(session.id, event);
 			return;
 		}
 		this.dispatch(session.id, event);
+	}
+	bufferEvent(sessionId, event) {
+		if (this.maxBufferedEvents <= 0) return;
+		while (this.buffer.length >= this.maxBufferedEvents) this.buffer.shift();
+		this.buffer.push({
+			sessionId,
+			event
+		});
 	}
 	/**
 	* Cold-scan every persisted/live session once, skipping events already
 	* accounted for via ledger cursors.
 	* @param source - session query service (`listSessions` / `readSession`).
+	* @param persistence - optional session-persistence service; when available,
+	*   unchanged non-live sessions are skipped using their persisted watermark.
 	*/
-	async scanHistory(source) {
+	async scanHistory(source, persistence) {
 		if (this.scanning || this.scanCompleted || this.stopped) return;
 		this.scanning = true;
+		const pendingWatermarks = [];
 		try {
 			let records = [];
 			try {
 				records = await source.listSessions(this.abortController.signal);
+				this.listFailed = false;
 			} catch (error) {
-				if (!this.abortController.signal.aborted) this.onError?.(error);
-			}
-			for (const record of records) {
-				if (this.abortController.signal.aborted) break;
-				const sessionId = record.header.id;
-				this.scannedSessions += 1;
-				try {
-					const snapshot = await source.readSession(sessionId);
-					if (this.abortController.signal.aborted) break;
-					const events = [...snapshot.events].sort((left, right) => left.seq - right.seq);
-					for (const event of events) {
-						if (this.abortController.signal.aborted) break;
-						this.dispatch(sessionId, event);
-					}
-				} catch (error) {
-					if (!this.abortController.signal.aborted) this.onError?.(error);
+				if (!this.abortController.signal.aborted) {
+					this.listFailed = true;
+					this.onError?.(error);
 				}
 			}
-		} finally {
-			while (this.buffer.length > 0 && !this.stopped) {
-				const next = this.buffer.shift();
-				this.dispatch(next.sessionId, next.event);
+			if (!this.listFailed && !this.abortController.signal.aborted) {
+				const persistedMeta = await this.listPersistedMeta(persistence);
+				const listedSessionIds = /* @__PURE__ */ new Set();
+				for (const record of records) {
+					if (this.abortController.signal.aborted) break;
+					const sessionId = record.header.id;
+					listedSessionIds.add(sessionId);
+					this.scannedSessions += 1;
+					const meta = persistedMeta.get(sessionId);
+					const cursor = this.ledger.getCursor(sessionId);
+					if (!this.failedSessionIds.has(sessionId) && !record.live && record.persisted !== false && cursorMatchesMeta(cursor, meta)) continue;
+					try {
+						const snapshot = await source.readSession(sessionId);
+						if (this.abortController.signal.aborted) break;
+						const events = [...snapshot.events].sort((left, right) => left.seq - right.seq);
+						for (const event of events) {
+							if (this.abortController.signal.aborted) break;
+							this.dispatch(sessionId, event);
+						}
+						if (this.abortController.signal.aborted) break;
+						this.failedSessionIds.delete(sessionId);
+						if (meta !== void 0) pendingWatermarks.push(this.ledger.markSessionScanned(sessionId, meta).catch((error) => {
+							if (!this.abortController.signal.aborted) this.onError?.(error);
+						}));
+					} catch (error) {
+						if (!this.abortController.signal.aborted) {
+							this.failedSessionIds.add(sessionId);
+							this.onError?.(error);
+						}
+					}
+				}
+				if (!this.abortController.signal.aborted) {
+					for (const failedId of [...this.failedSessionIds]) if (!listedSessionIds.has(failedId)) this.failedSessionIds.delete(failedId);
+				}
+				await Promise.all(pendingWatermarks);
 			}
-			this.buffer.length = 0;
+		} finally {
+			if (!this.abortController.signal.aborted && !this.listFailed) this.drainBuffer();
 			this.scanning = false;
-			this.scanCompleted = !this.abortController.signal.aborted;
+			this.scanCompleted = !this.abortController.signal.aborted && !this.listFailed && this.failedSessionIds.size === 0;
 		}
+	}
+	drainBuffer() {
+		if (this.stopped) return;
+		const batch = this.buffer.splice(0, this.buffer.length);
+		const preserved = [];
+		for (let index = 0; index < batch.length; index += 1) {
+			const item = batch[index];
+			if (this.stopped) {
+				preserved.push(...batch.slice(index));
+				break;
+			}
+			if (this.failedSessionIds.has(item.sessionId)) {
+				preserved.push(item);
+				continue;
+			}
+			this.dispatch(item.sessionId, item.event);
+		}
+		if (preserved.length > 0) this.buffer.unshift(...preserved);
+	}
+	async listPersistedMeta(persistence) {
+		const metas = /* @__PURE__ */ new Map();
+		if (persistence === void 0 || typeof persistence.list !== "function") return metas;
+		try {
+			const snapshots = await persistence.list({ signal: this.abortController.signal });
+			for (const snapshot of snapshots ?? []) {
+				const id = snapshot?.header?.id;
+				if (typeof id !== "string" || id === "") continue;
+				const eventCount = readScanNumber(snapshot.eventCount);
+				const sizeBytes = readScanNumber(snapshot.sizeBytes);
+				metas.set(id, {
+					...eventCount === void 0 ? {} : { eventCount },
+					...sizeBytes === void 0 ? {} : { sizeBytes }
+				});
+			}
+		} catch (error) {
+			if (!this.abortController.signal.aborted) this.onError?.(error);
+			return /* @__PURE__ */ new Map();
+		}
+		return metas;
 	}
 	dispatch(sessionId, event) {
 		if (this.stopped) return;
@@ -5988,7 +6121,7 @@ var UsageIndexer = class {
 			}).catch((error) => this.onError?.(error));
 			return;
 		}
-		if (extracted.provider !== void 0 || extracted.model !== void 0) this.ledger.observeRoute(sessionId, extracted.provider, extracted.model).catch((error) => this.onError?.(error));
+		if (extracted.provider !== void 0 || extracted.model !== void 0) this.ledger.observeRoute(sessionId, extracted.provider, extracted.model, event.seq).catch((error) => this.onError?.(error));
 	}
 };
 
@@ -7082,7 +7215,13 @@ function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
 // src/host/index.ts
 /** Plugin identity used in diagnostics. */
 const name = "ai-usage";
-/** Required Host services: durable storage and the session query corpus. */
+/**
+* Required Host services: durable storage and the session query corpus.
+* `sessionPersistence` is optional and read with `ctx.get` at scan time:
+* Cordis 4.2.1 `inject` has no optional-entry form (its object form maps a
+* service name to intercept config), so declaring it there would make it a
+* hard dependency.
+*/
 const inject = ["storageDomain", "sessionQuery"];
 /**
 * Standard-schema config validator (no runtime dependency). Rejects unknown
@@ -7105,6 +7244,61 @@ const Config = { "~standard": {
 		return { value: {} };
 	}
 } };
+/** Default initial delay before retrying an incomplete cold history scan. */
+const DEFAULT_SCAN_RETRY_INITIAL_DELAY_MS = 2e3;
+/** Default upper bound for cold-scan retry backoff. */
+const DEFAULT_SCAN_RETRY_MAX_DELAY_MS = 6e4;
+function readRetryDelay(value, fallback) {
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return fallback;
+	return Math.floor(value);
+}
+/**
+* Create a cancellable exponential-backoff timer used to retry an incomplete
+* cold history scan. Kept as a small pure helper so tests can exercise custom
+* delays without changing production defaults.
+*/
+function createScanRetryScheduler(task, options = {}) {
+	const initialDelayMs = readRetryDelay(options.initialDelayMs, DEFAULT_SCAN_RETRY_INITIAL_DELAY_MS);
+	const maxDelayMs = Math.max(initialDelayMs, readRetryDelay(options.maxDelayMs, DEFAULT_SCAN_RETRY_MAX_DELAY_MS));
+	let delayMs = initialDelayMs;
+	let timer;
+	return {
+		schedule() {
+			if (timer !== void 0) return;
+			const waitMs = delayMs;
+			delayMs = Math.min(delayMs * 2, maxDelayMs);
+			timer = setTimeout(() => {
+				timer = void 0;
+				task();
+			}, waitMs);
+			timer.unref?.();
+		},
+		cancel() {
+			if (timer === void 0) return;
+			clearTimeout(timer);
+			timer = void 0;
+		},
+		reset() {
+			if (timer !== void 0) {
+				clearTimeout(timer);
+				timer = void 0;
+			}
+			delayMs = initialDelayMs;
+		}
+	};
+}
+/**
+* Build the Host plugin with custom cold-scan retry backoff. Exported for
+* tests and diagnostics; `apply` uses the production defaults.
+*/
+function createHostPlugin(options = {}) {
+	return {
+		name,
+		inject,
+		Config,
+		apply: (ctx, config = {}) => applyWithRetry(ctx, config, options)
+	};
+}
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -7214,9 +7408,12 @@ async function settleWithin(promise, timeoutMs) {
 /**
 * Mount the AI usage Host plugin.
 * @param ctx - plugin context.
-* @param _config - validated empty configuration.
+* @param config - validated empty configuration.
 */
-async function apply(ctx, _config = {}) {
+async function apply(ctx, config = {}) {
+	return applyWithRetry(ctx, config, {});
+}
+async function applyWithRetry(ctx, _config, retryOptions) {
 	const legacyDomain = await ctx.storageDomain.open(aiUsageDomain);
 	let pricingDomain;
 	try {
@@ -7229,6 +7426,7 @@ async function apply(ctx, _config = {}) {
 	let indexer;
 	let timer;
 	let scan;
+	let scanRetry;
 	let migrationPending = true;
 	let migrationAttempt;
 	let closing = false;
@@ -7237,6 +7435,7 @@ async function apply(ctx, _config = {}) {
 	ctx.effect(() => async () => {
 		closing = true;
 		refreshAbort.abort();
+		scanRetry?.cancel();
 		indexer?.stop();
 		if (timer !== void 0) clearInterval(timer);
 		if (scan !== void 0) try {
@@ -7379,7 +7578,24 @@ async function apply(ctx, _config = {}) {
 	ctx.inject(["connection"], (scope) => {
 		scope.effect(() => scope.connection.rpc.handle(RPC_CHANNEL, handler), "ai-usage: rpc");
 	});
-	scan = activeIndexer.scanHistory(ctx.sessionQuery);
+	const sessionPersistence = ctx.get("sessionPersistence");
+	const runScan = () => {
+		if (closing) return Promise.resolve();
+		const tracked = activeIndexer.scanHistory(ctx.sessionQuery, sessionPersistence).then(() => {
+			if (closing) return;
+			if (activeIndexer.getStatus().ready) scanRetry?.reset();
+			else scanRetry?.schedule();
+		}, (error) => {
+			reportError(error);
+			if (!closing) scanRetry?.schedule();
+		});
+		scan = tracked;
+		return tracked;
+	};
+	scanRetry = createScanRetryScheduler(() => {
+		runScan();
+	}, retryOptions);
+	runScan();
 	if (!catalog.isFresh()) refreshCatalog(false).catch(reportError);
 	timer = setInterval(() => {
 		if (closing) return;
@@ -7389,4 +7605,4 @@ async function apply(ctx, _config = {}) {
 	timer.unref?.();
 }
 
-export { Config, apply, inject, name, parsePricingListParams, parseUsageQueryParams };
+export { Config, DEFAULT_SCAN_RETRY_INITIAL_DELAY_MS, DEFAULT_SCAN_RETRY_MAX_DELAY_MS, apply, createHostPlugin, createScanRetryScheduler, inject, name, parsePricingListParams, parseUsageQueryParams };
