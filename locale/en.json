@@ -94,6 +94,7 @@
     "outputTokens": "Output tokens",
     "cacheReadTokens": "Cache read tokens",
     "cacheTokens": "Cache tokens (read / write)",
+    "cacheHitRate": "Cache hit rate",
     "cost": "Cost",
     "total": "Total",
     "short": {
@@ -102,6 +103,7 @@
       "output": "Output",
       "cache": "Read / Write",
       "cacheRead": "Cache read",
+      "cacheRate": "Cache rate",
       "cost": "Cost",
       "total": "Total"
     },
@@ -111,6 +113,19 @@
     "filterPlaceholder": "Filter model or provider…",
     "clearFilter": "Clear filter",
     "noMatch": "No models or providers match this filter.",
+    "groupByLabel": "Group rows",
+    "groupBy": {
+      "none": "Details (no grouping)",
+      "model": "Group by model",
+      "provider": "Group by provider"
+    },
+    "group": {
+      "providerHeader": "Provider",
+      "providerCount": "{count} providers",
+      "modelCount": "{count} models",
+      "providers": "Providers: {list}",
+      "models": "Models: {list}"
+    },
     "statusValue": {
       "matched": "Matched",
       "reference": "Reference price",

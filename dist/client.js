@@ -196,15 +196,6 @@ function computeCostCoverage(rows) {
 function formatCoverageCost(costUsd, coverage) {
 	return coverage === "none" ? "—" : formatUsd(costUsd);
 }
-/**
-* Format one breakdown row's cost. Unknown quotes show a dash; free rows show
-* `$0.00`.
-* @param row - row cost and pricing status.
-* @returns display string.
-*/
-function formatBreakdownCost(row) {
-	return isUnknownPricingStatus(row.pricingStatus) ? "—" : formatUsd(row.costUsd);
-}
 
 // src/shared/types.ts
 /** Authenticated Host RPC channel shared by the Host and Client halves. */
@@ -646,6 +637,181 @@ function sortBreakdownRows(rows) {
 	});
 }
 
+// src/client/breakdown-group.ts
+const MATCH_RANK = {
+	unmatched: 0,
+	keyword: 1,
+	canonical: 2,
+	normalized: 3,
+	exact: 4
+};
+function countPricing(statuses) {
+	const counts = {
+		matched: 0,
+		reference: 0,
+		free: 0,
+		"no-price": 0,
+		unmatched: 0
+	};
+	for (const status of statuses) counts[status] += 1;
+	return counts;
+}
+function weakestPricingStatus(counts) {
+	if (counts.unmatched > 0) return "unmatched";
+	if (counts["no-price"] > 0) return "no-price";
+	if (counts.reference > 0) return "reference";
+	if (counts.matched > 0) return "matched";
+	return "free";
+}
+function sumCostParts(members) {
+	let found = false;
+	let input = 0;
+	let output = 0;
+	let cacheRead = 0;
+	let cacheWrite = 0;
+	for (const member of members) {
+		if (isUnknownPricingStatus(member.pricingStatus) || member.costParts === void 0) continue;
+		found = true;
+		input += member.costParts.input;
+		output += member.costParts.output;
+		cacheRead += member.costParts.cacheRead;
+		cacheWrite += member.costParts.cacheWrite;
+	}
+	return found ? {
+		input,
+		output,
+		cacheRead,
+		cacheWrite
+	} : void 0;
+}
+function distinctSorted(values) {
+	return [...new Set(values)].sort();
+}
+function leafGroupRow(row) {
+	return {
+		...row,
+		members: [row],
+		providers: [row.provider],
+		models: [row.model],
+		costKnown: !isUnknownPricingStatus(row.pricingStatus),
+		pricingCounts: countPricing([row.pricingStatus])
+	};
+}
+function mergeRows(groupBy, key, members) {
+	const pricingCounts = countPricing(members.map((member) => member.pricingStatus));
+	const status = weakestPricingStatus(pricingCounts);
+	const costKnown = members.some((member) => !isUnknownPricingStatus(member.pricingStatus));
+	let inputTokens = 0;
+	let outputTokens = 0;
+	let cacheReadTokens = 0;
+	let cacheWriteTokens = 0;
+	let reasoningTokens = 0;
+	let requests = 0;
+	let totalTokens = 0;
+	let costUsd = 0;
+	let matchType = "exact";
+	let isReferencePrice = false;
+	for (const member of members) {
+		inputTokens += member.inputTokens;
+		outputTokens += member.outputTokens;
+		cacheReadTokens += member.cacheReadTokens;
+		cacheWriteTokens += member.cacheWriteTokens;
+		reasoningTokens += member.reasoningTokens;
+		requests += member.requests;
+		totalTokens += member.totalTokens;
+		if (!isUnknownPricingStatus(member.pricingStatus)) costUsd += member.costUsd;
+		if (MATCH_RANK[member.matchType] < MATCH_RANK[matchType]) matchType = member.matchType;
+		if (member.isReferencePrice) isReferencePrice = true;
+	}
+	const providers = distinctSorted(members.map((member) => member.provider));
+	const models = distinctSorted(members.map((member) => member.model));
+	const single = members.length === 1 ? members[0] : void 0;
+	return {
+		provider: groupBy === "provider" ? key : "",
+		model: groupBy === "model" ? key : "",
+		inputTokens,
+		outputTokens,
+		cacheReadTokens,
+		cacheWriteTokens,
+		reasoningTokens,
+		requests,
+		totalTokens,
+		costUsd,
+		costParts: sumCostParts(members),
+		matchType,
+		pricingStatus: status,
+		isReferencePrice,
+		matchedProviderId: single?.matchedProviderId,
+		matchedModelId: single?.matchedModelId,
+		unitPricing: single?.unitPricing,
+		members,
+		providers,
+		models,
+		costKnown,
+		pricingCounts
+	};
+}
+/**
+* Drop only the Host's fully empty `unknown / unknown` placeholder row. Non-zero
+* unknown rows still represent real usage and stay visible.
+* @param row - breakdown row from the Host.
+* @returns true when the row is the empty placeholder.
+*/
+function isHiddenUnknownRow(row) {
+	return row.provider === "unknown" && row.model === "unknown" && row.totalTokens === 0 && row.costUsd === 0;
+}
+/**
+* Filter placeholders, fold rows by the selected dimension, and sort with the
+* existing cost/token/provider/model ordering.
+* @param rows - Host breakdown rows (never mutated).
+* @param groupBy - `none`, `model`, or `provider`.
+* @returns sorted display rows.
+*/
+function buildBreakdownRows(rows, groupBy) {
+	const visible = rows.filter((row) => !isHiddenUnknownRow(row));
+	if (groupBy === "none") return sortBreakdownRows(visible.map(leafGroupRow));
+	const buckets = /* @__PURE__ */ new Map();
+	for (const row of visible) {
+		const key = groupBy === "model" ? row.model : row.provider;
+		const bucket = buckets.get(key);
+		if (bucket === void 0) buckets.set(key, [row]);
+		else bucket.push(row);
+	}
+	const merged = [...buckets].map(([key, members]) => mergeRows(groupBy, key, members));
+	return sortBreakdownRows(merged);
+}
+/**
+* Filter grouped rows by a case-insensitive search over every member model and
+* provider, so a model search still finds a provider group that contains it.
+* @param rows - grouped display rows in display order.
+* @param query - raw search input.
+* @returns matching rows in the same order.
+*/
+function filterBreakdownRows(rows, query) {
+	const keyword = query.trim().toLowerCase();
+	if (keyword === "") return [...rows];
+	return rows.filter((row) => row.members.some((member) => member.model.toLowerCase().includes(keyword) || member.provider.toLowerCase().includes(keyword)));
+}
+/**
+* Cache-read share of prompt tokens for one row (before grouping or after).
+* @param row - row with token counts.
+* @returns ratio in 0..1, or null when the denominator is non-positive.
+*/
+function cacheHitRateOf(row) {
+	const denom = row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+	if (!Number.isFinite(denom) || denom <= 0) return null;
+	return row.cacheReadTokens / denom;
+}
+/**
+* Format one row's cache-hit rate, showing `—` when it has no prompt tokens.
+* @param row - row with token counts.
+* @returns one-decimal percentage or `—`.
+*/
+function formatCacheHitRate(row) {
+	const rate = cacheHitRateOf(row);
+	return rate === null ? "—" : formatPercent(rate);
+}
+
 // src/client/components/HintBubble.tsx
 /**
 * Render a trigger with a tooltip bubble anchored beside it.
@@ -661,6 +827,180 @@ function HintBubble({ label, children, placement = "top", id, className }) {
 			role: "tooltip",
 			className: `dsh-ai-usage-hintBubble ${placementClass}`,
 			children: label
+		})]
+	});
+}
+
+// src/client/components/SelectMenu.tsx
+/**
+* Custom compact dropdown replicating the Host's select menu style.
+*
+* The trigger is a small bordered button with a down caret; the panel is a
+* rounded floating surface with rounded option rows and a check mark on the
+* selected row. Open state is controlled by the parent so only one menu in a
+* filter bar can be open at a time. Keyboard support covers open/close,
+* arrow/home/end navigation, Enter/Space selection, Escape, and Tab close.
+*/
+/**
+* Render one custom select dropdown.
+* @param props - id, label, value, options, and controlled open callbacks.
+* @returns select menu wrapper element.
+*/
+function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChange, placement = "down", align = "left", className }) {
+	const selectedIndex = options.findIndex((option) => option.value === value);
+	const [activeIndex, setActiveIndex] = (0, react.useState)(() => selectedIndex >= 0 ? selectedIndex : 0);
+	const rootRef = (0, react.useRef)(null);
+	const triggerRef = (0, react.useRef)(null);
+	(0, react.useEffect)(() => {
+		if (!open || typeof document === "undefined") return;
+		const handlePointerDown = (event) => {
+			const root = rootRef.current;
+			if (root !== null && root.contains(event.target)) return;
+			onOpenChange(false);
+		};
+		const handleKeyDown = (event) => {
+			if (event.key === "Escape") onOpenChange(false);
+		};
+		document.addEventListener("pointerdown", handlePointerDown);
+		document.addEventListener("mousedown", handlePointerDown);
+		document.addEventListener("click", handlePointerDown);
+		document.addEventListener("keydown", handleKeyDown);
+		return () => {
+			document.removeEventListener("pointerdown", handlePointerDown);
+			document.removeEventListener("mousedown", handlePointerDown);
+			document.removeEventListener("click", handlePointerDown);
+			document.removeEventListener("keydown", handleKeyDown);
+		};
+	}, [open, onOpenChange]);
+	const active = activeIndex >= 0 && activeIndex < options.length ? activeIndex : selectedIndex >= 0 ? selectedIndex : 0;
+	const selected = selectedIndex >= 0 ? options[selectedIndex] : void 0;
+	const triggerText = selected === void 0 ? value : selected.label;
+	const listboxId = `${id}-listbox`;
+	const openAt = (index) => {
+		setActiveIndex(index);
+		onOpenChange(true);
+	};
+	const choose = (nextValue) => {
+		onChange(nextValue);
+		onOpenChange(false);
+		triggerRef.current?.focus();
+	};
+	const moveActive = (delta) => {
+		if (options.length === 0) return;
+		const next = (active + delta + options.length) % options.length;
+		setActiveIndex(next);
+	};
+	const handleTriggerKeyDown = (event) => {
+		if (!open) {
+			if (event.key === "ArrowDown") {
+				event.preventDefault();
+				openAt(selectedIndex >= 0 ? selectedIndex : 0);
+			} else if (event.key === "ArrowUp") {
+				event.preventDefault();
+				openAt(options.length > 0 ? options.length - 1 : 0);
+			} else if (event.key === "Enter" || event.key === " ") {
+				event.preventDefault();
+				openAt(selectedIndex >= 0 ? selectedIndex : 0);
+			}
+			return;
+		}
+		switch (event.key) {
+			case "ArrowDown":
+				event.preventDefault();
+				moveActive(1);
+				break;
+			case "ArrowUp":
+				event.preventDefault();
+				moveActive(-1);
+				break;
+			case "Home":
+				event.preventDefault();
+				setActiveIndex(0);
+				break;
+			case "End":
+				event.preventDefault();
+				setActiveIndex(options.length > 0 ? options.length - 1 : 0);
+				break;
+			case "Enter":
+			case " ":
+				event.preventDefault();
+				if (options[active] !== void 0) choose(options[active].value);
+				break;
+			case "Escape":
+				event.preventDefault();
+				onOpenChange(false);
+				break;
+			case "Tab": onOpenChange(false);
+		}
+	};
+	const handleTriggerClick = () => {
+		if (open) {
+			onOpenChange(false);
+			return;
+		}
+		openAt(selectedIndex >= 0 ? selectedIndex : 0);
+	};
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		ref: rootRef,
+		className: className === void 0 ? "dsh-ai-usage-selectWrap" : `dsh-ai-usage-selectWrap ${className}`,
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			ref: triggerRef,
+			type: "button",
+			id: `${id}-trigger`,
+			className: "dsh-ai-usage-selectTrigger",
+			"aria-label": ariaLabel,
+			"aria-haspopup": "listbox",
+			"aria-expanded": open,
+			"aria-controls": listboxId,
+			onClick: handleTriggerClick,
+			onKeyDown: handleTriggerKeyDown,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-selectValue",
+				children: triggerText
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+				className: "dsh-ai-usage-selectCaret",
+				width: "12",
+				height: "12",
+				viewBox: "1 1 14 14",
+				fill: "none",
+				stroke: "currentColor",
+				strokeWidth: "1",
+				"aria-hidden": "true",
+				focusable: "false",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" })
+			})]
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			id: listboxId,
+			role: "listbox",
+			"aria-label": ariaLabel,
+			"aria-activedescendant": open && options.length > 0 ? `${id}-option-${active}` : void 0,
+			className: "dsh-ai-usage-selectPanel",
+			"data-placement": placement,
+			"data-align": align,
+			hidden: !open,
+			children: open ? options.map((option, index) => {
+				const isActive = index === active;
+				const isSelected = option.value === value;
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+					type: "button",
+					id: `${id}-option-${index}`,
+					role: "option",
+					"aria-selected": isSelected,
+					tabIndex: -1,
+					className: `dsh-ai-usage-selectOption${isActive ? " dsh-ai-usage-selectOptionActive" : ""}`,
+					onClick: () => {
+						choose(option.value);
+					},
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "dsh-ai-usage-selectOptionLabel",
+						children: option.label
+					}), isSelected ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "dsh-ai-usage-selectCheck",
+						"aria-hidden": "true",
+						children: "✓"
+					}) : null]
+				}, option.value);
+			}) : null
 		})]
 	});
 }
@@ -688,6 +1028,19 @@ const STATUS_TONES = {
 	"no-price": "error",
 	unmatched: "error"
 };
+const GROUP_MENU_ID = "dsh-ai-usage-table-group";
+const GROUP_BY_VALUES = [
+	"none",
+	"model",
+	"provider"
+];
+const PRICING_STATUS_ORDER = [
+	"matched",
+	"reference",
+	"free",
+	"no-price",
+	"unmatched"
+];
 function colHeader({ short, full, numeric = false }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
 		scope: "col",
@@ -718,16 +1071,8 @@ function SearchIcon$1() {
 		})
 	});
 }
-/**
-* Render the provider/model breakdown panel.
-* @param props - aggregated rows and translator.
-* @returns breakdown panel element.
-*/
-function isHiddenUnknownRow(row) {
-	return row.provider === "unknown" && row.model === "unknown" && row.totalTokens === 0 && row.costUsd === 0;
-}
 function rowCostPart(row, part) {
-	if (row.costParts === void 0 || isUnknownPricingStatus(row.pricingStatus)) return "—";
+	if (row.costParts === void 0 || !row.costKnown) return "—";
 	if (part === "cacheRead") return formatUsd(row.costParts.cacheRead + row.costParts.cacheWrite);
 	return formatUsd(row.costParts[part]);
 }
@@ -740,15 +1085,40 @@ function metricCell(main, sub) {
 		children: sub
 	})] });
 }
+function pricingSummary(row, t) {
+	return PRICING_STATUS_ORDER.filter((status) => row.pricingCounts[status] > 0).map((status) => `${t(STATUS_KEYS[status])} ${row.pricingCounts[status]}`).join(" · ");
+}
+function groupHint(row, groupBy, t) {
+	const membersLine = groupBy === "model" ? t("table.group.providers", { list: row.providers.join(", ") }) : t("table.group.models", { list: row.models.join(", ") });
+	return `${pricingSummary(row, t)}\n${membersLine}`;
+}
+function primaryName(row, groupBy) {
+	return groupBy === "provider" ? row.provider : row.model;
+}
+function secondaryName(row, groupBy, t) {
+	if (groupBy === "none") return row.provider;
+	if (groupBy === "model") return row.providers.length === 1 ? row.providers[0] : t("table.group.providerCount", { count: row.providers.length });
+	return row.models.length === 1 ? row.models[0] : t("table.group.modelCount", { count: row.models.length });
+}
+/**
+* Render the provider/model breakdown panel.
+* @param props - aggregated rows and translator.
+* @returns breakdown panel element.
+*/
 function BreakdownTable({ rows, t }) {
 	const [query, setQuery] = (0, react.useState)("");
-	const visibleRows = rows.filter((row) => !isHiddenUnknownRow(row));
-	const orderedRows = sortBreakdownRows(visibleRows);
-	const keyword = query.trim().toLowerCase();
-	const filteredRows = keyword === "" ? orderedRows : orderedRows.filter((row) => row.model.toLowerCase().includes(keyword) || row.provider.toLowerCase().includes(keyword));
+	const [groupBy, setGroupBy] = (0, react.useState)("none");
+	const [groupMenuOpen, setGroupMenuOpen] = (0, react.useState)(false);
+	const orderedRows = buildBreakdownRows(rows, groupBy);
+	const filteredRows = filterBreakdownRows(orderedRows, query);
 	const hasCacheWrite = filteredRows.some((row) => row.cacheWriteTokens > 0);
+	const firstColumn = groupBy === "provider" ? t("table.group.providerHeader") : t("table.model");
+	const groupChoices = GROUP_BY_VALUES.map((value) => ({
+		value,
+		label: t(`table.groupBy.${value}`)
+	}));
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
-		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel",
+		className: `dsh-ai-usage-panel dsh-ai-usage-tablePanel${groupMenuOpen ? " dsh-ai-usage-menuOpen" : ""}`,
 		children: orderedRows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-empty",
 			children: t("table.empty")
@@ -761,8 +1131,8 @@ function BreakdownTable({ rows, t }) {
 				className: "dsh-ai-usage-table",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
 					colHeader({
-						short: t("table.model"),
-						full: t("table.model")
+						short: firstColumn,
+						full: firstColumn
 					}),
 					colHeader({
 						short: t("table.short.requests"),
@@ -789,6 +1159,11 @@ function BreakdownTable({ rows, t }) {
 						numeric: true
 					}),
 					colHeader({
+						short: t("table.short.cacheRate"),
+						full: t("table.cacheHitRate"),
+						numeric: true
+					}),
+					colHeader({
 						short: t("table.short.total"),
 						full: t("table.total"),
 						numeric: true
@@ -797,7 +1172,7 @@ function BreakdownTable({ rows, t }) {
 					const statusText = t(STATUS_KEYS[row.pricingStatus]);
 					const hintId = `dsh-ai-usage-status-${index}`;
 					const unitPricing = row.unitPricing;
-					const statusHint = unitPricing === void 0 ? statusText : `${statusText}\n${t("table.unitPricingLine", { prices: formatUnitPricing(unitPricing) })}`;
+					const statusHint = groupBy === "none" ? unitPricing === void 0 ? statusText : `${statusText}\n${t("table.unitPricingLine", { prices: formatUnitPricing(unitPricing) })}` : groupHint(row, groupBy, t);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-tdModel",
@@ -819,10 +1194,10 @@ function BreakdownTable({ rows, t }) {
 									className: "dsh-ai-usage-modelText",
 									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: "dsh-ai-usage-modelName",
-										children: row.model
+										children: primaryName(row, groupBy)
 									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: "dsh-ai-usage-modelProvider",
-										children: row.provider
+										children: secondaryName(row, groupBy, t)
 									})]
 								})]
 							})
@@ -844,15 +1219,19 @@ function BreakdownTable({ rows, t }) {
 							children: metricCell(hasCacheWrite ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}` : formatTokens(row.cacheReadTokens), rowCostPart(row, "cacheRead"))
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+							className: "dsh-ai-usage-num",
+							children: formatCacheHitRate(row)
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num dsh-ai-usage-tdTotal",
-							children: metricCell(formatTokens(row.totalTokens), formatBreakdownCost(row))
+							children: metricCell(formatTokens(row.totalTokens), row.costKnown ? formatUsd(row.costUsd) : "—")
 						})
-					] }, `${row.provider}\u0000${row.model}`);
+					] }, `${groupBy}:${row.provider}\u0000${row.model}`);
 				}) })]
 			})
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "dsh-ai-usage-tableSearch",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "dsh-ai-usage-tableSearchField",
 				children: [
 					SearchIcon$1(),
@@ -876,7 +1255,20 @@ function BreakdownTable({ rows, t }) {
 						children: "×"
 					})
 				]
-			})
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
+				id: GROUP_MENU_ID,
+				ariaLabel: t("table.groupByLabel"),
+				value: groupBy,
+				options: groupChoices,
+				onChange: (next) => {
+					setGroupBy(next);
+				},
+				open: groupMenuOpen,
+				onOpenChange: setGroupMenuOpen,
+				placement: "up",
+				align: "right",
+				className: "dsh-ai-usage-tableGroupMenu"
+			})]
 		})] })
 	});
 }
@@ -1150,178 +1542,6 @@ function DatePickerMenu({ id, ariaLabel, value, onChange, open, onOpenChange, in
 					})
 				})
 			] }) : null
-		})]
-	});
-}
-
-// src/client/components/SelectMenu.tsx
-/**
-* Custom compact dropdown replicating the Host's select menu style.
-*
-* The trigger is a small bordered button with a down caret; the panel is a
-* rounded floating surface with rounded option rows and a check mark on the
-* selected row. Open state is controlled by the parent so only one menu in a
-* filter bar can be open at a time. Keyboard support covers open/close,
-* arrow/home/end navigation, Enter/Space selection, Escape, and Tab close.
-*/
-/**
-* Render one custom select dropdown.
-* @param props - id, label, value, options, and controlled open callbacks.
-* @returns select menu wrapper element.
-*/
-function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChange }) {
-	const selectedIndex = options.findIndex((option) => option.value === value);
-	const [activeIndex, setActiveIndex] = (0, react.useState)(() => selectedIndex >= 0 ? selectedIndex : 0);
-	const rootRef = (0, react.useRef)(null);
-	const triggerRef = (0, react.useRef)(null);
-	(0, react.useEffect)(() => {
-		if (!open || typeof document === "undefined") return;
-		const handlePointerDown = (event) => {
-			const root = rootRef.current;
-			if (root !== null && root.contains(event.target)) return;
-			onOpenChange(false);
-		};
-		const handleKeyDown = (event) => {
-			if (event.key === "Escape") onOpenChange(false);
-		};
-		document.addEventListener("pointerdown", handlePointerDown);
-		document.addEventListener("mousedown", handlePointerDown);
-		document.addEventListener("click", handlePointerDown);
-		document.addEventListener("keydown", handleKeyDown);
-		return () => {
-			document.removeEventListener("pointerdown", handlePointerDown);
-			document.removeEventListener("mousedown", handlePointerDown);
-			document.removeEventListener("click", handlePointerDown);
-			document.removeEventListener("keydown", handleKeyDown);
-		};
-	}, [open, onOpenChange]);
-	const active = activeIndex >= 0 && activeIndex < options.length ? activeIndex : selectedIndex >= 0 ? selectedIndex : 0;
-	const selected = selectedIndex >= 0 ? options[selectedIndex] : void 0;
-	const triggerText = selected === void 0 ? value : selected.label;
-	const listboxId = `${id}-listbox`;
-	const openAt = (index) => {
-		setActiveIndex(index);
-		onOpenChange(true);
-	};
-	const choose = (nextValue) => {
-		onChange(nextValue);
-		onOpenChange(false);
-		triggerRef.current?.focus();
-	};
-	const moveActive = (delta) => {
-		if (options.length === 0) return;
-		const next = (active + delta + options.length) % options.length;
-		setActiveIndex(next);
-	};
-	const handleTriggerKeyDown = (event) => {
-		if (!open) {
-			if (event.key === "ArrowDown") {
-				event.preventDefault();
-				openAt(selectedIndex >= 0 ? selectedIndex : 0);
-			} else if (event.key === "ArrowUp") {
-				event.preventDefault();
-				openAt(options.length > 0 ? options.length - 1 : 0);
-			} else if (event.key === "Enter" || event.key === " ") {
-				event.preventDefault();
-				openAt(selectedIndex >= 0 ? selectedIndex : 0);
-			}
-			return;
-		}
-		switch (event.key) {
-			case "ArrowDown":
-				event.preventDefault();
-				moveActive(1);
-				break;
-			case "ArrowUp":
-				event.preventDefault();
-				moveActive(-1);
-				break;
-			case "Home":
-				event.preventDefault();
-				setActiveIndex(0);
-				break;
-			case "End":
-				event.preventDefault();
-				setActiveIndex(options.length > 0 ? options.length - 1 : 0);
-				break;
-			case "Enter":
-			case " ":
-				event.preventDefault();
-				if (options[active] !== void 0) choose(options[active].value);
-				break;
-			case "Escape":
-				event.preventDefault();
-				onOpenChange(false);
-				break;
-			case "Tab": onOpenChange(false);
-		}
-	};
-	const handleTriggerClick = () => {
-		if (open) {
-			onOpenChange(false);
-			return;
-		}
-		openAt(selectedIndex >= 0 ? selectedIndex : 0);
-	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-		ref: rootRef,
-		className: "dsh-ai-usage-selectWrap",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-			ref: triggerRef,
-			type: "button",
-			id: `${id}-trigger`,
-			className: "dsh-ai-usage-selectTrigger",
-			"aria-label": ariaLabel,
-			"aria-haspopup": "listbox",
-			"aria-expanded": open,
-			"aria-controls": listboxId,
-			onClick: handleTriggerClick,
-			onKeyDown: handleTriggerKeyDown,
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-selectValue",
-				children: triggerText
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
-				className: "dsh-ai-usage-selectCaret",
-				width: "12",
-				height: "12",
-				viewBox: "1 1 14 14",
-				fill: "none",
-				stroke: "currentColor",
-				strokeWidth: "1",
-				"aria-hidden": "true",
-				focusable: "false",
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" })
-			})]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			id: listboxId,
-			role: "listbox",
-			"aria-label": ariaLabel,
-			"aria-activedescendant": open && options.length > 0 ? `${id}-option-${active}` : void 0,
-			className: "dsh-ai-usage-selectPanel",
-			hidden: !open,
-			children: open ? options.map((option, index) => {
-				const isActive = index === active;
-				const isSelected = option.value === value;
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-					type: "button",
-					id: `${id}-option-${index}`,
-					role: "option",
-					"aria-selected": isSelected,
-					tabIndex: -1,
-					className: `dsh-ai-usage-selectOption${isActive ? " dsh-ai-usage-selectOptionActive" : ""}`,
-					onClick: () => {
-						choose(option.value);
-					},
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "dsh-ai-usage-selectOptionLabel",
-						children: option.label
-					}), isSelected ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "dsh-ai-usage-selectCheck",
-						"aria-hidden": "true",
-						children: "✓"
-					}) : null]
-				}, option.value);
-			}) : null
 		})]
 	});
 }
@@ -2077,7 +2297,11 @@ function compareGroups(left, right) {
 	const rightModel = right.model ?? "";
 	return leftModel < rightModel ? -1 : leftModel > rightModel ? 1 : 0;
 }
-function aggregateSources(points, metric) {
+/**
+* Aggregate range-wide totals without depending on the active metric, so the
+* top-four set and their color slots stay stable when switching Token/金额.
+*/
+function aggregateSources(points) {
 	const totals = /* @__PURE__ */ new Map();
 	for (const point of points) {
 		const sources = readSources(point);
@@ -2086,44 +2310,40 @@ function aggregateSources(points, metric) {
 			if (!isMeaningfulSource(source)) continue;
 			const key = sourceKey(source.provider, source.model);
 			const existing = totals.get(key);
-			const value = sourceMetricValue(source, metric);
+			const totalTokens = finiteNonNegative(source.totalTokens);
+			const costUsd = finiteNonNegative(source.costUsd);
+			const knownCostUsd = isUnknownPricingStatus(source.pricingStatus) ? 0 : costUsd;
 			if (existing === void 0) totals.set(key, {
 				key,
 				provider: source.provider,
 				model: source.model,
-				value
+				totalTokens,
+				costUsd,
+				knownCostUsd
 			});
-			else existing.value += value;
+			else {
+				existing.totalTokens += totalTokens;
+				existing.costUsd += costUsd;
+				existing.knownCostUsd += knownCostUsd;
+			}
 		}
 	}
 	return [...totals.values()].sort((left, right) => {
-		if (left.value !== right.value) return right.value - left.value;
-		if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
-		return left.model < right.model ? -1 : left.model > right.model ? 1 : 0;
+		if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens;
+		if (left.knownCostUsd !== right.knownCostUsd) return right.knownCostUsd - left.knownCostUsd;
+		return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
 	});
 }
-function hashString(value) {
-	let hash = 2166136261;
-	for (let index = 0; index < value.length; index += 1) {
-		hash ^= value.charCodeAt(index);
-		hash = Math.imul(hash, 16777619);
-	}
-	return hash >>> 0;
+function aggregateMetricValue(aggregate, metric) {
+	return metric === "tokens" ? aggregate.totalTokens : aggregate.costUsd;
 }
 /**
-* Assign distinct palette slots to the top sources. Slots depend on the set of
-* keys (and their stable hash), not on per-bucket ordering, so a source keeps
-* its color across bars and re-renders.
+* Assign palette slots by the stable token-rank order of the top sources, so
+* each source keeps the same color across bars, re-renders, and metric toggles.
 */
 function assignColorSlots(topKeys) {
-	const used = new Array(4).fill(false);
 	const slots = /* @__PURE__ */ new Map();
-	for (const key of [...topKeys].sort()) {
-		let slot = hashString(key) % 4;
-		while (used[slot]) slot = (slot + 1) % 4;
-		used[slot] = true;
-		slots.set(key, slot);
-	}
+	topKeys.slice(0, 4).forEach((key, index) => slots.set(key, index));
 	return slots;
 }
 function legendLabels(entries) {
@@ -2237,7 +2457,7 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 * @returns top source keys, legend entries, and per-bucket rows/groups.
 */
 function buildChartSourcePlan(points, metric, otherLabel) {
-	const aggregates = aggregateSources(points, metric);
+	const aggregates = aggregateSources(points);
 	const topAggregates = aggregates.slice(0, 4);
 	const topKeys = topAggregates.map((entry) => entry.key);
 	const topKeySet = new Set(topKeys);
@@ -2252,7 +2472,7 @@ function buildChartSourcePlan(points, metric, otherLabel) {
 			provider: labeled.provider,
 			model: entry.model,
 			label: labeled.label,
-			value: entry.value,
+			value: aggregateMetricValue(entry, metric),
 			colorSlot: slot === void 0 ? "other" : slot
 		};
 	});
@@ -2260,7 +2480,7 @@ function buildChartSourcePlan(points, metric, otherLabel) {
 		key: "other",
 		kind: "other",
 		label: otherLabel,
-		value: aggregates.slice(4).reduce((sum, entry) => sum + entry.value, 0),
+		value: aggregates.slice(4).reduce((sum, entry) => sum + aggregateMetricValue(entry, metric), 0),
 		colorSlot: "other"
 	});
 	return {
@@ -3252,6 +3472,7 @@ var en_default = {
 		"outputTokens": "Output tokens",
 		"cacheReadTokens": "Cache read tokens",
 		"cacheTokens": "Cache tokens (read / write)",
+		"cacheHitRate": "Cache hit rate",
 		"cost": "Cost",
 		"total": "Total",
 		"short": {
@@ -3260,6 +3481,7 @@ var en_default = {
 			"output": "Output",
 			"cache": "Read / Write",
 			"cacheRead": "Cache read",
+			"cacheRate": "Cache rate",
 			"cost": "Cost",
 			"total": "Total"
 		},
@@ -3269,6 +3491,19 @@ var en_default = {
 		"filterPlaceholder": "Filter model or provider…",
 		"clearFilter": "Clear filter",
 		"noMatch": "No models or providers match this filter.",
+		"groupByLabel": "Group rows",
+		"groupBy": {
+			"none": "Details (no grouping)",
+			"model": "Group by model",
+			"provider": "Group by provider"
+		},
+		"group": {
+			"providerHeader": "Provider",
+			"providerCount": "{count} providers",
+			"modelCount": "{count} models",
+			"providers": "Providers: {list}",
+			"models": "Models: {list}"
+		},
 		"statusValue": {
 			"matched": "Matched",
 			"reference": "Reference price",
@@ -3388,6 +3623,7 @@ var zh_default = {
 		"outputTokens": "输出 Token",
 		"cacheReadTokens": "缓存读取 Token",
 		"cacheTokens": "缓存 Token（读 / 写）",
+		"cacheHitRate": "缓存命中率",
 		"cost": "金额",
 		"total": "总计",
 		"short": {
@@ -3396,6 +3632,7 @@ var zh_default = {
 			"output": "输出",
 			"cache": "读 / 写",
 			"cacheRead": "缓存读",
+			"cacheRate": "缓存率",
 			"cost": "金额",
 			"total": "总计"
 		},
@@ -3405,6 +3642,19 @@ var zh_default = {
 		"filterPlaceholder": "筛选模型 / Provider…",
 		"clearFilter": "清空筛选",
 		"noMatch": "没有匹配的模型或 Provider。",
+		"groupByLabel": "分组方式",
+		"groupBy": {
+			"none": "明细（不合并）",
+			"model": "按模型合并",
+			"provider": "按 Provider 合并"
+		},
+		"group": {
+			"providerHeader": "Provider",
+			"providerCount": "{count} 个 Provider",
+			"modelCount": "{count} 个模型",
+			"providers": "Provider: {list}",
+			"models": "模型: {list}"
+		},
 		"statusValue": {
 			"matched": "已匹配",
 			"reference": "参考官方价",
@@ -3492,7 +3742,7 @@ const CHART_CSS = `
   width: 7px;
   height: 7px;
   margin-top: 3px;
-  border-radius: 50%;
+  border-radius: 2px;
   background-color: var(--dsh-ai-usage-source-color);
 }
 
@@ -3598,7 +3848,7 @@ const CHART_CSS = `
   width: 8px;
   height: 8px;
   margin-top: 3px;
-  border-radius: 50%;
+  border-radius: 2px;
   background-color: var(--dsh-ai-usage-source-color);
 }
 
@@ -4025,6 +4275,16 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-selectPanel[hidden] {
   display: none;
+}
+
+.dsh-ai-usage-selectPanel[data-placement='up'] {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.dsh-ai-usage-selectPanel[data-align='right'] {
+  left: auto;
+  right: 0;
 }
 
 .dsh-ai-usage-selectOption {
@@ -4472,6 +4732,10 @@ const USAGE_PAGE_CSS = `
   overflow: hidden;
 }
 
+.dsh-ai-usage-tablePanel.dsh-ai-usage-menuOpen {
+  overflow: visible;
+}
+
 .dsh-ai-usage-panelHead {
   display: flex;
   flex-wrap: wrap;
@@ -4615,7 +4879,8 @@ const USAGE_PAGE_CSS = `
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  gap: 8px;
   box-sizing: border-box;
   padding: 8px 10px;
   border-top: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
@@ -4695,6 +4960,23 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-tableSearchClear:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
+}
+
+.dsh-ai-usage-tableGroupMenu {
+  flex: none;
+  max-width: min(180px, 55%);
+}
+
+.dsh-ai-usage-tableGroupMenu .dsh-ai-usage-selectTrigger {
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background-color: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .dsh-ai-usage-tableEmpty {

@@ -7,11 +7,17 @@
  */
 import { useState } from 'react'
 import type { PricingStatus, UsageBreakdownRow } from '../../shared/types.ts'
-import { formatBreakdownCost, isUnknownPricingStatus } from '../cost-coverage.ts'
+import {
+  buildBreakdownRows,
+  filterBreakdownRows,
+  formatCacheHitRate,
+  type BreakdownGroupBy,
+  type BreakdownGroupRow,
+} from '../breakdown-group.ts'
 import { formatCompactCount, formatTokens, formatUnitPricing, formatUsd } from '../format.ts'
 import type { Translate } from '../locales.ts'
-import { sortBreakdownRows } from '../table-order.ts'
 import { HintBubble } from './HintBubble.tsx'
+import { SelectMenu } from './SelectMenu.tsx'
 
 export interface BreakdownTableProps {
   rows: readonly UsageBreakdownRow[]
@@ -34,6 +40,16 @@ const STATUS_TONES: Record<PricingStatus, 'success' | 'warn' | 'error'> = {
   'no-price': 'error',
   unmatched: 'error',
 }
+
+const GROUP_MENU_ID = 'dsh-ai-usage-table-group'
+const GROUP_BY_VALUES: readonly BreakdownGroupBy[] = ['none', 'model', 'provider']
+const PRICING_STATUS_ORDER: readonly PricingStatus[] = [
+  'matched',
+  'reference',
+  'free',
+  'no-price',
+  'unmatched',
+]
 
 interface ColHeaderProps {
   /** Concise visible label. */
@@ -76,23 +92,11 @@ function SearchIcon() {
   )
 }
 
-/**
- * Render the provider/model breakdown panel.
- * @param props - aggregated rows and translator.
- * @returns breakdown panel element.
- */
-function isHiddenUnknownRow(row: UsageBreakdownRow): boolean {
-  return row.provider === 'unknown'
-    && row.model === 'unknown'
-    && row.totalTokens === 0
-    && row.costUsd === 0
-}
-
 function rowCostPart(
-  row: UsageBreakdownRow,
+  row: BreakdownGroupRow,
   part: 'input' | 'output' | 'cacheRead',
 ): string {
-  if (row.costParts === undefined || isUnknownPricingStatus(row.pricingStatus)) return '—'
+  if (row.costParts === undefined || !row.costKnown) return '—'
   if (part === 'cacheRead') return formatUsd(row.costParts.cacheRead + row.costParts.cacheWrite)
   return formatUsd(row.costParts[part])
 }
@@ -106,23 +110,66 @@ function metricCell(main: string, sub: string) {
   )
 }
 
+function pricingSummary(row: BreakdownGroupRow, t: Translate): string {
+  return PRICING_STATUS_ORDER
+    .filter(status => row.pricingCounts[status] > 0)
+    .map(status => `${t(STATUS_KEYS[status])} ${row.pricingCounts[status]}`)
+    .join(' · ')
+}
+
+function groupHint(row: BreakdownGroupRow, groupBy: 'model' | 'provider', t: Translate): string {
+  const membersLine = groupBy === 'model'
+    ? t('table.group.providers', { list: row.providers.join(', ') })
+    : t('table.group.models', { list: row.models.join(', ') })
+  return `${pricingSummary(row, t)}\n${membersLine}`
+}
+
+function primaryName(row: BreakdownGroupRow, groupBy: BreakdownGroupBy): string {
+  return groupBy === 'provider' ? row.provider : row.model
+}
+
+function secondaryName(
+  row: BreakdownGroupRow,
+  groupBy: BreakdownGroupBy,
+  t: Translate,
+): string {
+  if (groupBy === 'none') return row.provider
+  if (groupBy === 'model') {
+    return row.providers.length === 1
+      ? row.providers[0]!
+      : t('table.group.providerCount', { count: row.providers.length })
+  }
+  return row.models.length === 1
+    ? row.models[0]!
+    : t('table.group.modelCount', { count: row.models.length })
+}
+
+/**
+ * Render the provider/model breakdown panel.
+ * @param props - aggregated rows and translator.
+ * @returns breakdown panel element.
+ */
 export function BreakdownTable({ rows, t }: BreakdownTableProps) {
   // The Host emits an `unknown / unknown` zero-usage placeholder row for a
   // range with nothing to attribute; keep non-zero unknown rows and drop only
   // the fully empty placeholder before sorting and counting displayed rows.
   const [query, setQuery] = useState('')
-  const visibleRows = rows.filter(row => !isHiddenUnknownRow(row))
-  const orderedRows = sortBreakdownRows(visibleRows)
-  const keyword = query.trim().toLowerCase()
-  const filteredRows = keyword === ''
-    ? orderedRows
-    : orderedRows.filter(row => (
-        row.model.toLowerCase().includes(keyword)
-        || row.provider.toLowerCase().includes(keyword)
-      ))
+  const [groupBy, setGroupBy] = useState<BreakdownGroupBy>('none')
+  const [groupMenuOpen, setGroupMenuOpen] = useState(false)
+  const orderedRows = buildBreakdownRows(rows, groupBy)
+  const filteredRows = filterBreakdownRows(orderedRows, query)
   const hasCacheWrite = filteredRows.some(row => row.cacheWriteTokens > 0)
+  const firstColumn = groupBy === 'provider'
+    ? t('table.group.providerHeader')
+    : t('table.model')
+  const groupChoices = GROUP_BY_VALUES.map(value => ({
+    value,
+    label: t(`table.groupBy.${value}`),
+  }))
   return (
-    <section className="dsh-ai-usage-panel dsh-ai-usage-tablePanel">
+    <section
+      className={`dsh-ai-usage-panel dsh-ai-usage-tablePanel${groupMenuOpen ? ' dsh-ai-usage-menuOpen' : ''}`}
+    >
       {orderedRows.length === 0
         ? <div className="dsh-ai-usage-empty">{t('table.empty')}</div>
         : (
@@ -138,13 +185,14 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                       <table className="dsh-ai-usage-table">
                         <thead>
                           <tr>
-                            {colHeader({ short: t('table.model'), full: t('table.model') })}
+                            {colHeader({ short: firstColumn, full: firstColumn })}
                             {colHeader({ short: t('table.short.requests'), full: t('table.requests'), numeric: true })}
                             {colHeader({ short: t('table.short.input'), full: t('table.inputTokens'), numeric: true })}
                             {colHeader({ short: t('table.short.output'), full: t('table.outputTokens'), numeric: true })}
                             {hasCacheWrite
                               ? colHeader({ short: t('table.short.cache'), full: t('table.cacheTokens'), numeric: true })
                               : colHeader({ short: t('table.short.cacheRead'), full: t('table.cacheReadTokens'), numeric: true })}
+                            {colHeader({ short: t('table.short.cacheRate'), full: t('table.cacheHitRate'), numeric: true })}
                             {colHeader({ short: t('table.short.total'), full: t('table.total'), numeric: true })}
                           </tr>
                         </thead>
@@ -153,13 +201,15 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                             const statusText = t(STATUS_KEYS[row.pricingStatus])
                             const hintId = `dsh-ai-usage-status-${index}`
                             const unitPricing = row.unitPricing
-                            const statusHint = unitPricing === undefined
-                              ? statusText
-                              : `${statusText}\n${t('table.unitPricingLine', {
-                                  prices: formatUnitPricing(unitPricing),
-                                })}`
+                            const statusHint = groupBy === 'none'
+                              ? unitPricing === undefined
+                                ? statusText
+                                : `${statusText}\n${t('table.unitPricingLine', {
+                                    prices: formatUnitPricing(unitPricing),
+                                  })}`
+                              : groupHint(row, groupBy, t)
                             return (
-                              <tr key={`${row.provider}\u0000${row.model}`}>
+                              <tr key={`${groupBy}:${row.provider}\u0000${row.model}`}>
                                 <td className="dsh-ai-usage-tdModel">
                                   <span className="dsh-ai-usage-modelCell">
                                     {HintBubble({
@@ -178,8 +228,8 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                                       ),
                                     })}
                                     <span className="dsh-ai-usage-modelText">
-                                      <span className="dsh-ai-usage-modelName">{row.model}</span>
-                                      <span className="dsh-ai-usage-modelProvider">{row.provider}</span>
+                                      <span className="dsh-ai-usage-modelName">{primaryName(row, groupBy)}</span>
+                                      <span className="dsh-ai-usage-modelProvider">{secondaryName(row, groupBy, t)}</span>
                                     </span>
                                   </span>
                                 </td>
@@ -198,8 +248,12 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                                     rowCostPart(row, 'cacheRead'),
                                   )}
                                 </td>
+                                <td className="dsh-ai-usage-num">{formatCacheHitRate(row)}</td>
                                 <td className="dsh-ai-usage-num dsh-ai-usage-tdTotal">
-                                  {metricCell(formatTokens(row.totalTokens), formatBreakdownCost(row))}
+                                  {metricCell(
+                                    formatTokens(row.totalTokens),
+                                    row.costKnown ? formatUsd(row.costUsd) : '—',
+                                  )}
                                 </td>
                               </tr>
                             )
@@ -230,8 +284,20 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                         >
                           ×
                         </button>
-                      )}
+                    )}
                 </div>
+                <SelectMenu
+                  id={GROUP_MENU_ID}
+                  ariaLabel={t('table.groupByLabel')}
+                  value={groupBy}
+                  options={groupChoices}
+                  onChange={(next) => { setGroupBy(next as BreakdownGroupBy) }}
+                  open={groupMenuOpen}
+                  onOpenChange={setGroupMenuOpen}
+                  placement="up"
+                  align="right"
+                  className="dsh-ai-usage-tableGroupMenu"
+                />
               </div>
             </>
           )}

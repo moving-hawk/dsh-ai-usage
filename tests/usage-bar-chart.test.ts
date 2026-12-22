@@ -461,10 +461,15 @@ test('hover and keyboard focus expose bucket sources in the tooltip without pinn
   assert.equal(tooltip.props.id, 'dsh-ai-usage-bar-tooltip')
   assert.equal(byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props['aria-describedby'], 'dsh-ai-usage-bar-tooltip')
   assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 4)
-  assert.deepEqual(modelTexts(tooltip), ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'vendor/model-e'])
+  assert.deepEqual(
+    modelTexts(tooltip),
+    ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'Other'],
+    'the range-wide top-four set is token-based, so model-e folds into Other under cost',
+  )
   const tooltipText = collectText(tooltip)
   assert.match(tooltipText, /\$5\.00/)
   assert.match(tooltipText, /1,000/)
+  assert.doesNotMatch(tooltipText, /vendor\/model-e/)
   assert.doesNotMatch(tooltipText, /vendor\/model-f/)
   assert.doesNotMatch(tooltipText, /Known prices only/)
   const more = byClass(tooltip, 'dsh-ai-usage-tooltipMore')[0]
@@ -491,7 +496,7 @@ test('hover and keyboard focus expose bucket sources in the tooltip without pinn
   assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
 })
 
-test('legend and tooltip source order follow the active metric while the source color stays keyed to the source', () => {
+test('legend order and source colors stay fixed across metric changes while tooltip rows follow the active metric', () => {
   const tokensHeavy = makeSource('pa', 'm-tokens-heavy', 1_000, 1)
   const costHeavy = makeSource('pb', 'm-cost-heavy', 100, 10)
   const point = makeSourcePoint(0, [tokensHeavy, costHeavy])
@@ -509,10 +514,10 @@ test('legend and tooltip source order follow the active metric while the source 
   items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
   assert.deepEqual(
     items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendModel')[0]!)),
-    ['m-cost-heavy', 'm-tokens-heavy'],
+    ['m-tokens-heavy', 'm-cost-heavy'],
   )
   const costSwatches = items.map(item => String(byClass(item, 'dsh-ai-usage-chartLegendSwatch')[0]!.props.className))
-  assert.deepEqual(costSwatches, [tokensSwatches[1], tokensSwatches[0]])
+  assert.deepEqual(costSwatches, tokensSwatches)
 
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
@@ -854,11 +859,11 @@ test('metric switch and legend share one header row, and every source shows its 
 
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendItem\s*\{[^}]*align-items:\s*flex-start/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*margin-top:\s*3px/)
-  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*border-radius:\s*50%/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*border-radius:\s*2px/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendLabel\s*\{[^}]*display:\s*flex/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendLabel\s*\{[^}]*flex-direction:\s*column/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendLabel\s*\{[^}]*line-height:\s*1\.2/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendProvider\s*\{[^}]*font-size:\s*(?:10|11)px/)
-  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceSwatch\s*\{[^}]*border-radius:\s*50%/)
-  assert.doesNotMatch(CHART_CSS, /\.dsh-ai-usage-(?:chartLegendSwatch|sourceSwatch)\s*\{[^}]*border-radius:(?!\s*50%)/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceSwatch\s*\{[^}]*border-radius:\s*2px/)
+  assert.doesNotMatch(CHART_CSS, /\.dsh-ai-usage-(?:chartLegendSwatch|sourceSwatch)\s*\{[^}]*border-radius:(?!\s*2px)/)
 })

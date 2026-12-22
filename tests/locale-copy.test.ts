@@ -170,3 +170,28 @@ test('pricing catalog headers carry only the column names without units', () => 
     assert.doesNotMatch(zh[key]!, /\$|\/M|每百万|每M/i, key)
   }
 })
+
+test('cache-rate and grouping copy exists in both locales', () => {
+  for (const key of [
+    'table.cacheHitRate',
+    'table.short.cacheRate',
+    'table.groupByLabel',
+    'table.groupBy.none',
+    'table.groupBy.model',
+    'table.groupBy.provider',
+    'table.group.providerHeader',
+    'table.group.providerCount',
+    'table.group.modelCount',
+    'table.group.providers',
+    'table.group.models',
+  ]) {
+    assert.ok(en[key] && zh[key], key)
+  }
+  assert.equal(zh['table.short.cacheRate'], '缓存率')
+  assert.equal(en['table.short.cacheRate'], 'Cache rate')
+  assert.equal(zh['table.groupBy.none'], '明细（不合并）')
+  assert.equal(zh['table.groupBy.model'], '按模型合并')
+  assert.equal(zh['table.groupBy.provider'], '按 Provider 合并')
+  assert.equal(zh['table.group.providerCount'], '{count} 个 Provider')
+  assert.equal(zh['table.group.modelCount'], '{count} 个模型')
+})

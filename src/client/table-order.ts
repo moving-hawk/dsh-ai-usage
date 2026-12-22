@@ -11,7 +11,9 @@ import type { UsageBreakdownRow } from '../shared/types.ts'
  * @param rows - Host breakdown rows (never mutated).
  * @returns sorted copy.
  */
-export function sortBreakdownRows(rows: readonly UsageBreakdownRow[]): UsageBreakdownRow[] {
+export function sortBreakdownRows<
+  T extends Pick<UsageBreakdownRow, 'costUsd' | 'totalTokens' | 'provider' | 'model'>,
+>(rows: readonly T[]): T[] {
   return [...rows].sort((left, right) => {
     if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd
     if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens

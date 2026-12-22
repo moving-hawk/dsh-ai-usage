@@ -78,7 +78,7 @@ test('readSources treats missing and empty source lists as legacy points', () =>
   assert.equal(readSources(legacy), undefined)
 })
 
-test('range-wide top four are chosen by the active metric, the rest is folded into other', () => {
+test('range-wide top four are chosen by total tokens, the rest is folded into other', () => {
   const sources = [
     makeSource('p1', 'vendor/m1', 50, 1),
     makeSource('p2', 'vendor/m2', 40, 2),
@@ -114,6 +114,31 @@ test('range-wide top four are chosen by the active metric, the rest is folded in
   assert.equal(bucket.groups[4]!.value, 10)
   assert.equal(bucket.groups[4]!.memberCount, 1)
   assert.equal(bucket.groups.reduce((sum, group) => sum + group.value, 0), point.totalTokens)
+})
+
+test('range-wide top four break token ties by known cost, then by key', () => {
+  const sources = [
+    makeSource('pz', 'm-zero', 1_000, 0, 'matched'),
+    makeSource('pa', 'm-z', 1_000, 5, 'matched'),
+    makeSource('pa', 'm-a', 1_000, 5, 'matched'),
+    makeSource('pb', 'm-one', 1_000, 1, 'matched'),
+    makeSource('aa', 'm-unknown', 1_000, 999, 'no-price'),
+  ]
+  const plan = buildChartSourcePlan([makePoint(0, sources)], 'tokens', 'Other')
+  assert.deepEqual(
+    plan.topKeys,
+    [
+      sourceKey('pa', 'm-a'),
+      sourceKey('pa', 'm-z'),
+      sourceKey('pb', 'm-one'),
+      sourceKey('aa', 'm-unknown'),
+    ],
+    'unknown quotes contribute zero known cost, and the key breaks the remaining tie',
+  )
+  assert.deepEqual(
+    plan.legend.slice(0, 4).map(entry => entry.colorSlot),
+    [0, 1, 2, 3],
+  )
 })
 
 test('top sources and folded other are computed per range, not per bucket', () => {
@@ -161,7 +186,7 @@ test('every source exposes the short model label and provider separately, includ
   for (const label of labels) assert.equal(label.includes('/'), false)
 })
 
-test('source color slots are distinct, stable across buckets, and unchanged by metric when the top set is unchanged', () => {
+test('topKeys, legend order, and source color slots are unchanged when switching between tokens and cost', () => {
   const a = makeSource('pa', 'm-a', 100, 1)
   const b = makeSource('pb', 'm-b', 80, 2)
   const c = makeSource('pc', 'm-c', 60, 3)
@@ -181,16 +206,21 @@ test('source color slots are distinct, stable across buckets, and unchanged by m
   const costSlots = new Map<string, unknown>()
   for (const entry of costPlan.legend) costSlots.set(entry.key, entry.colorSlot)
   assert.deepEqual(costSlots, tokenSlots)
-  // Cost rank is reversed, but slots stay keyed by the same stable mapping.
+  assert.deepEqual(costPlan.topKeys, tokenPlan.topKeys)
   assert.deepEqual(
     costPlan.legend.map(entry => entry.key),
-    [sourceKey('pd', 'm-d'), sourceKey('pc', 'm-c'), sourceKey('pb', 'm-b'), sourceKey('pa', 'm-a')],
+    tokenPlan.legend.map(entry => entry.key),
+  )
+  assert.deepEqual(
+    [...tokenSlots.values()],
+    [0, 1, 2, 3],
+    'top sources take slots in fixed token-rank order',
   )
 })
 
-test('cost metric ranks by cost, never inflates unknown prices, and keeps the four cost states visible', () => {
+test('cost metric keeps the token-ranked top four, never inflates unknown prices, and keeps the four cost states visible', () => {
   const cheapTokens = makeSource('pa', 'm-cheap-tokens', 1_000, 1, 'matched')
-  const expensiveTokens = makeSource('pb', 'm-expensive-tokens', 10, 5, 'reference')
+  const expensiveTokens = makeSource('pb', 'm-expensive-tokens', 900, 5, 'reference')
   const free = makeSource('pc', 'm-free', 100, 0, 'free')
   const unknown = makeSource('pd', 'm-no-price', 500, 0, 'no-price')
   const unmatched = makeSource('pe', 'm-unmatched', 400, 0, 'unmatched')
@@ -199,12 +229,17 @@ test('cost metric ranks by cost, never inflates unknown prices, and keeps the fo
   const tokenPlan = buildChartSourcePlan([point], 'tokens', 'Other')
   assert.deepEqual(
     tokenPlan.legend.slice(0, 4).map(entry => entry.model),
-    ['m-cheap-tokens', 'm-no-price', 'm-unmatched', 'm-free'],
+    ['m-cheap-tokens', 'm-expensive-tokens', 'm-no-price', 'm-unmatched'],
   )
 
   const costPlan = buildChartSourcePlan([point], 'cost', 'Other')
-  assert.deepEqual(costPlan.legend[0]!.key, sourceKey('pb', 'm-expensive-tokens'))
-  assert.deepEqual(costPlan.legend[1]!.key, sourceKey('pa', 'm-cheap-tokens'))
+  assert.deepEqual(costPlan.topKeys, tokenPlan.topKeys)
+  assert.deepEqual(
+    costPlan.legend.map(entry => entry.key),
+    tokenPlan.legend.map(entry => entry.key),
+  )
+  assert.equal(costPlan.legend[0]!.value, 1)
+  assert.equal(costPlan.legend[1]!.value, 5)
   // Only known prices contribute to the stacked cost; unknown/free rows stay at zero.
   assert.equal(costPlan.legend.reduce((sum, entry) => sum + entry.value, 0), 6)
   const bucket = costPlan.buckets[0]!

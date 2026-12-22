@@ -94,6 +94,7 @@
     "outputTokens": "输出 Token",
     "cacheReadTokens": "缓存读取 Token",
     "cacheTokens": "缓存 Token（读 / 写）",
+    "cacheHitRate": "缓存命中率",
     "cost": "金额",
     "total": "总计",
     "short": {
@@ -102,6 +103,7 @@
       "output": "输出",
       "cache": "读 / 写",
       "cacheRead": "缓存读",
+      "cacheRate": "缓存率",
       "cost": "金额",
       "total": "总计"
     },
@@ -111,6 +113,19 @@
     "filterPlaceholder": "筛选模型 / Provider…",
     "clearFilter": "清空筛选",
     "noMatch": "没有匹配的模型或 Provider。",
+    "groupByLabel": "分组方式",
+    "groupBy": {
+      "none": "明细（不合并）",
+      "model": "按模型合并",
+      "provider": "按 Provider 合并"
+    },
+    "group": {
+      "providerHeader": "Provider",
+      "providerCount": "{count} 个 Provider",
+      "modelCount": "{count} 个模型",
+      "providers": "Provider: {list}",
+      "models": "模型: {list}"
+    },
     "statusValue": {
       "matched": "已匹配",
       "reference": "参考官方价",

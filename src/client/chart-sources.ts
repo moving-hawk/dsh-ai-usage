@@ -114,7 +114,9 @@ interface SourceAggregate {
   key: string
   provider: string
   model: string
-  value: number
+  totalTokens: number
+  costUsd: number
+  knownCostUsd: number
 }
 
 function finiteNonNegative(value: number): number {
@@ -191,7 +193,11 @@ function compareGroups(left: ChartSourceGroup, right: ChartSourceGroup): number 
   return leftModel < rightModel ? -1 : leftModel > rightModel ? 1 : 0
 }
 
-function aggregateSources(points: readonly UsageSeriesPoint[], metric: ChartMetric): SourceAggregate[] {
+/**
+ * Aggregate range-wide totals without depending on the active metric, so the
+ * top-four set and their color slots stay stable when switching Token/金额.
+ */
+function aggregateSources(points: readonly UsageSeriesPoint[]): SourceAggregate[] {
   const totals = new Map<string, SourceAggregate>()
   for (const point of points) {
     const sources = readSources(point)
@@ -200,49 +206,43 @@ function aggregateSources(points: readonly UsageSeriesPoint[], metric: ChartMetr
       if (!isMeaningfulSource(source)) continue
       const key = sourceKey(source.provider, source.model)
       const existing = totals.get(key)
-      const value = sourceMetricValue(source, metric)
+      const totalTokens = finiteNonNegative(source.totalTokens)
+      const costUsd = finiteNonNegative(source.costUsd)
+      const knownCostUsd = isUnknownPricingStatus(source.pricingStatus) ? 0 : costUsd
       if (existing === undefined) {
         totals.set(key, {
           key,
           provider: source.provider,
           model: source.model,
-          value,
+          totalTokens,
+          costUsd,
+          knownCostUsd,
         })
       } else {
-        existing.value += value
+        existing.totalTokens += totalTokens
+        existing.costUsd += costUsd
+        existing.knownCostUsd += knownCostUsd
       }
     }
   }
   return [...totals.values()].sort((left, right) => {
-    if (left.value !== right.value) return right.value - left.value
-    if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1
-    return left.model < right.model ? -1 : left.model > right.model ? 1 : 0
+    if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens
+    if (left.knownCostUsd !== right.knownCostUsd) return right.knownCostUsd - left.knownCostUsd
+    return left.key < right.key ? -1 : left.key > right.key ? 1 : 0
   })
 }
 
-function hashString(value: string): number {
-  let hash = 0x811c9dc5
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return hash >>> 0
+function aggregateMetricValue(aggregate: SourceAggregate, metric: ChartMetric): number {
+  return metric === 'tokens' ? aggregate.totalTokens : aggregate.costUsd
 }
 
 /**
- * Assign distinct palette slots to the top sources. Slots depend on the set of
- * keys (and their stable hash), not on per-bucket ordering, so a source keeps
- * its color across bars and re-renders.
+ * Assign palette slots by the stable token-rank order of the top sources, so
+ * each source keeps the same color across bars, re-renders, and metric toggles.
  */
 function assignColorSlots(topKeys: readonly string[]): Map<string, number> {
-  const used = new Array<boolean>(SOURCE_COLOR_COUNT).fill(false)
   const slots = new Map<string, number>()
-  for (const key of [...topKeys].sort()) {
-    let slot = hashString(key) % SOURCE_COLOR_COUNT
-    while (used[slot]) slot = (slot + 1) % SOURCE_COLOR_COUNT
-    used[slot] = true
-    slots.set(key, slot)
-  }
+  topKeys.slice(0, SOURCE_COLOR_COUNT).forEach((key, index) => slots.set(key, index))
   return slots
 }
 
@@ -374,7 +374,7 @@ export function buildChartSourcePlan(
   metric: ChartMetric,
   otherLabel: string,
 ): ChartSourcePlan {
-  const aggregates = aggregateSources(points, metric)
+  const aggregates = aggregateSources(points)
   const topAggregates = aggregates.slice(0, TOP_SOURCE_LIMIT)
   const topKeys = topAggregates.map(entry => entry.key)
   const topKeySet = new Set(topKeys)
@@ -390,7 +390,7 @@ export function buildChartSourcePlan(
       provider: labeled.provider,
       model: entry.model,
       label: labeled.label,
-      value: entry.value,
+      value: aggregateMetricValue(entry, metric),
       colorSlot: slot === undefined ? 'other' : slot as SourceColorSlot,
     }
   })
@@ -399,7 +399,9 @@ export function buildChartSourcePlan(
       key: 'other',
       kind: 'other',
       label: otherLabel,
-      value: aggregates.slice(TOP_SOURCE_LIMIT).reduce((sum, entry) => sum + entry.value, 0),
+      value: aggregates
+        .slice(TOP_SOURCE_LIMIT)
+        .reduce((sum, entry) => sum + aggregateMetricValue(entry, metric), 0),
       colorSlot: 'other',
     })
   }

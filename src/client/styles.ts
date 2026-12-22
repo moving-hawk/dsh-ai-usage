@@ -377,6 +377,16 @@ export const USAGE_PAGE_CSS = `
   display: none;
 }
 
+.dsh-ai-usage-selectPanel[data-placement='up'] {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.dsh-ai-usage-selectPanel[data-align='right'] {
+  left: auto;
+  right: 0;
+}
+
 .dsh-ai-usage-selectOption {
   display: flex;
   align-items: center;
@@ -822,6 +832,10 @@ export const USAGE_PAGE_CSS = `
   overflow: hidden;
 }
 
+.dsh-ai-usage-tablePanel.dsh-ai-usage-menuOpen {
+  overflow: visible;
+}
+
 .dsh-ai-usage-panelHead {
   display: flex;
   flex-wrap: wrap;
@@ -965,7 +979,8 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  gap: 8px;
   box-sizing: border-box;
   padding: 8px 10px;
   border-top: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
@@ -1045,6 +1060,23 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-tableSearchClear:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
+}
+
+.dsh-ai-usage-tableGroupMenu {
+  flex: none;
+  max-width: min(180px, 55%);
+}
+
+.dsh-ai-usage-tableGroupMenu .dsh-ai-usage-selectTrigger {
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background-color: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .dsh-ai-usage-tableEmpty {

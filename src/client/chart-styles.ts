@@ -40,7 +40,7 @@ export const CHART_CSS = `
   width: 7px;
   height: 7px;
   margin-top: 3px;
-  border-radius: 50%;
+  border-radius: 2px;
   background-color: var(--dsh-ai-usage-source-color);
 }
 
@@ -146,7 +146,7 @@ export const CHART_CSS = `
   width: 8px;
   height: 8px;
   margin-top: 3px;
-  border-radius: 50%;
+  border-radius: 2px;
   background-color: var(--dsh-ai-usage-source-color);
 }
 

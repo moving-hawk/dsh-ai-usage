@@ -29,6 +29,12 @@ export interface SelectMenuProps {
   open: boolean
   /** Requested open-state change from trigger, option, or keyboard. */
   onOpenChange: (open: boolean) => void
+  /** Side of the trigger the option panel opens on; defaults to `down`. */
+  placement?: 'down' | 'up'
+  /** Edge of the trigger the option panel aligns to; defaults to `left`. */
+  align?: 'left' | 'right'
+  /** Optional extra class on the inline wrapper. */
+  className?: string
 }
 
 /**
@@ -44,6 +50,9 @@ export function SelectMenu({
   onChange,
   open,
   onOpenChange,
+  placement = 'down',
+  align = 'left',
+  className,
 }: SelectMenuProps) {
   const selectedIndex = options.findIndex(option => option.value === value)
   const [activeIndex, setActiveIndex] = useState(() => (selectedIndex >= 0 ? selectedIndex : 0))
@@ -153,7 +162,12 @@ export function SelectMenu({
   }
 
   return (
-    <span ref={rootRef} className="dsh-ai-usage-selectWrap">
+    <span
+      ref={rootRef}
+      className={className === undefined
+        ? 'dsh-ai-usage-selectWrap'
+        : `dsh-ai-usage-selectWrap ${className}`}
+    >
       <button
         ref={triggerRef}
         type="button"
@@ -187,6 +201,8 @@ export function SelectMenu({
         aria-label={ariaLabel}
         aria-activedescendant={open && options.length > 0 ? `${id}-option-${active}` : undefined}
         className="dsh-ai-usage-selectPanel"
+        data-placement={placement}
+        data-align={align}
         hidden={!open}
       >
         {open

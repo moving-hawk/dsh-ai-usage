@@ -386,7 +386,7 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegend\s*\{[^}]*margin:\s*0/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*width:\s*7px/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*height:\s*7px/)
-  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*border-radius:\s*50%/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendSwatch\s*\{[^}]*border-radius:\s*2px/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendProvider\s*\{[^}]*font-size:\s*10px/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendProvider\s*\{[^}]*color:\s*var\(--dsw-alias-label-tertiary\)/)
   for (const obsolete of [
@@ -485,7 +485,8 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*display:\s*flex/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*align-items:\s*center/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*justify-content:\s*flex-end/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*justify-content:\s*flex-start/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*gap:\s*8px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*padding:\s*8px 10px/)
   assert.match(
     USAGE_PAGE_CSS,
@@ -504,4 +505,20 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableEmpty\s*\{[^}]*flex:\s*1/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableEmpty\s*\{[^}]*min-height:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchClear\s*\{[^}]*border-radius:\s*50%/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-selectPanel\[data-placement='up'\]\s*\{[^}]*bottom:\s*calc\(100% \+ 4px\)/,
+  )
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-selectPanel\[data-align='right'\]\s*\{[^}]*right:\s*0;/,
+  )
+  const groupTriggerBlock = ruleBlock('.dsh-ai-usage-tableGroupMenu .dsh-ai-usage-selectTrigger')
+  assert.match(groupTriggerBlock, /height:\s*28px/)
+  assert.match(groupTriggerBlock, /border:\s*0\.5px solid var\(--dsw-alias-border-l3\)/)
+  assert.match(groupTriggerBlock, /border-radius:\s*var\(--dsw-radius-md\)/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tablePanel\.dsh-ai-usage-menuOpen\s*\{[^}]*overflow:\s*visible/,
+  )
 })

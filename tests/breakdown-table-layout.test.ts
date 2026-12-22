@@ -20,6 +20,7 @@ const MESSAGES: Record<string, string> = {
   'table.outputTokens': 'Output tokens',
   'table.cacheReadTokens': 'Cache read tokens',
   'table.cacheTokens': 'Cache tokens (read / write)',
+  'table.cacheHitRate': 'Cache hit rate',
   'table.cost': 'Cost',
   'table.total': 'Total',
   'table.empty': 'No usage matches the current filters.',
@@ -28,6 +29,7 @@ const MESSAGES: Record<string, string> = {
   'table.short.output': 'Output',
   'table.short.cache': 'Read / Write',
   'table.short.cacheRead': 'Cache read',
+  'table.short.cacheRate': 'Cache rate',
   'table.short.cost': 'Cost',
   'table.short.total': 'Total',
   'table.unitPricingAria': 'Standard API price per 1M tokens: {prices}',
@@ -40,6 +42,15 @@ const MESSAGES: Record<string, string> = {
   'table.filterPlaceholder': 'Filter model or provider…',
   'table.clearFilter': 'Clear filter',
   'table.noMatch': 'No models or providers match this filter.',
+  'table.groupByLabel': 'Group rows',
+  'table.groupBy.none': 'Details (no grouping)',
+  'table.groupBy.model': 'Group by model',
+  'table.groupBy.provider': 'Group by provider',
+  'table.group.providerHeader': 'Provider',
+  'table.group.providerCount': '{count} providers',
+  'table.group.modelCount': '{count} models',
+  'table.group.providers': 'Providers: {list}',
+  'table.group.models': 'Models: {list}',
 }
 
 function t(key: string, params: Record<string, unknown> = {}): string {
@@ -110,7 +121,14 @@ function modelNames(tree: unknown): string[] {
   return byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node))
 }
 
-test('breakdown has no title bar, slims to six columns, and starts directly at the table header', () => {
+function selectMenus(tree: unknown): JsxElement[] {
+  return findAllElements(
+    tree,
+    element => typeof element.type === 'function' && element.type.name === 'SelectMenu',
+  )
+}
+
+test('breakdown has no title bar, slims to seven columns, and starts directly at the table header', () => {
   const tree = renderTable([
     row({
       pricingStatus: 'matched',
@@ -120,14 +138,14 @@ test('breakdown has no title bar, slims to six columns, and starts directly at t
     }),
   ])
   const headers = findAllElements(tree, element => element.type === 'th')
-  assert.equal(headers.length, 6)
+  assert.equal(headers.length, 7)
   assert.deepEqual(
     headers.map(header => collectText(header)),
-    ['Model', 'Requests', 'Input', 'Output', 'Cache read', 'Total'],
+    ['Model', 'Requests', 'Input', 'Output', 'Cache read', 'Cache rate', 'Total'],
   )
   assert.deepEqual(
     headers.map(header => header.props['aria-label']),
-    ['Model', 'Requests', 'Input tokens', 'Output tokens', 'Cache read tokens', 'Total'],
+    ['Model', 'Requests', 'Input tokens', 'Output tokens', 'Cache read tokens', 'Cache hit rate', 'Total'],
   )
   assert.equal(byClass(tree, 'dsh-ai-usage-panelHead').length, 0, 'the 明细 / 共 N 行 title bar is gone')
   assert.equal(byClass(tree, 'dsh-ai-usage-panelTitle').length, 0)
@@ -159,13 +177,14 @@ test('breakdown has no title bar, slims to six columns, and starts directly at t
   )
   assert.equal(byClass(tree, 'dsh-ai-usage-badge').length, 0)
   const cells = findAllElements(tree, element => element.type === 'td')
-  assert.equal(cells.length, 6)
+  assert.equal(cells.length, 7)
   assert.equal(collectText(cells[1]!), '1')
   // Old Host rows without costParts keep the token line and dash the cost line.
   assert.deepEqual(cellStack(cells[2]!), { main: '100', sub: '—' })
   assert.deepEqual(cellStack(cells[3]!), { main: '50', sub: '—' })
   assert.deepEqual(cellStack(cells[4]!), { main: '200', sub: '—' })
-  assert.deepEqual(cellStack(cells[5]!), { main: '350', sub: '$5.00' })
+  assert.equal(collectText(cells[5]!), '66.7%')
+  assert.deepEqual(cellStack(cells[6]!), { main: '350', sub: '$5.00' })
 })
 
 test('merged model column shows model over muted provider and maps status dots to green/yellow/red', () => {
@@ -332,6 +351,223 @@ test('cache write column appears only when at least one row has non-zero cache w
     cellStack(findAllElements(rows[1]!, element => element.type === 'td')[4]!),
     { main: '10 / 0', sub: '—' },
   )
+})
+
+test('cache rate is a single-line numeric text cell computed from input, cache read, and cache write', () => {
+  const withWrite = renderTable([
+    row({
+      provider: 'openai',
+      model: 'gpt-4o',
+      inputTokens: 100,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 200,
+      totalTokens: 400,
+    }),
+  ])
+  const headers = findAllElements(withWrite, element => element.type === 'th')
+  assert.equal(collectText(headers[4]!), 'Read / Write')
+  assert.equal(collectText(headers[5]!), 'Cache rate')
+  assert.equal(headers[5]!.props['aria-label'], 'Cache hit rate')
+  const rateCell = findAllElements(withWrite, element => element.type === 'td')[5]!
+  assert.match(String(rateCell.props.className), /\bdsh-ai-usage-num\b/)
+  assert.equal(collectText(rateCell), '25.0%')
+  assert.equal(byClass(rateCell, 'dsh-ai-usage-cellMain').length, 0,
+    'the rate stays on one line instead of stacking a subtitle')
+
+  const zeroDenominator = renderTable([
+    row({
+      provider: 'openai',
+      model: 'gpt-4o',
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 0,
+      costUsd: 0,
+    }),
+  ])
+  const zeroHeaders = findAllElements(zeroDenominator, element => element.type === 'th')
+  assert.equal(collectText(zeroHeaders[4]!), 'Cache read')
+  assert.equal(collectText(zeroHeaders[5]!), 'Cache rate')
+  assert.equal(
+    collectText(findAllElements(zeroDenominator, element => element.type === 'td')[5]!),
+    '—',
+  )
+})
+
+test('bottom bar pairs the search field with an upward right-aligned grouping menu defaulting to details', () => {
+  const { render } = setupTable([
+    row({ provider: 'openai', model: 'gpt-4o', costUsd: 5, totalTokens: 500 }),
+    row({ provider: 'anthropic', model: 'claude-3', costUsd: 4, totalTokens: 400 }),
+  ])
+  let tree = render()
+  const bar = byClass(tree, 'dsh-ai-usage-tableSearch')[0]!
+  assert.equal(byClass(bar, 'dsh-ai-usage-tableSearchField').length, 1,
+    'the search field stays in the bottom bar')
+  const controls = selectMenus(bar)
+  assert.equal(controls.length, 1, 'the bottom bar contains the grouping menu')
+  let menu = controls[0]!
+  assert.equal(menu.props.id, 'dsh-ai-usage-table-group')
+  assert.equal(menu.props.ariaLabel, 'Group rows')
+  assert.equal(menu.props.value, 'none')
+  assert.equal(menu.props.placement, 'up')
+  assert.equal(menu.props.align, 'right')
+  assert.equal(menu.props.className, 'dsh-ai-usage-tableGroupMenu')
+  assert.equal(menu.props.open, false)
+  assert.deepEqual(menu.props.options, [
+    { value: 'none', label: 'Details (no grouping)' },
+    { value: 'model', label: 'Group by model' },
+    { value: 'provider', label: 'Group by provider' },
+  ])
+  assert.deepEqual(modelNames(tree), ['gpt-4o', 'claude-3'])
+
+  menu.props.onOpenChange(true)
+  tree = render()
+  menu = selectMenus(tree)[0]!
+  assert.equal(menu.props.open, true)
+  assert.match(
+    String(byClass(tree, 'dsh-ai-usage-tablePanel')[0]!.props.className),
+    /\bdsh-ai-usage-menuOpen\b/,
+    'the panel lets the upward menu escape its rounded clip while open',
+  )
+  menu.props.onOpenChange(false)
+  tree = render()
+  assert.equal(selectMenus(tree)[0]!.props.open, false)
+  assert.doesNotMatch(
+    String(byClass(tree, 'dsh-ai-usage-tablePanel')[0]!.props.className),
+    /\bdsh-ai-usage-menuOpen\b/,
+  )
+})
+
+function groupFixture() {
+  return [
+    row({
+      provider: 'openai',
+      model: 'gpt-4o',
+      requests: 2,
+      inputTokens: 100,
+      outputTokens: 100,
+      cacheReadTokens: 200,
+      cacheWriteTokens: 0,
+      totalTokens: 400,
+      costUsd: 5,
+      costParts: { input: 1, output: 2, cacheRead: 2, cacheWrite: 0 },
+      pricingStatus: 'matched',
+    }),
+    row({
+      provider: 'anthropic',
+      model: 'gpt-4o',
+      requests: 3,
+      inputTokens: 50,
+      outputTokens: 100,
+      cacheReadTokens: 250,
+      cacheWriteTokens: 0,
+      totalTokens: 400,
+      costUsd: 4,
+      costParts: { input: 0.5, output: 1.5, cacheRead: 2, cacheWrite: 0 },
+      pricingStatus: 'reference',
+      isReferencePrice: true,
+    }),
+    row({
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      requests: 1,
+      inputTokens: 50,
+      outputTokens: 50,
+      cacheReadTokens: 50,
+      cacheWriteTokens: 0,
+      totalTokens: 150,
+      costUsd: 0,
+      costParts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      pricingStatus: 'unmatched',
+    }),
+  ]
+}
+
+test('grouping by model merges tokens, recomputes the cache rate, and lists providers in the status hint', () => {
+  const { render } = setupTable(groupFixture())
+  let tree = render()
+  assert.deepEqual(modelNames(tree), ['gpt-4o', 'gpt-4o', 'gpt-4o-mini'],
+    'details is the default view')
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-modelProvider').map(node => collectText(node)),
+    ['openai', 'anthropic', 'openai'],
+  )
+
+  selectMenus(tree)[0]!.props.onChange('model')
+  tree = render()
+  assert.equal(selectMenus(tree)[0]!.props.value, 'model')
+  assert.equal(collectText(findAllElements(tree, element => element.type === 'th')[0]!), 'Model')
+  assert.deepEqual(modelNames(tree), ['gpt-4o', 'gpt-4o-mini'])
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-modelProvider').map(node => collectText(node)),
+    ['2 providers', 'openai'],
+    'a single-provider group names its provider, a multi-provider group counts them',
+  )
+  const rows = bodyRows(tree)
+  assert.deepEqual(rows.map(cellRow => cellStack(bodyCells(cellRow)[2]!).main), ['150', '50'])
+  assert.deepEqual(rows.map(cellRow => cellStack(bodyCells(cellRow)[4]!).main), ['450', '50'])
+  assert.deepEqual(
+    rows.map(cellRow => collectText(bodyCells(cellRow)[5]!)),
+    ['75.0%', '50.0%'],
+    'the merged cache rate uses the summed input/read/write tokens',
+  )
+  assert.deepEqual(rows.map(cellRow => cellStack(bodyCells(cellRow)[6]!).sub), ['$9.00', '—'])
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-statusDot').map(dot => dot.props['data-tone']),
+    ['warn', 'error'],
+    'the weakest status wins: reference is warn, unmatched is error',
+  )
+  assert.deepEqual(
+    findAllElements(tree, element => element.props.role === 'tooltip').map(bubble => collectText(bubble)),
+    [
+      'Matched 1 · Reference price 1\nProviders: anthropic, openai',
+      'Unmatched 1\nProviders: openai',
+    ],
+  )
+})
+
+test('grouping by provider merges tokens, sums known costs, and matches its provider header and model count', () => {
+  const { render } = setupTable(groupFixture())
+  let tree = render()
+  selectMenus(tree)[0]!.props.onChange('provider')
+  tree = render()
+  const headers = findAllElements(tree, element => element.type === 'th')
+  assert.equal(collectText(headers[0]!), 'Provider')
+  assert.deepEqual(modelNames(tree), ['openai', 'anthropic'])
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-modelProvider').map(node => collectText(node)),
+    ['2 models', 'gpt-4o'],
+  )
+  const rows = bodyRows(tree)
+  assert.deepEqual(
+    rows.map(cellRow => collectText(bodyCells(cellRow)[5]!)),
+    ['62.5%', '83.3%'],
+  )
+  assert.deepEqual(
+    rows.map(cellRow => cellStack(bodyCells(cellRow)[6]!).sub),
+    ['$5.00', '$4.00'],
+    'a mixed group still sums its known pricing even though its dot is the weakest status',
+  )
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-statusDot').map(dot => dot.props['data-tone']),
+    ['error', 'warn'],
+  )
+  assert.deepEqual(
+    findAllElements(tree, element => element.props.role === 'tooltip').map(bubble => collectText(bubble)),
+    [
+      'Matched 1 · Unmatched 1\nModels: gpt-4o, gpt-4o-mini',
+      'Reference price 1\nModels: gpt-4o',
+    ],
+  )
+
+  byClass(tree, 'dsh-ai-usage-tableSearchInput')[0]!.props.onChange({ target: { value: 'gpt-4o-mini' } })
+  tree = render()
+  assert.deepEqual(modelNames(tree), ['openai'],
+    'search matches models inside a provider group')
+  byClass(tree, 'dsh-ai-usage-tableSearchInput')[0]!.props.onChange({ target: { value: 'anthropic' } })
+  tree = render()
+  assert.deepEqual(modelNames(tree), ['anthropic'],
+    'search still matches the group provider itself')
 })
 
 test('hides only the empty unknown/unknown placeholder row without any row-count header', () => {
