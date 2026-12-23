@@ -157,6 +157,22 @@ export const CHART_CSS = `
   opacity: 0.25;
 }
 
+.dsh-ai-usage-brushOverlay {
+  fill: var(--dsw-alias-state-business-primary, #60a5fa);
+  opacity: 0.08;
+  pointer-events: none;
+}
+
+.dsh-ai-usage-brushLine {
+  stroke: var(--dsw-alias-state-business-primary, #60a5fa);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSlotDimmed {
+  opacity: 0.3;
+}
+
 .dsh-ai-usage-sourceList {
   display: flex;
   flex-direction: column;

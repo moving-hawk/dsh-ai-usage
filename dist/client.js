@@ -714,6 +714,27 @@ function buildUsageQueryParams(filter, now, tzOffsetMinutes) {
 	};
 }
 /**
+* Build the Host RPC parameters for a chart brush selection. The brush only
+* narrows the time bounds; granularity, timezone, and the active provider /
+* model / workdir filters stay identical to the outer query.
+* @param filter - current filter state providing granularity and filters.
+* @param selection - inclusive brush bounds in epoch milliseconds.
+* @param tzOffsetMinutes - client timezone offset east of UTC in minutes.
+* @returns `usage.query` params for the selected local interval.
+*/
+function buildBrushQueryParams(filter, selection, tzOffsetMinutes) {
+	const workdir = workdirParamOf(filter.workdir);
+	return {
+		startMs: selection.startMs,
+		endMs: selection.endMs,
+		granularity: filter.granularity,
+		tzOffsetMinutes,
+		...filter.provider === "" ? {} : { provider: filter.provider },
+		...filter.model === "" ? {} : { model: filter.model },
+		...workdir === void 0 ? {} : { workdir }
+	};
+}
+/**
 * Convert the UI workdir state to the RPC value: `undefined` (omitted) for
 * all workdirs, `''` for uncategorized, or the normalized path itself.
 */
@@ -1973,7 +1994,7 @@ const MENU_END_DATE = "dsh-ai-usage-filter-end-date";
 * @param props - current value, available options, change callback, translator.
 * @returns filter controls and, only for the custom range, the date row.
 */
-function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldown }) {
+function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldown, brushActive = false, onClearBrush }) {
 	const [openMenu, setOpenMenu] = (0, react.useState)(null);
 	const rangeProblem = customRangeProblem(value);
 	const rangeProblemKey = rangeProblem === "missing" ? "filter.customRangeMissing" : rangeProblem === "order" ? "filter.customRangeOrder" : "filter.customRangeInvalid";
@@ -2026,13 +2047,23 @@ function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldow
 		setOpenMenu((current) => nextOpen ? menuId : current === menuId ? null : current);
 	};
 	const drilldownActive = drilldownDate != null && onClearDrilldown !== void 0;
+	const brushCapsuleActive = brushActive && onClearBrush !== void 0;
+	const capsuleActive = drilldownActive || brushCapsuleActive;
+	const rangeLabel = t(`filter.range.${value.range}`);
+	const rangeDisplay = brushCapsuleActive ? `<${drilldownActive ? drilldownDate ?? "" : rangeLabel}` : drilldownActive ? drilldownDate ?? void 0 : void 0;
+	const capsuleClearLabel = brushCapsuleActive ? t("filter.brushClear") : t("filter.drilldownBack");
+	const clearCapsule = (event) => {
+		event.stopPropagation();
+		if (brushCapsuleActive) onClearBrush?.();
+		else onClearDrilldown?.();
+	};
 	const rangeMenu = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
 		id: MENU_RANGE,
 		ariaLabel: t("filter.rangeLabel"),
 		value: value.range,
 		options: rangeChoices,
-		displayValue: drilldownActive ? drilldownDate : void 0,
-		hideCaret: drilldownActive,
+		displayValue: rangeDisplay,
+		hideCaret: capsuleActive,
 		onChange: (next) => {
 			selectRange(next);
 		},
@@ -2042,17 +2073,14 @@ function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldow
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "dsh-ai-usage-filters",
 		children: [
-			drilldownActive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			capsuleActive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 				className: "dsh-ai-usage-drilldownRange",
 				children: [rangeMenu, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 					type: "button",
 					className: "dsh-ai-usage-drilldownClear",
-					"aria-label": t("filter.drilldownBack"),
-					title: t("filter.drilldownBack"),
-					onClick: (event) => {
-						event.stopPropagation();
-						onClearDrilldown();
-					},
+					"aria-label": capsuleClearLabel,
+					title: capsuleClearLabel,
+					onClick: clearCapsule,
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						"aria-hidden": "true",
 						children: "×"
@@ -2615,6 +2643,62 @@ function SummaryPills({ summary, costCoverage, t }) {
 			})]
 		})]
 	});
+}
+
+// src/client/chart-brush.ts
+const HOUR_MS = 36e5;
+const DAY_MS = 24 * HOUR_MS;
+/**
+* Inclusive end of one chart bucket. Hourly buckets last exactly one hour;
+* daily buckets end at the last millisecond of the local calendar day so DST
+* transitions and half-hour offsets resolve through the same local-date math
+* as the custom range picker.
+* @param bucketMs - start of the bucket in epoch milliseconds.
+* @param granularity - chart bucket granularity.
+* @returns inclusive end timestamp in epoch milliseconds.
+*/
+function brushBucketEndMs(bucketMs, granularity) {
+	if (granularity === "hour") return bucketMs + HOUR_MS - 1;
+	return parseLocalDate(formatDateInput(new Date(bucketMs)), true) ?? bucketMs + DAY_MS - 1;
+}
+/**
+* Map a plot x coordinate (in SVG viewBox units) to the bucket slot under it,
+* clamped to the first/last slot when the pointer leaves the plot.
+* @param x - pointer x in viewBox units.
+* @param plotLeft - left edge of the first slot.
+* @param slotWidth - width of one bucket slot.
+* @param count - number of buckets.
+* @returns bucket index in `[0, count - 1]`.
+*/
+function brushSlotIndexAt(x, plotLeft, slotWidth, count) {
+	if (count <= 0) return 0;
+	if (!(slotWidth > 0)) return 0;
+	const index = Math.floor((x - plotLeft) / slotWidth);
+	return Math.max(0, Math.min(count - 1, index));
+}
+/**
+* Build an ordered selection between the pressed and current bucket indexes.
+* @param series - chart series providing each bucket's start timestamp.
+* @param anchorIndex - bucket where the drag started.
+* @param targetIndex - bucket currently under the pointer.
+* @param granularity - chart bucket granularity.
+* @returns normalized selection, or `null` for an empty series.
+*/
+function buildBrushSelection(series, anchorIndex, targetIndex, granularity) {
+	if (series.length === 0) return null;
+	const lastIndex = series.length - 1;
+	const clamp = (index) => Math.max(0, Math.min(lastIndex, index));
+	const startIndex = clamp(Math.min(anchorIndex, targetIndex));
+	const endIndex = clamp(Math.max(anchorIndex, targetIndex));
+	const startPoint = series[startIndex];
+	const endPoint = series[endIndex];
+	if (startPoint === void 0 || endPoint === void 0) return null;
+	return {
+		startIndex,
+		endIndex,
+		startMs: startPoint.bucketMs,
+		endMs: brushBucketEndMs(endPoint.bucketMs, granularity)
+	};
 }
 
 // src/client/chart-sources.ts
@@ -3442,16 +3526,18 @@ function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, met
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, t }) {
+function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, brushSelection = null, onBrushChange, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
 	const [focusIndex, setFocusIndex] = (0, react.useState)(null);
+	const [previewBrush, setPreviewBrush] = (0, react.useState)(null);
 	const [legendHoverKey, setLegendHoverKey] = (0, react.useState)(null);
 	const [legendFocusKey, setLegendFocusKey] = (0, react.useState)(null);
 	const [rovingIndex, setRovingIndex] = (0, react.useState)(0);
 	const frameRef = (0, react.useRef)(null);
 	const slotRefs = (0, react.useRef)([]);
+	const brushDragCleanupRef = (0, react.useRef)(null);
 	(0, react.useEffect)(() => {
 		const node = frameRef.current;
 		if (node === null) return;
@@ -3478,6 +3564,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	(0, react.useEffect)(() => {
 		setHoverIndex(null);
 		setFocusIndex(null);
+		setPreviewBrush(null);
 		setLegendHoverKey(null);
 		setLegendFocusKey(null);
 		setRovingIndex(0);
@@ -3486,6 +3573,9 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		metric,
 		groupBy
 	]);
+	(0, react.useEffect)(() => () => {
+		brushDragCleanupRef.current?.();
+	}, []);
 	const values = series.map((point) => metric === "tokens" ? point.totalTokens : point.costUsd);
 	const hasData = chartHasData(metric, series.length, costCoverage);
 	const sourcePlan = buildChartSourcePlan(series, metric, t("chart.other"), groupBy, {
@@ -3513,7 +3603,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const xTicks = buildXTicks(series.length, plotWidth);
 	const activeIndex = hoverIndex ?? focusIndex;
 	const activePoint = activeIndex !== null ? series[activeIndex] : void 0;
-	const showTooltip = activeLegendKey === null && activePoint !== void 0 && !isZeroUsage(activePoint);
+	const showTooltip = activeLegendKey === null && activePoint !== void 0 && !isZeroUsage(activePoint) && previewBrush === null;
 	const dayDrillDown = granularity === "day" ? onDayDoubleClick : void 0;
 	const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : void 0;
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
@@ -3548,6 +3638,13 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const tooltipSecondary = metric === "tokens" ? activeCost : activeTokens;
 	const lastIndex = Math.max(0, series.length - 1);
 	const effectiveRovingIndex = Math.min(rovingIndex, lastIndex);
+	const activeBrush = previewBrush ?? brushSelection;
+	const brushSpan = activeBrush === null || series.length === 0 ? null : {
+		start: Math.max(0, Math.min(lastIndex, Math.min(activeBrush.startIndex, activeBrush.endIndex))),
+		end: Math.max(0, Math.min(lastIndex, Math.max(activeBrush.startIndex, activeBrush.endIndex)))
+	};
+	const brushLeft = brushSpan === null ? 0 : PADDING.left + brushSpan.start * slotWidth;
+	const brushRight = brushSpan === null ? 0 : PADDING.left + (brushSpan.end + 1) * slotWidth;
 	const emptyMessage = metric === "tokens" ? t("chart.empty") : costCoverage === "none" ? t("chart.noPricing") : t("chart.empty");
 	const activate = (index) => {
 		setHoverIndex((previous) => previous === index ? previous : index);
@@ -3584,6 +3681,66 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		}
 		event.preventDefault();
 		focusSlot(next);
+	};
+	const handleSlotPointerDown = (event, index) => {
+		activate(index);
+		if (event === void 0) return;
+		if (event.button !== 0) return;
+		if (onBrushChange === void 0 || typeof window === "undefined" || series.length === 0) return;
+		brushDragCleanupRef.current?.();
+		const owner = event.currentTarget?.ownerSVGElement ?? null;
+		const rect = typeof owner?.getBoundingClientRect === "function" ? owner.getBoundingClientRect() : null;
+		const renderedWidth = rect !== null && rect.width > 0 ? rect.width : width;
+		const viewBoxPerCssPixel = renderedWidth > 0 ? width / renderedWidth : 1;
+		const svgLeft = rect?.left ?? 0;
+		const startClientX = typeof event.clientX === "number" ? event.clientX : 0;
+		const anchorIndex = index;
+		let moved = false;
+		const computeSelection = (clientX) => {
+			const viewBoxX = (clientX - svgLeft) * viewBoxPerCssPixel;
+			const targetIndex = brushSlotIndexAt(viewBoxX, PADDING.left, slotWidth, series.length);
+			return buildBrushSelection(series, anchorIndex, targetIndex, granularity);
+		};
+		const handleMove = (moveEvent) => {
+			const clientX = typeof moveEvent.clientX === "number" ? moveEvent.clientX : startClientX;
+			if (!moved) {
+				if (Math.abs(clientX - startClientX) <= 6) return;
+				moved = true;
+				setHoverIndex(null);
+				setFocusIndex(null);
+				if (typeof moveEvent.preventDefault === "function") moveEvent.preventDefault();
+			}
+			const selection = computeSelection(clientX);
+			if (selection === null) return;
+			setPreviewBrush((previous) => previous !== null && previous.startIndex === selection.startIndex && previous.endIndex === selection.endIndex && previous.startMs === selection.startMs && previous.endMs === selection.endMs ? previous : selection);
+		};
+		const detach = () => {
+			window.removeEventListener("pointermove", handleMove);
+			window.removeEventListener("pointerup", handleUp);
+			window.removeEventListener("pointercancel", handleCancel);
+			if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null;
+		};
+		const finish = (upEvent, cancelled) => {
+			detach();
+			setPreviewBrush(null);
+			if (cancelled) return;
+			if (moved && upEvent !== null) {
+				const selection = computeSelection(upEvent.clientX);
+				if (selection !== null) onBrushChange(selection);
+				return;
+			}
+			if (!moved && brushSelection !== null) onBrushChange(null);
+		};
+		const handleUp = (upEvent) => {
+			finish(upEvent, false);
+		};
+		const handleCancel = () => {
+			finish(null, true);
+		};
+		window.addEventListener("pointermove", handleMove);
+		window.addEventListener("pointerup", handleUp);
+		window.addEventListener("pointercancel", handleCancel);
+		brushDragCleanupRef.current = detach;
 	};
 	const renderGroupRow = (group) => renderSourceRow({
 		rowKey: group.key,
@@ -3739,16 +3896,24 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 								y1: baseY,
 								y2: baseY
 							}),
+							brushSpan === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+								className: "dsh-ai-usage-brushOverlay",
+								x: brushLeft,
+								y: PADDING.top,
+								width: Math.max(0, brushRight - brushLeft),
+								height: plotHeight
+							}),
 							series.map((point, index) => {
 								const value = values[index] ?? 0;
 								const height = barHeight(value);
 								if (height <= 0) return null;
 								const active = activeIndex === index;
+								const dimmed = brushSpan !== null && (index < brushSpan.start || index > brushSpan.end);
 								const bucket = sourcePlan.buckets[index];
 								const groups = bucket?.hasSources === true ? bucket.groups.filter((group) => group.value > 0) : [];
 								const groupTotal = groups.reduce((sum, group) => sum + group.value, 0);
 								if (groups.length === 0 || groupTotal <= 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-									className: `dsh-ai-usage-bar${active ? " dsh-ai-usage-barActive" : ""}`,
+									className: `dsh-ai-usage-bar${active ? " dsh-ai-usage-barActive" : ""}${dimmed ? " dsh-ai-usage-barSlotDimmed" : ""}`,
 									x: barX(index),
 									y: baseY - height,
 									width: barWidth,
@@ -3763,7 +3928,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 									const topY = baseY - end * height;
 									const legendClass = activeLegendKey === null ? "" : group.key === activeLegendKey ? " dsh-ai-usage-barSegmentHighlight" : " dsh-ai-usage-barSegmentDim";
 									return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-										className: `dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? " dsh-ai-usage-barActive" : ""}${legendClass}`,
+										className: `dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? " dsh-ai-usage-barActive" : ""}${legendClass}${dimmed ? " dsh-ai-usage-barSlotDimmed" : ""}`,
 										x: barX(index),
 										y: topY,
 										width: barWidth,
@@ -3771,7 +3936,20 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 										"data-source-kind": group.kind
 									}, `${point.bucketMs}-${group.key}`);
 								});
-							})
+							}),
+							brushSpan === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
+								className: "dsh-ai-usage-brushLine",
+								x1: brushLeft,
+								x2: brushLeft,
+								y1: PADDING.top,
+								y2: baseY
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
+								className: "dsh-ai-usage-brushLine",
+								x1: brushRight,
+								x2: brushRight,
+								y1: PADDING.top,
+								y2: baseY
+							})] })
 						]
 					}), series.map((point, index) => {
 						const active = activeIndex === index;
@@ -3798,8 +3976,8 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 							onPointerMove: () => {
 								activate(index);
 							},
-							onPointerDown: () => {
-								activate(index);
+							onPointerDown: (event) => {
+								handleSlotPointerDown(event, index);
 							},
 							onPointerLeave: () => {
 								setHoverIndex((previous) => previous === index ? null : previous);
@@ -3950,9 +4128,14 @@ function UsagePage({ t, connection }) {
 	const [feedback, setFeedback] = (0, react.useState)("idle");
 	const [refreshing, setRefreshing] = (0, react.useState)(false);
 	const [state, dispatch] = (0, react.useReducer)(usageQueryReducer, void 0, createUsageQueryState);
+	const [brushSelection, setBrushSelection] = (0, react.useState)(null);
+	const [brushResult, setBrushResult] = (0, react.useState)(null);
 	const [reloadTick, setReloadTick] = (0, react.useState)(0);
 	const [pricingRefreshTick, setPricingRefreshTick] = (0, react.useState)(0);
 	const requestSeq = (0, react.useRef)(0);
+	const brushRequestSeq = (0, react.useRef)(0);
+	/** Inclusive bounds of the latest outer query; undefined for `all`. */
+	const outerBoundsRef = (0, react.useRef)(void 0);
 	const refreshInFlight = (0, react.useRef)(false);
 	const tzOffsetMinutes = -(/* @__PURE__ */ new Date()).getTimezoneOffset();
 	(0, react.useEffect)(() => {
@@ -3971,6 +4154,10 @@ function UsagePage({ t, connection }) {
 		if (customRangeProblem(filter) !== null) return;
 		const params = buildUsageQueryParams(filter, Date.now(), tzOffsetMinutes);
 		if (params === null) return;
+		outerBoundsRef.current = typeof params.startMs === "number" && typeof params.endMs === "number" ? {
+			startMs: params.startMs,
+			endMs: params.endMs
+		} : void 0;
 		const seq = requestSeq.current + 1;
 		requestSeq.current = seq;
 		const key = usageQueryKey(filter, tzOffsetMinutes);
@@ -4007,8 +4194,50 @@ function UsagePage({ t, connection }) {
 		reloadTick,
 		tzOffsetMinutes
 	]);
+	const clearBrush = () => {
+		brushRequestSeq.current += 1;
+		setBrushSelection(null);
+		setBrushResult(null);
+	};
+	const handleBrushChange = (selection) => {
+		brushRequestSeq.current += 1;
+		setBrushSelection(selection);
+		setBrushResult(null);
+	};
+	(0, react.useEffect)(() => {
+		if (brushSelection === null) return;
+		const outerBounds = outerBoundsRef.current;
+		const innerSelection = {
+			startMs: outerBounds?.startMs !== void 0 ? Math.max(brushSelection.startMs, outerBounds.startMs) : brushSelection.startMs,
+			endMs: outerBounds?.endMs !== void 0 ? Math.min(brushSelection.endMs, outerBounds.endMs) : brushSelection.endMs
+		};
+		const params = buildBrushQueryParams(filter, innerSelection, tzOffsetMinutes);
+		const seq = brushRequestSeq.current + 1;
+		brushRequestSeq.current = seq;
+		const controller = new AbortController();
+		queryUsage({ connection }, params, controller.signal).then((result) => {
+			if (controller.signal.aborted || seq !== brushRequestSeq.current) return;
+			setBrushResult({
+				summary: result.summary,
+				breakdown: result.breakdown
+			});
+		}).catch(() => {
+			if (controller.signal.aborted || seq !== brushRequestSeq.current) return;
+			clearBrush();
+		});
+		return () => {
+			controller.abort();
+		};
+	}, [
+		connection,
+		filter,
+		brushSelection,
+		reloadTick,
+		tzOffsetMinutes
+	]);
 	const handleRefresh = async () => {
 		if (refreshInFlight.current) return;
+		clearBrush();
 		refreshInFlight.current = true;
 		setRefreshing(true);
 		setFeedback("idle");
@@ -4042,6 +4271,7 @@ function UsagePage({ t, connection }) {
 		if (pricingOk) setFeedback("refreshed");
 	};
 	const handleDayDoubleClick = (bucketStartMs) => {
+		clearBrush();
 		const dayStr = formatDateInput(new Date(bucketStartMs));
 		setDrilldownReturn({
 			range: filter.range,
@@ -4071,12 +4301,19 @@ function UsagePage({ t, connection }) {
 		setDrilldownReturn(null);
 	};
 	const handleFilterChange = (next) => {
+		if (next.range !== filter.range || next.granularity !== filter.granularity || next.startDate !== filter.startDate || next.endDate !== filter.endDate || next.provider !== filter.provider || next.model !== filter.model || (next.workdir ?? "") !== (filter.workdir ?? "")) clearBrush();
 		if (next.range !== filter.range || next.startDate !== filter.startDate || next.endDate !== filter.endDate) setDrilldownReturn(null);
 		setFilter(next);
 	};
 	(0, react.useEffect)(() => {
-		if (drilldownReturn === null || typeof window === "undefined") return;
-		const openMenuSelector = ".dsh-ai-usage-selectMenu:not([hidden]), [aria-haspopup=\"listbox\"][aria-expanded=\"true\"]";
+		if (drilldownReturn === null && brushSelection === null || typeof window === "undefined") return;
+		const openMenuSelector = [
+			".dsh-ai-usage-selectMenu:not([hidden])",
+			"[aria-haspopup=\"listbox\"][aria-expanded=\"true\"]",
+			".dsh-ai-usage-datePanel:not([hidden])",
+			"[aria-haspopup=\"dialog\"][aria-expanded=\"true\"]",
+			"[role=\"dialog\"]:not([hidden])"
+		].join(", ");
 		const handleKeyDown = (event) => {
 			if (event.key !== "Backspace" && event.key !== "Escape") return;
 			if (event.defaultPrevented) return;
@@ -4084,16 +4321,20 @@ function UsagePage({ t, connection }) {
 			const target = event.target;
 			const tagName = target?.tagName?.toUpperCase();
 			if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT" || target?.isContentEditable === true) return;
-			if (event.key === "Escape" && typeof document !== "undefined" && document.querySelector(openMenuSelector) !== null) return;
+			if (typeof document !== "undefined" && document.querySelector(openMenuSelector) !== null) return;
 			event.preventDefault();
 			event.stopPropagation();
+			if (brushSelection !== null) {
+				clearBrush();
+				return;
+			}
 			handleClearDrilldown();
 		};
 		window.addEventListener("keydown", handleKeyDown, true);
 		return () => {
 			window.removeEventListener("keydown", handleKeyDown, true);
 		};
-	}, [drilldownReturn]);
+	}, [drilldownReturn, brushSelection]);
 	(0, react.useEffect)(() => {
 		if (feedback !== "refreshed") return;
 		const timer = setTimeout(() => {
@@ -4108,6 +4349,9 @@ function UsagePage({ t, connection }) {
 	const displayed = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null;
 	const visible = displayed === null ? null : displayed.snapshot;
 	const costCoverage = computeCostCoverage(visible === null ? [] : visible.result.breakdown);
+	const localSummary = brushSelection !== null && brushResult !== null ? brushResult.summary : null;
+	const localBreakdown = brushSelection !== null && brushResult !== null ? brushResult.breakdown : null;
+	const summaryCostCoverage = computeCostCoverage(localBreakdown ?? (visible === null ? [] : visible.result.breakdown));
 	const filterOptions = selectFilterOptions(state);
 	const pending = rangeProblem === null && selectPending(state, currentKey);
 	const loadError = rangeProblem === null ? selectLoadError(state, currentKey) : null;
@@ -4154,10 +4398,12 @@ function UsagePage({ t, connection }) {
 								onChange: handleFilterChange,
 								drilldownDate: drilldownReturn?.date ?? null,
 								onClearDrilldown: handleClearDrilldown,
+								brushActive: brushSelection !== null,
+								onClearBrush: clearBrush,
 								t
 							}), visible === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryPills, {
-								summary: visible.result.summary,
-								costCoverage,
+								summary: localSummary ?? visible.result.summary,
+								costCoverage: summaryCostCoverage,
 								t
 							})]
 						})]
@@ -4217,10 +4463,12 @@ function UsagePage({ t, connection }) {
 									groupBy,
 									costCoverage,
 									onDayDoubleClick: handleDayDoubleClick,
+									brushSelection,
+									onBrushChange: handleBrushChange,
 									t
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
-									rows: visible.result.breakdown,
+									rows: localBreakdown ?? visible.result.breakdown,
 									t,
 									metric,
 									groupBy,
@@ -4266,6 +4514,7 @@ var en_default = {
 	filter: {
 		"rangeLabel": "Time range",
 		"drilldownBack": "Back to previous view (Esc / Backspace)",
+		"brushClear": "Clear brush selection (Esc / Backspace)",
 		"range": {
 			"24h": "24h",
 			"7d": "7d",
@@ -4422,6 +4671,7 @@ var zh_default = {
 	filter: {
 		"rangeLabel": "时间范围",
 		"drilldownBack": "返回上一次视图 (Esc / Backspace)",
+		"brushClear": "清除局部选中 (Esc / Backspace)",
 		"range": {
 			"24h": "24h",
 			"7d": "7d",
@@ -4733,6 +4983,22 @@ const CHART_CSS = `
 
 .dsh-ai-usage-bar.dsh-ai-usage-barSegment.dsh-ai-usage-barSegmentDim {
   opacity: 0.25;
+}
+
+.dsh-ai-usage-brushOverlay {
+  fill: var(--dsw-alias-state-business-primary, #60a5fa);
+  opacity: 0.08;
+  pointer-events: none;
+}
+
+.dsh-ai-usage-brushLine {
+  stroke: var(--dsw-alias-state-business-primary, #60a5fa);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSlotDimmed {
+  opacity: 0.3;
 }
 
 .dsh-ai-usage-sourceList {

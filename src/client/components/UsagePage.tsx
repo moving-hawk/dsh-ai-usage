@@ -4,7 +4,9 @@
  * one-screen fallback stacking on narrow ones.
  */
 import { useEffect, useReducer, useRef, useState } from 'react'
+import type { UsageBreakdownRow, UsageSummary } from '../../shared/types.ts'
 import type { BreakdownGroupBy } from '../breakdown-group.ts'
+import type { ChartBrushSelection } from '../chart-brush.ts'
 import type { ChartMetric } from '../chart-scale.ts'
 import { computeCostCoverage } from '../cost-coverage.ts'
 import { formatCompactCount, formatShortDateTimeLocal } from '../format.ts'
@@ -14,6 +16,7 @@ import type { Translate } from '../locales.ts'
 import { loadUiPrefs, saveUiPrefs } from '../persisted-state.ts'
 import { customRangeProblem, defaultGranularity, formatDateInput, initialRangeDates } from '../range.ts'
 import {
+  buildBrushQueryParams,
   buildUsageQueryParams,
   createUsageQueryState,
   pricingRefreshSucceeded,
@@ -107,9 +110,17 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const [feedback, setFeedback] = useState<'idle' | 'refreshed'>('idle')
   const [refreshing, setRefreshing] = useState(false)
   const [state, dispatch] = useReducer(usageQueryReducer, undefined, createUsageQueryState)
+  const [brushSelection, setBrushSelection] = useState<ChartBrushSelection | null>(null)
+  const [brushResult, setBrushResult] = useState<{
+    summary: UsageSummary
+    breakdown: UsageBreakdownRow[]
+  } | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [pricingRefreshTick, setPricingRefreshTick] = useState(0)
   const requestSeq = useRef(0)
+  const brushRequestSeq = useRef(0)
+  /** Inclusive bounds of the latest outer query; undefined for `all`. */
+  const outerBoundsRef = useRef<{ startMs?: number; endMs?: number } | undefined>(undefined)
   const refreshInFlight = useRef(false)
   const tzOffsetMinutes = -new Date().getTimezoneOffset()
 
@@ -131,6 +142,9 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     if (customRangeProblem(filter) !== null) return
     const params = buildUsageQueryParams(filter, Date.now(), tzOffsetMinutes)
     if (params === null) return
+    outerBoundsRef.current = typeof params.startMs === 'number' && typeof params.endMs === 'number'
+      ? { startMs: params.startMs, endMs: params.endMs }
+      : undefined
     const seq = requestSeq.current + 1
     requestSeq.current = seq
     const key = usageQueryKey(filter, tzOffsetMinutes)
@@ -150,8 +164,58 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     }
   }, [connection, filter, reloadTick, tzOffsetMinutes])
 
+  const clearBrush = (): void => {
+    brushRequestSeq.current += 1
+    setBrushSelection(null)
+    setBrushResult(null)
+  }
+
+  const handleBrushChange = (selection: ChartBrushSelection | null): void => {
+    brushRequestSeq.current += 1
+    setBrushSelection(selection)
+    setBrushResult(null)
+  }
+
+  useEffect(() => {
+    if (brushSelection === null) return
+    // A bucket can start before the outer range (e.g. a 24h preset viewed at
+    // daily granularity) or end after it (the current partial bucket). Clamp
+    // the local query to the bounds the outer query actually requested so the
+    // brush never counts data outside the visible range.
+    const outerBounds = outerBoundsRef.current
+    const innerSelection = {
+      startMs: outerBounds?.startMs !== undefined
+        ? Math.max(brushSelection.startMs, outerBounds.startMs)
+        : brushSelection.startMs,
+      endMs: outerBounds?.endMs !== undefined
+        ? Math.min(brushSelection.endMs, outerBounds.endMs)
+        : brushSelection.endMs,
+    }
+    const params = buildBrushQueryParams(filter, innerSelection, tzOffsetMinutes)
+    const seq = brushRequestSeq.current + 1
+    brushRequestSeq.current = seq
+    const controller = new AbortController()
+    queryUsage({ connection }, params, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || seq !== brushRequestSeq.current) return
+        setBrushResult({ summary: result.summary, breakdown: result.breakdown })
+      })
+      .catch(() => {
+        // Only the latest local request may roll back. Aborting a superseded
+        // request is normal control flow and must not clear the newer selection.
+        if (controller.signal.aborted || seq !== brushRequestSeq.current) return
+        // A failed local query must not leave the brush and capsule active
+        // while the summary/table silently fall back to the outer range.
+        clearBrush()
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [connection, filter, brushSelection, reloadTick, tzOffsetMinutes])
+
   const handleRefresh = async (): Promise<void> => {
     if (refreshInFlight.current) return
+    clearBrush()
     refreshInFlight.current = true
     setRefreshing(true)
     setFeedback('idle')
@@ -183,6 +247,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   }
 
   const handleDayDoubleClick = (bucketStartMs: number): void => {
+    clearBrush()
     const dayStr = formatDateInput(new Date(bucketStartMs))
     setDrilldownReturn({
       range: filter.range,
@@ -216,6 +281,17 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const handleFilterChange = (next: FilterBarValue): void => {
     if (
       next.range !== filter.range
+      || next.granularity !== filter.granularity
+      || next.startDate !== filter.startDate
+      || next.endDate !== filter.endDate
+      || next.provider !== filter.provider
+      || next.model !== filter.model
+      || (next.workdir ?? '') !== (filter.workdir ?? '')
+    ) {
+      clearBrush()
+    }
+    if (
+      next.range !== filter.range
       || next.startDate !== filter.startDate
       || next.endDate !== filter.endDate
     ) {
@@ -225,10 +301,16 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   }
 
   useEffect(() => {
-    if (drilldownReturn === null || typeof window === 'undefined') return
+    if ((drilldownReturn === null && brushSelection === null) || typeof window === 'undefined') return
     // Capture phase so a host shell or page component that stops Escape while
-    // bubbling cannot swallow the drill-down back shortcut.
-    const openMenuSelector = '.dsh-ai-usage-selectMenu:not([hidden]), [aria-haspopup="listbox"][aria-expanded="true"]'
+    // bubbling cannot swallow the brush / drill-down back shortcut.
+    const openMenuSelector = [
+      '.dsh-ai-usage-selectMenu:not([hidden])',
+      '[aria-haspopup="listbox"][aria-expanded="true"]',
+      '.dsh-ai-usage-datePanel:not([hidden])',
+      '[aria-haspopup="dialog"][aria-expanded="true"]',
+      '[role="dialog"]:not([hidden])',
+    ].join(', ')
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Backspace' && event.key !== 'Escape') return
       if (event.defaultPrevented) return
@@ -243,21 +325,26 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       ) {
         return
       }
-      // Escape closes an open dropdown first instead of leaving the drilldown.
+      // An open dropdown or date panel owns both Escape and Backspace; never
+      // clear the brush or leave a drill-down while one is visible.
       if (
-        event.key === 'Escape'
-        && typeof document !== 'undefined'
+        typeof document !== 'undefined'
         && document.querySelector(openMenuSelector) !== null
       ) {
         return
       }
       event.preventDefault()
       event.stopPropagation()
+      if (brushSelection !== null) {
+        // Clear only the brush first; an enclosing drill-down stays active.
+        clearBrush()
+        return
+      }
       handleClearDrilldown()
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => { window.removeEventListener('keydown', handleKeyDown, true) }
-  }, [drilldownReturn])
+  }, [drilldownReturn, brushSelection])
 
   useEffect(() => {
     if (feedback !== 'refreshed') return
@@ -270,6 +357,11 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const displayed = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null
   const visible = displayed === null ? null : displayed.snapshot
   const costCoverage = computeCostCoverage(visible === null ? [] : visible.result.breakdown)
+  const localSummary = brushSelection !== null && brushResult !== null ? brushResult.summary : null
+  const localBreakdown = brushSelection !== null && brushResult !== null ? brushResult.breakdown : null
+  const summaryCostCoverage = computeCostCoverage(
+    localBreakdown ?? (visible === null ? [] : visible.result.breakdown),
+  )
   const filterOptions = selectFilterOptions(state)
   const pending = rangeProblem === null && selectPending(state, currentKey)
   const loadError = rangeProblem === null ? selectLoadError(state, currentKey) : null
@@ -326,14 +418,16 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                 onChange={handleFilterChange}
                 drilldownDate={drilldownReturn?.date ?? null}
                 onClearDrilldown={handleClearDrilldown}
+                brushActive={brushSelection !== null}
+                onClearBrush={clearBrush}
                 t={t}
               />
               {visible === null
                 ? null
                 : (
                     <SummaryPills
-                      summary={visible.result.summary}
-                      costCoverage={costCoverage}
+                      summary={localSummary ?? visible.result.summary}
+                      costCoverage={summaryCostCoverage}
                       t={t}
                     />
                   )}
@@ -396,10 +490,12 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       groupBy={groupBy}
                       costCoverage={costCoverage}
                       onDayDoubleClick={handleDayDoubleClick}
+                      brushSelection={brushSelection}
+                      onBrushChange={handleBrushChange}
                       t={t}
                     />
                     <BreakdownTable
-                      rows={visible.result.breakdown}
+                      rows={localBreakdown ?? visible.result.breakdown}
                       t={t}
                       metric={metric}
                       groupBy={groupBy}

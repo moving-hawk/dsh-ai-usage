@@ -6,9 +6,21 @@
  * bar is kept. The whole slot is a pointer/touch target and a keyboard-focusable
  * element that shows the detail tooltip.
  */
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import type { UsageBreakdownRow, UsageGranularity, UsageSeriesPoint } from '../../shared/types.ts'
 import type { BreakdownGroupBy } from '../breakdown-group.ts'
+import {
+  BRUSH_DRAG_THRESHOLD,
+  brushSlotIndexAt,
+  buildBrushSelection,
+  type ChartBrushSelection,
+} from '../chart-brush.ts'
 import {
   buildChartLegendStats,
   legendBubbleSegments,
@@ -31,6 +43,8 @@ import { formatCoverageCost, type CostCoverage } from '../cost-coverage.ts'
 import { formatDateTimeLocal, formatTokens } from '../format.ts'
 import type { Translate } from '../locales.ts'
 import { HintBubble } from './HintBubble.tsx'
+
+export type { ChartBrushSelection } from '../chart-brush.ts'
 
 const METRICS: readonly ChartMetric[] = ['tokens', 'cost']
 const CHART_HEIGHT = 260
@@ -57,6 +71,10 @@ export interface UsageBarChartProps {
   costCoverage: CostCoverage
   /** Called when a daily bucket is double-clicked to drill into its 24 hours. */
   onDayDoubleClick?: (bucketStartMs: number) => void
+  /** Active local interval selection, already committed by the page. */
+  brushSelection?: ChartBrushSelection | null
+  /** Called with the committed drag selection, or `null` when a click clears it. */
+  onBrushChange?: (selection: ChartBrushSelection | null) => void
   t: Translate
 }
 
@@ -154,17 +172,21 @@ export function UsageBarChart({
   breakdown,
   costCoverage,
   onDayDoubleClick,
+  brushSelection = null,
+  onBrushChange,
   t,
 }: UsageBarChartProps) {
   const [width, setWidth] = useState(DEFAULT_CHART_WIDTH)
   const [actualWidth, setActualWidth] = useState(DEFAULT_CHART_WIDTH)
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
+  const [previewBrush, setPreviewBrush] = useState<ChartBrushSelection | null>(null)
   const [legendHoverKey, setLegendHoverKey] = useState<string | null>(null)
   const [legendFocusKey, setLegendFocusKey] = useState<string | null>(null)
   const [rovingIndex, setRovingIndex] = useState(0)
   const frameRef = useRef<HTMLDivElement>(null)
   const slotRefs = useRef<Array<SVGRectElement | null>>([])
+  const brushDragCleanupRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     const node = frameRef.current
@@ -189,10 +211,15 @@ export function UsageBarChart({
   useEffect(() => {
     setHoverIndex(null)
     setFocusIndex(null)
+    setPreviewBrush(null)
     setLegendHoverKey(null)
     setLegendFocusKey(null)
     setRovingIndex(0)
   }, [series, metric, groupBy])
+
+  useEffect(() => () => {
+    brushDragCleanupRef.current?.()
+  }, [])
 
   const values = series.map(point => metric === 'tokens' ? point.totalTokens : point.costUsd)
   const hasData = chartHasData(metric, series.length, costCoverage)
@@ -235,7 +262,10 @@ export function UsageBarChart({
   const xTicks = buildXTicks(series.length, plotWidth)
   const activeIndex = hoverIndex ?? focusIndex
   const activePoint = activeIndex !== null ? series[activeIndex] : undefined
-  const showTooltip = activeLegendKey === null && activePoint !== undefined && !isZeroUsage(activePoint)
+  const showTooltip = activeLegendKey === null
+    && activePoint !== undefined
+    && !isZeroUsage(activePoint)
+    && previewBrush === null
   const dayDrillDown = granularity === 'day' ? onDayDoubleClick : undefined
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
@@ -286,6 +316,15 @@ export function UsageBarChart({
   const tooltipSecondary = metric === 'tokens' ? activeCost : activeTokens
   const lastIndex = Math.max(0, series.length - 1)
   const effectiveRovingIndex = Math.min(rovingIndex, lastIndex)
+  const activeBrush = previewBrush ?? brushSelection
+  const brushSpan = activeBrush === null || series.length === 0
+    ? null
+    : {
+        start: Math.max(0, Math.min(lastIndex, Math.min(activeBrush.startIndex, activeBrush.endIndex))),
+        end: Math.max(0, Math.min(lastIndex, Math.max(activeBrush.startIndex, activeBrush.endIndex))),
+      }
+  const brushLeft = brushSpan === null ? 0 : PADDING.left + brushSpan.start * slotWidth
+  const brushRight = brushSpan === null ? 0 : PADDING.left + (brushSpan.end + 1) * slotWidth
   const emptyMessage = metric === 'tokens'
     ? t('chart.empty')
     : costCoverage === 'none'
@@ -333,6 +372,88 @@ export function UsageBarChart({
     }
     event.preventDefault()
     focusSlot(next)
+  }
+
+  const handleSlotPointerDown = (
+    event: ReactPointerEvent<SVGRectElement> | undefined,
+    index: number,
+  ): void => {
+    activate(index)
+    if (event === undefined) return
+    if (event.button !== 0) return
+    if (onBrushChange === undefined || typeof window === 'undefined' || series.length === 0) return
+    brushDragCleanupRef.current?.()
+
+    const node = event.currentTarget as SVGRectElement | null | undefined
+    const owner = node?.ownerSVGElement ?? null
+    const rect = typeof owner?.getBoundingClientRect === 'function'
+      ? owner.getBoundingClientRect()
+      : null
+    const renderedWidth = rect !== null && rect.width > 0 ? rect.width : width
+    const viewBoxPerCssPixel = renderedWidth > 0 ? width / renderedWidth : 1
+    const svgLeft = rect?.left ?? 0
+    const startClientX = typeof event.clientX === 'number' ? event.clientX : 0
+    const anchorIndex = index
+    let moved = false
+
+    const computeSelection = (clientX: number): ChartBrushSelection | null => {
+      const viewBoxX = (clientX - svgLeft) * viewBoxPerCssPixel
+      const targetIndex = brushSlotIndexAt(viewBoxX, PADDING.left, slotWidth, series.length)
+      return buildBrushSelection(series, anchorIndex, targetIndex, granularity)
+    }
+
+    const handleMove = (moveEvent: PointerEvent): void => {
+      const clientX = typeof moveEvent.clientX === 'number' ? moveEvent.clientX : startClientX
+      if (!moved) {
+        if (Math.abs(clientX - startClientX) <= BRUSH_DRAG_THRESHOLD) return
+        moved = true
+        // Hide the hover tooltip and keyboard focus highlight while brushing.
+        setHoverIndex(null)
+        setFocusIndex(null)
+        if (typeof moveEvent.preventDefault === 'function') moveEvent.preventDefault()
+      }
+      const selection = computeSelection(clientX)
+      if (selection === null) return
+      setPreviewBrush(previous => previous !== null
+        && previous.startIndex === selection.startIndex
+        && previous.endIndex === selection.endIndex
+        && previous.startMs === selection.startMs
+        && previous.endMs === selection.endMs
+        ? previous
+        : selection)
+    }
+
+    const detach = (): void => {
+      window.removeEventListener('pointermove', handleMove)
+      window.removeEventListener('pointerup', handleUp)
+      window.removeEventListener('pointercancel', handleCancel)
+      if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null
+    }
+
+    const finish = (upEvent: PointerEvent | null, cancelled: boolean): void => {
+      detach()
+      setPreviewBrush(null)
+      if (cancelled) return
+      if (moved && upEvent !== null) {
+        const selection = computeSelection(upEvent.clientX)
+        if (selection !== null) onBrushChange(selection)
+        return
+      }
+      // A plain click (below the drag threshold) clears an existing brush.
+      if (!moved && brushSelection !== null) onBrushChange(null)
+    }
+
+    const handleUp = (upEvent: PointerEvent): void => {
+      finish(upEvent, false)
+    }
+    const handleCancel = (): void => {
+      finish(null, true)
+    }
+
+    window.addEventListener('pointermove', handleMove)
+    window.addEventListener('pointerup', handleUp)
+    window.addEventListener('pointercancel', handleCancel)
+    brushDragCleanupRef.current = detach
   }
 
   const renderGroupRow = (group: ChartSourceGroup) => renderSourceRow({
@@ -522,11 +643,24 @@ export function UsageBarChart({
                         y1={baseY}
                         y2={baseY}
                       />
+                      {brushSpan === null
+                        ? null
+                        : (
+                            <rect
+                              className="dsh-ai-usage-brushOverlay"
+                              x={brushLeft}
+                              y={PADDING.top}
+                              width={Math.max(0, brushRight - brushLeft)}
+                              height={plotHeight}
+                            />
+                          )}
                       {series.map((point, index) => {
                         const value = values[index] ?? 0
                         const height = barHeight(value)
                         if (height <= 0) return null
                         const active = activeIndex === index
+                        const dimmed = brushSpan !== null
+                          && (index < brushSpan.start || index > brushSpan.end)
                         const bucket = sourcePlan.buckets[index]
                         const groups = bucket?.hasSources === true
                           ? bucket.groups.filter(group => group.value > 0)
@@ -538,7 +672,7 @@ export function UsageBarChart({
                           return (
                             <rect
                               key={point.bucketMs}
-                              className={`dsh-ai-usage-bar${active ? ' dsh-ai-usage-barActive' : ''}`}
+                              className={`dsh-ai-usage-bar${active ? ' dsh-ai-usage-barActive' : ''}${dimmed ? ' dsh-ai-usage-barSlotDimmed' : ''}`}
                               x={barX(index)}
                               y={baseY - height}
                               width={barWidth}
@@ -561,7 +695,7 @@ export function UsageBarChart({
                           return (
                             <rect
                               key={`${point.bucketMs}-${group.key}`}
-                              className={`dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? ' dsh-ai-usage-barActive' : ''}${legendClass}`}
+                              className={`dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? ' dsh-ai-usage-barActive' : ''}${legendClass}${dimmed ? ' dsh-ai-usage-barSlotDimmed' : ''}`}
                               x={barX(index)}
                               y={topY}
                               width={barWidth}
@@ -571,6 +705,26 @@ export function UsageBarChart({
                           )
                         })
                       })}
+                      {brushSpan === null
+                        ? null
+                        : (
+                            <>
+                              <line
+                                className="dsh-ai-usage-brushLine"
+                                x1={brushLeft}
+                                x2={brushLeft}
+                                y1={PADDING.top}
+                                y2={baseY}
+                              />
+                              <line
+                                className="dsh-ai-usage-brushLine"
+                                x1={brushRight}
+                                x2={brushRight}
+                                y1={PADDING.top}
+                                y2={baseY}
+                              />
+                            </>
+                          )}
                     </g>
                     {series.map((point, index) => {
                       const active = activeIndex === index
@@ -591,7 +745,7 @@ export function UsageBarChart({
                           onKeyDown={(event) => { handleSlotKeyDown(event, index) }}
                           onPointerEnter={() => { activate(index) }}
                           onPointerMove={() => { activate(index) }}
-                          onPointerDown={() => { activate(index) }}
+                          onPointerDown={(event) => { handleSlotPointerDown(event, index) }}
                           onPointerLeave={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onPointerCancel={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onDoubleClick={dayDrillDown === undefined

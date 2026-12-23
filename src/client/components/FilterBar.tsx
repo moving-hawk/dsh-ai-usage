@@ -32,6 +32,10 @@ export interface FilterBarProps {
   drilldownDate?: string | null
   /** Clears the active drill-down and restores the previous view. */
   onClearDrilldown?: () => void
+  /** Whether a chart brush selection is currently applied. */
+  brushActive?: boolean
+  /** Clears only the chart brush selection (leaving any drill-down intact). */
+  onClearBrush?: () => void
 }
 
 const RANGES: readonly QuickRange[] = ['24h', '7d', '30d', 'all', 'custom']
@@ -57,6 +61,8 @@ export function FilterBar({
   t,
   drilldownDate,
   onClearDrilldown,
+  brushActive = false,
+  onClearBrush,
 }: FilterBarProps) {
   // One menu may be open at a time; the open id lives here so each SelectMenu
   // stays a stateless controlled trigger.
@@ -113,14 +119,29 @@ export function FilterBar({
     setOpenMenu(current => (nextOpen ? menuId : current === menuId ? null : current))
   }
   const drilldownActive = drilldownDate != null && onClearDrilldown !== undefined
+  const brushCapsuleActive = brushActive && onClearBrush !== undefined
+  const capsuleActive = drilldownActive || brushCapsuleActive
+  const rangeLabel = t(`filter.range.${value.range}`)
+  const capsuleLabel = drilldownActive ? (drilldownDate ?? '') : rangeLabel
+  const rangeDisplay = brushCapsuleActive
+    ? `<${capsuleLabel}`
+    : drilldownActive
+      ? (drilldownDate ?? undefined)
+      : undefined
+  const capsuleClearLabel = brushCapsuleActive ? t('filter.brushClear') : t('filter.drilldownBack')
+  const clearCapsule = (event: { stopPropagation: () => void }): void => {
+    event.stopPropagation()
+    if (brushCapsuleActive) onClearBrush?.()
+    else onClearDrilldown?.()
+  }
   const rangeMenu = (
     <SelectMenu
       id={MENU_RANGE}
       ariaLabel={t('filter.rangeLabel')}
       value={value.range}
       options={rangeChoices}
-      displayValue={drilldownActive ? drilldownDate : undefined}
-      hideCaret={drilldownActive}
+      displayValue={rangeDisplay}
+      hideCaret={capsuleActive}
       onChange={(next) => { selectRange(next as QuickRange) }}
       open={openMenu === MENU_RANGE}
       onOpenChange={openOnly(MENU_RANGE)}
@@ -130,19 +151,16 @@ export function FilterBar({
   return (
     <>
       <div className="dsh-ai-usage-filters">
-        {drilldownActive
+        {capsuleActive
           ? (
               <span className="dsh-ai-usage-drilldownRange">
                 {rangeMenu}
                 <button
                   type="button"
                   className="dsh-ai-usage-drilldownClear"
-                  aria-label={t('filter.drilldownBack')}
-                  title={t('filter.drilldownBack')}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onClearDrilldown()
-                  }}
+                  aria-label={capsuleClearLabel}
+                  title={capsuleClearLabel}
+                  onClick={clearCapsule}
                 >
                   <span aria-hidden="true">×</span>
                 </button>

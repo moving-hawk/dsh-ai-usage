@@ -13,6 +13,7 @@ import type {
   UsageGranularity,
   UsagePricingMeta,
   UsageQueryInput,
+  UsageQueryParams,
   UsageQueryResult,
 } from '../shared/types.ts'
 import { WORKDIR_FILTER_UNCATEGORIZED } from '../shared/workdir.ts'
@@ -80,6 +81,32 @@ export function buildUsageQueryParams(
   return {
     startMs: range.startMs,
     endMs: range.endMs,
+    granularity: filter.granularity,
+    tzOffsetMinutes,
+    ...(filter.provider === '' ? {} : { provider: filter.provider }),
+    ...(filter.model === '' ? {} : { model: filter.model }),
+    ...(workdir === undefined ? {} : { workdir }),
+  }
+}
+
+/**
+ * Build the Host RPC parameters for a chart brush selection. The brush only
+ * narrows the time bounds; granularity, timezone, and the active provider /
+ * model / workdir filters stay identical to the outer query.
+ * @param filter - current filter state providing granularity and filters.
+ * @param selection - inclusive brush bounds in epoch milliseconds.
+ * @param tzOffsetMinutes - client timezone offset east of UTC in minutes.
+ * @returns `usage.query` params for the selected local interval.
+ */
+export function buildBrushQueryParams(
+  filter: Pick<UsageFilterInput, 'granularity' | 'provider' | 'model' | 'workdir'>,
+  selection: { startMs: number; endMs: number },
+  tzOffsetMinutes: number,
+): UsageQueryParams {
+  const workdir = workdirParamOf(filter.workdir)
+  return {
+    startMs: selection.startMs,
+    endMs: selection.endMs,
     granularity: filter.granularity,
     tzOffsetMinutes,
     ...(filter.provider === '' ? {} : { provider: filter.provider }),

@@ -22,6 +22,7 @@
   "filter": {
     "rangeLabel": "Time range",
     "drilldownBack": "Back to previous view (Esc / Backspace)",
+    "brushClear": "Clear brush selection (Esc / Backspace)",
     "range": {
       "24h": "24h",
       "7d": "7d",
