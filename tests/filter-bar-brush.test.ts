@@ -98,6 +98,13 @@ function clearButtonOf(tree: unknown): JsxElement | undefined {
   })[0]
 }
 
+function byClass(node: unknown, className: string): JsxElement[] {
+  return findAllElements(node, (element) => {
+    const value = element.props.className
+    return typeof value === 'string' && value.split(/\s+/).includes(className)
+  })
+}
+
 test('an active brush turns the range control into a prefixed capsule for every range preset', () => {
   const cases: Array<[string, string]> = [
     ['24h', '<24h'],
@@ -124,7 +131,12 @@ test('an active brush turns the range control into a prefixed capsule for every 
     assert.ok(clear)
     assert.equal(collectText(clear!), '×')
     assert.equal(clear!.props['aria-label'], 'Clear brush selection (Esc / Backspace)')
-    assert.equal(clear!.props.title, 'Clear brush selection (Esc / Backspace)')
+    assert.equal(clear!.props.title, undefined, 'the clear button no longer uses a native title')
+    const tooltip = findAllElements(tree, element => element.props.role === 'tooltip')[0]
+    assert.ok(tooltip, 'the clear button is wrapped in a HintBubble')
+    assert.equal(collectText(tooltip!), 'Clear brush selection (Esc / Backspace)')
+    assert.equal(clear!.props['aria-describedby'], tooltip!.props.id)
+    assert.ok(byClass(tree, 'dsh-ai-usage-capsuleClearHint').length === 1)
     let stopped = 0
     clear!.props.onClick({ stopPropagation: () => { stopped += 1 } })
     assert.equal(stopped, 1)

@@ -106,6 +106,13 @@ function clearButtonOf(tree: unknown): JsxElement | undefined {
   })[0]
 }
 
+function byClass(node: unknown, className: string): JsxElement[] {
+  return findAllElements(node, (element) => {
+    const value = element.props.className
+    return typeof value === 'string' && value.split(/\s+/).includes(className)
+  })
+}
+
 test('filters use five custom dropdowns with all-history and custom options', () => {
   const { render } = setup(baseValue())
   const tree = render()
@@ -281,8 +288,14 @@ test('drilldown capsule shows the date with a clear button that does not open th
   assert.equal(clear!.type, 'button')
   assert.equal(collectText(clear!), '×')
   assert.equal(clear!.props['aria-label'], 'Back to previous view (Esc / Backspace)')
-  assert.equal(clear!.props.title, 'Back to previous view (Esc / Backspace)')
+  assert.equal(clear!.props.title, undefined, 'the clear button no longer uses a native title')
   assert.equal(clear!.props.disabled, undefined, 'the clear button stays keyboard focusable')
+  const tooltip = findAllElements(tree, element => element.props.role === 'tooltip')[0]
+  assert.ok(tooltip, 'the clear button is wrapped in a HintBubble')
+  assert.equal(collectText(tooltip!), 'Back to previous view (Esc / Backspace)')
+  assert.equal(clear!.props['aria-describedby'], tooltip!.props.id)
+  assert.ok(byClass(tree, 'dsh-ai-usage-capsuleClearHint').length === 1)
+  assert.ok(byClass(tree, 'dsh-ai-usage-capsuleClearBubble').length === 1)
 
   // No button may be nested inside another button.
   for (const button of findAllElements(tree, element => element.type === 'button')) {

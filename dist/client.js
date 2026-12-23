@@ -1506,7 +1506,10 @@ function colHeader({ short, full, numeric = false, sort }) {
 				event?.stopPropagation?.();
 				sort.onToggle();
 			},
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: short }), indicator === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-sortLabel",
+				children: short
+			}), indicator === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "dsh-ai-usage-sortIndicator",
 				"aria-hidden": "true",
 				children: indicator
@@ -2084,6 +2087,7 @@ const MENU_MODEL = "dsh-ai-usage-filter-model";
 const MENU_WORKDIR = "dsh-ai-usage-filter-workdir";
 const MENU_START_DATE = "dsh-ai-usage-filter-start-date";
 const MENU_END_DATE = "dsh-ai-usage-filter-end-date";
+const CAPSULE_CLEAR_HINT_ID = "dsh-ai-usage-capsule-clear-hint";
 /**
 * Render the filter dropdowns for the usage query.
 * @param props - current value, available options, change callback, translator.
@@ -2170,15 +2174,22 @@ function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldow
 		children: [
 			capsuleActive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 				className: "dsh-ai-usage-drilldownRange",
-				children: [rangeMenu, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: "dsh-ai-usage-drilldownClear",
-					"aria-label": capsuleClearLabel,
-					title: capsuleClearLabel,
-					onClick: clearCapsule,
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						"aria-hidden": "true",
-						children: "×"
+				children: [rangeMenu, HintBubble({
+					id: CAPSULE_CLEAR_HINT_ID,
+					label: capsuleClearLabel,
+					placement: "bottom",
+					className: "dsh-ai-usage-capsuleClearHint",
+					bubbleClassName: "dsh-ai-usage-capsuleClearBubble",
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: "dsh-ai-usage-drilldownClear",
+						"aria-label": capsuleClearLabel,
+						"aria-describedby": CAPSULE_CLEAR_HINT_ID,
+						onClick: clearCapsule,
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							"aria-hidden": "true",
+							children: "×"
+						})
 					})
 				})]
 			}) : rangeMenu,
@@ -2293,6 +2304,39 @@ function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldow
 const PRICING_CATALOG_DEBOUNCE_MS = 200;
 /** Maximum number of catalog rows fetched for one query. */
 const PRICING_CATALOG_LIMIT = 100;
+function nextPricingSort(current, column) {
+	if (current === null || current.column !== column) return {
+		column,
+		direction: "desc"
+	};
+	if (current.direction === "desc") return {
+		column,
+		direction: "asc"
+	};
+	return null;
+}
+function priceValueOf(item, column) {
+	const value = item[column];
+	return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function sortCatalogItems(items, sort) {
+	if (sort === null) return [...items];
+	return items.map((item, index) => ({
+		item,
+		index
+	})).sort((left, right) => {
+		const leftValue = priceValueOf(left.item, sort.column);
+		const rightValue = priceValueOf(right.item, sort.column);
+		if (leftValue === null || rightValue === null) {
+			if (leftValue === rightValue) return 0;
+			return leftValue === null ? 1 : -1;
+		}
+		if (leftValue !== rightValue) return sort.direction === "desc" ? rightValue - leftValue : leftValue - rightValue;
+		if (left.item.model !== right.item.model) return left.item.model < right.item.model ? -1 : 1;
+		if (left.item.provider !== right.item.provider) return left.item.provider < right.item.provider ? -1 : 1;
+		return left.index - right.index;
+	}).map((entry) => entry.item);
+}
 /**
 * Format a catalog unit price (USD per 1M tokens), preserving an explicit zero
 * price while rendering a missing quote as an em dash.
@@ -2325,20 +2369,55 @@ function SearchIcon() {
 		})
 	});
 }
-function priceHeader(label) {
+function priceHeader(label, column, sort, onToggle) {
+	const active = sort !== null && sort.column === column ? sort : null;
+	const ariaSort = active === null ? "none" : active.direction === "asc" ? "ascending" : "descending";
+	const indicator = active === null ? null : active.direction === "asc" ? "↑" : "↓";
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
 		scope: "col",
 		className: "dsh-ai-usage-num",
-		children: label
+		"aria-sort": ariaSort,
+		onClick: () => {
+			onToggle(column);
+		},
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			type: "button",
+			className: "dsh-ai-usage-sortButton",
+			onClick: (event) => {
+				event?.stopPropagation?.();
+				onToggle(column);
+			},
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-sortLabel",
+				children: label
+			}), indicator === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-sortIndicator",
+				"aria-hidden": "true",
+				children: indicator
+			})]
+		})
 	});
 }
 function catalogSourceLink() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
 		className: "dsh-ai-usage-pricingSourceLink",
 		href: "https://models.dev",
 		target: "_blank",
 		rel: "noopener noreferrer",
-		children: "(models.dev)"
+		children: ["(models.dev)", /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+			className: "dsh-ai-usage-pricingSourceIcon",
+			width: "11",
+			height: "11",
+			viewBox: "0 0 12 12",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: "1.4",
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true",
+			focusable: "false",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3.5 8.5 8.5 3.5" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4.5 3.5h4v4" })]
+		})]
 	});
 }
 function priceCell(value) {
@@ -2365,6 +2444,7 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 	const [debouncedQuery, setDebouncedQuery] = (0, react.useState)("");
 	const [result, setResult] = (0, react.useState)(null);
 	const [loading, setLoading] = (0, react.useState)(true);
+	const [sort, setSort] = (0, react.useState)(null);
 	const requestSeq = (0, react.useRef)(0);
 	(0, react.useEffect)(() => {
 		const timer = setTimeout(() => {
@@ -2399,7 +2479,10 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 		debouncedQuery,
 		refreshTick
 	]);
-	const items = result?.items ?? [];
+	const items = sortCatalogItems(result?.items ?? [], sort);
+	const toggleSort = (column) => {
+		setSort((current) => nextPricingSort(current, column));
+	};
 	const hasQuery = debouncedQuery !== "";
 	const refreshing = loading && result !== null;
 	const emptyMessage = result === null ? loading ? t("pricing.loading") : t("pricing.empty") : hasQuery ? t("pricing.noMatch") : t("pricing.empty");
@@ -2425,10 +2508,10 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 							catalogSourceLink()
 						]
 					}),
-					priceHeader(t("pricing.input")),
-					priceHeader(t("pricing.output")),
-					priceHeader(t("pricing.cacheRead")),
-					priceHeader(t("pricing.cacheWrite"))
+					priceHeader(t("pricing.input"), "input", sort, toggleSort),
+					priceHeader(t("pricing.output"), "output", sort, toggleSort),
+					priceHeader(t("pricing.cacheRead"), "cacheRead", sort, toggleSort),
+					priceHeader(t("pricing.cacheWrite"), "cacheWrite", sort, toggleSort)
 				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: items.map((item) => {
 					const displayModel = modelDisplayName(item.model);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
@@ -5850,6 +5933,24 @@ const USAGE_PAGE_CSS = `
   outline-offset: 1px;
 }
 
+.dsh-ai-usage-capsuleClearHint {
+  align-self: stretch;
+  height: 100%;
+}
+
+.dsh-ai-usage-capsuleClearHint > .dsh-ai-usage-hintBubble {
+  z-index: 70;
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  transform: none;
+}
+
 .dsh-ai-usage-selectMenu {
   position: absolute;
   top: calc(100% + 4px);
@@ -6354,9 +6455,8 @@ const USAGE_PAGE_CSS = `
   height: auto;
   max-height: 360px;
   min-height: 0;
-  /* Keep the card surface rounded while letting dropdown menus and hint
-     bubbles escape upward; the inner regions paint their own matching radii. */
-  overflow: visible;
+  /* Strictly clip the table scrollbars and sticky header inside the rounded card. */
+  overflow: hidden;
 }
 
 .dsh-ai-usage-panelHead {
@@ -6658,6 +6758,7 @@ const USAGE_PAGE_CSS = `
   min-height: 0;
   overflow-x: auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-top-left-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   border-top-right-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   scrollbar-width: thin;
@@ -6671,6 +6772,7 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-tableWrap::-webkit-scrollbar-track {
   background: transparent;
+  margin: 8px 0;
 }
 
 .dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb {
@@ -6729,22 +6831,37 @@ const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-pricingSourceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   color: var(--dsw-alias-label-tertiary);
   font-weight: 400;
-  text-decoration: none;
-  transition: color 120ms ease;
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color 120ms ease, text-decoration-color 120ms ease;
+}
+
+.dsh-ai-usage-pricingSourceIcon {
+  flex: none;
+  width: 11px;
+  height: 11px;
 }
 
 @media (hover: hover) {
   .dsh-ai-usage-pricingSourceLink:hover {
-    color: var(--dsw-alias-label-secondary);
-    text-decoration: underline;
+    color: var(--dsw-alias-label-primary);
+    text-decoration-style: solid;
+    text-decoration-color: currentColor;
   }
 }
 
 .dsh-ai-usage-pricingSourceLink:focus-visible {
-  color: var(--dsw-alias-label-secondary);
-  text-decoration: underline;
+  color: var(--dsw-alias-label-primary);
+  text-decoration-style: solid;
+  text-decoration-color: currentColor;
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
   border-radius: var(--dsw-radius-sm);
@@ -6760,6 +6877,27 @@ const USAGE_PAGE_CSS = `
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.dsh-ai-usage-sortLabel {
+  padding-bottom: 1px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--dsw-text-muted, var(--dsw-alias-label-tertiary)) 42%, transparent);
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-sortButton:hover .dsh-ai-usage-sortLabel,
+  .dsh-ai-usage-table thead th:hover .dsh-ai-usage-sortLabel {
+    color: var(--dsw-text, var(--dsw-alias-label-primary));
+    border-bottom-style: solid;
+    border-bottom-color: color-mix(in srgb, var(--dsw-text-muted, var(--dsw-alias-label-tertiary)) 72%, transparent);
+  }
+}
+
+.dsh-ai-usage-sortButton:focus-visible .dsh-ai-usage-sortLabel {
+  color: var(--dsw-text, var(--dsw-alias-label-primary));
+  border-bottom-style: solid;
+  border-bottom-color: var(--dsw-text-muted, var(--dsw-alias-label-secondary));
 }
 
 .dsh-ai-usage-sortButton:focus-visible {

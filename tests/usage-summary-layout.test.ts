@@ -342,6 +342,10 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hintBubble\s*\{[^}]*box-shadow:\s*none/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-refreshHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*top:\s*calc\(100% \+ 6px\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-refreshHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*right:\s*0/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-capsuleClearHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*z-index:\s*70/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-capsuleClearHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*left:\s*0/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-capsuleClearHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*max-width:\s*min\(320px,\s*calc\(100vw - 24px\)\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-capsuleClearHint\s*>\s*\.dsh-ai-usage-hintBubble\s*\{[^}]*font-size:\s*11px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-refreshButton\s*\{[^}]*height:\s*32px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-refreshButton\s*\{[^}]*padding:\s*0 12px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-refreshButton\s*\{[^}]*font-size:\s*13px/)
@@ -444,7 +448,8 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*height:\s*auto/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*max-height:\s*360px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*min-height:\s*0/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*overflow:\s*visible/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*overflow:\s*hidden/)
+  assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tablePanel'), /overflow:\s*visible/)
   assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tablePanel'), /height:\s*380px/)
   // The chart card is tightened to fit its actual content instead of leaving a large void.
   assert.match(ruleBlock('.dsh-ai-usage-barChartPanel'), /(?:^|[^-])height:\s*330px/)
@@ -460,6 +465,7 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*min-height:\s*0;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-x:\s*auto;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-y:\s*auto;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overscroll-behavior:\s*contain/)
   assert.match(
     USAGE_PAGE_CSS,
     /\.dsh-ai-usage-tableWrap\s*\{[^}]*border-top-left-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,
@@ -470,6 +476,7 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   )
   assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tableWrap'), /max-height:/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*scrollbar-width:\s*thin;/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-track\s*\{[^}]*margin:\s*8px 0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*color-mix\(/)
 

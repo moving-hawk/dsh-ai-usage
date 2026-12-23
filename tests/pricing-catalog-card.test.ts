@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { listPricing } from '../src/client/rpc.ts'
+import { USAGE_PAGE_CSS } from '../src/client/styles.ts'
 import {
   collectText,
   createHooks,
@@ -168,6 +169,12 @@ test('renders the pricing catalog table with model/provider rows, price columns,
   assert.equal(sourceLink.props.rel, 'noopener noreferrer')
   assert.equal(collectText(sourceLink), '(models.dev)')
   assert.equal(byClass(sourceLink, 'dsh-ai-usage-pricingSourceLink').length, 1)
+  const sourceIcon = byClass(sourceLink, 'dsh-ai-usage-pricingSourceIcon')[0]
+  assert.ok(sourceIcon, 'the models.dev link carries an external-link arrow icon')
+  assert.equal(sourceIcon!.type, 'svg')
+  assert.equal(sourceIcon!.props.width, '11')
+  assert.equal(sourceIcon!.props.height, '11')
+  assert.equal(sourceIcon!.props['aria-hidden'], 'true')
   assert.deepEqual(byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node)), [
     'gpt-4o',
     'deepseek-chat',
@@ -185,6 +192,71 @@ test('renders the pricing catalog table with model/provider rows, price columns,
   assert.deepEqual(cellTexts(rows[1]!), ['deepseek-chatdeepseek', '$0/M', '$0.15/M', '—', '$0/M'])
   assert.equal(searchInput(tree).props.placeholder, 'Search model or provider…')
   card.hooks.dispose()
+})
+
+test('price headers share the dashed sortable hint and click-cycle their sort order', async () => {
+  const card = setupCard()
+  let tree = card.render()
+  card.calls[0]!.resolve({ ok: true, value: result() })
+  await card.flush()
+  tree = card.render()
+
+  let headers = findAllElements(tree, element => element.type === 'th')
+  assert.equal(headers.length, 5)
+  assert.equal(byClass(headers[0]!, 'dsh-ai-usage-sortButton').length, 0,
+    'the model header stays a static label')
+  for (const header of headers.slice(1)) {
+    assert.equal(byClass(header, 'dsh-ai-usage-sortButton').length, 1)
+    assert.equal(byClass(header, 'dsh-ai-usage-sortLabel').length, 1,
+      'price headers use the same dashed-underline label as the breakdown table')
+  }
+  assert.equal(headers[1]!.props['aria-sort'], 'none')
+  assert.equal(collectText(headers[1]!), 'Input')
+
+  const modelNames = (current: unknown): string[] => (
+    byClass(current, 'dsh-ai-usage-modelName').map(node => collectText(node))
+  )
+  assert.deepEqual(modelNames(tree), ['gpt-4o', 'deepseek-chat'])
+
+  let inputButton = byClass(headers[1]!, 'dsh-ai-usage-sortButton')[0]!
+  inputButton.props.onClick({ stopPropagation: () => {} })
+  tree = card.render()
+  headers = findAllElements(tree, element => element.type === 'th')
+  assert.equal(headers[1]!.props['aria-sort'], 'descending')
+  assert.equal(collectText(headers[1]!), 'Input↓')
+  assert.equal(byClass(headers[1]!, 'dsh-ai-usage-sortIndicator').length, 1)
+  assert.deepEqual(modelNames(tree), ['gpt-4o', 'deepseek-chat'])
+
+  inputButton = byClass(headers[1]!, 'dsh-ai-usage-sortButton')[0]!
+  inputButton.props.onClick({ stopPropagation: () => {} })
+  tree = card.render()
+  headers = findAllElements(tree, element => element.type === 'th')
+  assert.equal(headers[1]!.props['aria-sort'], 'ascending')
+  assert.equal(collectText(headers[1]!), 'Input↑')
+  assert.deepEqual(modelNames(tree), ['deepseek-chat', 'gpt-4o'])
+
+  inputButton = byClass(headers[1]!, 'dsh-ai-usage-sortButton')[0]!
+  inputButton.props.onClick({ stopPropagation: () => {} })
+  tree = card.render()
+  headers = findAllElements(tree, element => element.type === 'th')
+  assert.equal(headers[1]!.props['aria-sort'], 'none')
+  assert.equal(collectText(headers[1]!), 'Input')
+  assert.deepEqual(modelNames(tree), ['gpt-4o', 'deepseek-chat'])
+  card.hooks.dispose()
+})
+
+test('pricing source link and sortable header hint styles stay theme-scoped', () => {
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pricingSourceLink\s*\{[^}]*text-decoration:\s*underline/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pricingSourceLink\s*\{[^}]*text-decoration-style:\s*dashed/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pricingSourceLink\s*\{[^}]*cursor:\s*pointer/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pricingSourceLink:hover\s*\{[^}]*color:\s*var\(--dsw-alias-label-primary\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pricingSourceLink:hover\s*\{[^}]*text-decoration-style:\s*solid/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pricingSourceIcon\s*\{[^}]*width:\s*11px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pricingSourceIcon\s*\{[^}]*height:\s*11px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-sortLabel\s*\{[^}]*border-bottom:\s*1px dashed color-mix\(in srgb,\s*var\(--dsw-text-muted,\s*var\(--dsw-alias-label-tertiary\)\) 42%,\s*transparent\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-sortLabel\s*\{[^}]*padding-bottom:\s*1px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-sortButton:hover \.dsh-ai-usage-sortLabel[^{]*\{[^}]*color:\s*var\(--dsw-text,\s*var\(--dsw-alias-label-primary\)\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-sortButton:hover \.dsh-ai-usage-sortLabel[^{]*\{[^}]*border-bottom-style:\s*solid/)
 })
 
 test('formats explicit zero prices differently from missing quotes', () => {

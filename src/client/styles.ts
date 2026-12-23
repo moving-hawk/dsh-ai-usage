@@ -432,6 +432,24 @@ export const USAGE_PAGE_CSS = `
   outline-offset: 1px;
 }
 
+.dsh-ai-usage-capsuleClearHint {
+  align-self: stretch;
+  height: 100%;
+}
+
+.dsh-ai-usage-capsuleClearHint > .dsh-ai-usage-hintBubble {
+  z-index: 70;
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  transform: none;
+}
+
 .dsh-ai-usage-selectMenu {
   position: absolute;
   top: calc(100% + 4px);
@@ -936,9 +954,8 @@ export const USAGE_PAGE_CSS = `
   height: auto;
   max-height: 360px;
   min-height: 0;
-  /* Keep the card surface rounded while letting dropdown menus and hint
-     bubbles escape upward; the inner regions paint their own matching radii. */
-  overflow: visible;
+  /* Strictly clip the table scrollbars and sticky header inside the rounded card. */
+  overflow: hidden;
 }
 
 .dsh-ai-usage-panelHead {
@@ -1240,6 +1257,7 @@ export const USAGE_PAGE_CSS = `
   min-height: 0;
   overflow-x: auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-top-left-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   border-top-right-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   scrollbar-width: thin;
@@ -1253,6 +1271,7 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-tableWrap::-webkit-scrollbar-track {
   background: transparent;
+  margin: 8px 0;
 }
 
 .dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb {
@@ -1311,22 +1330,37 @@ export const USAGE_PAGE_CSS = `
 }
 
 .dsh-ai-usage-pricingSourceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   color: var(--dsw-alias-label-tertiary);
   font-weight: 400;
-  text-decoration: none;
-  transition: color 120ms ease;
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color 120ms ease, text-decoration-color 120ms ease;
+}
+
+.dsh-ai-usage-pricingSourceIcon {
+  flex: none;
+  width: 11px;
+  height: 11px;
 }
 
 @media (hover: hover) {
   .dsh-ai-usage-pricingSourceLink:hover {
-    color: var(--dsw-alias-label-secondary);
-    text-decoration: underline;
+    color: var(--dsw-alias-label-primary);
+    text-decoration-style: solid;
+    text-decoration-color: currentColor;
   }
 }
 
 .dsh-ai-usage-pricingSourceLink:focus-visible {
-  color: var(--dsw-alias-label-secondary);
-  text-decoration: underline;
+  color: var(--dsw-alias-label-primary);
+  text-decoration-style: solid;
+  text-decoration-color: currentColor;
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
   border-radius: var(--dsw-radius-sm);
@@ -1342,6 +1376,27 @@ export const USAGE_PAGE_CSS = `
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.dsh-ai-usage-sortLabel {
+  padding-bottom: 1px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--dsw-text-muted, var(--dsw-alias-label-tertiary)) 42%, transparent);
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-sortButton:hover .dsh-ai-usage-sortLabel,
+  .dsh-ai-usage-table thead th:hover .dsh-ai-usage-sortLabel {
+    color: var(--dsw-text, var(--dsw-alias-label-primary));
+    border-bottom-style: solid;
+    border-bottom-color: color-mix(in srgb, var(--dsw-text-muted, var(--dsw-alias-label-tertiary)) 72%, transparent);
+  }
+}
+
+.dsh-ai-usage-sortButton:focus-visible .dsh-ai-usage-sortLabel {
+  color: var(--dsw-text, var(--dsw-alias-label-primary));
+  border-bottom-style: solid;
+  border-bottom-color: var(--dsw-text-muted, var(--dsw-alias-label-secondary));
 }
 
 .dsh-ai-usage-sortButton:focus-visible {

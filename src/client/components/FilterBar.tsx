@@ -9,6 +9,7 @@ import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts
 import type { Translate } from '../locales.ts'
 import { customRangeProblem, defaultGranularity, type QuickRange } from '../range.ts'
 import { DatePickerMenu } from './DatePickerMenu.tsx'
+import { HintBubble } from './HintBubble.tsx'
 import { SelectMenu } from './SelectMenu.tsx'
 import { buildWorkdirOptions } from '../workdir-options.ts'
 
@@ -48,6 +49,7 @@ const MENU_MODEL = 'dsh-ai-usage-filter-model'
 const MENU_WORKDIR = 'dsh-ai-usage-filter-workdir'
 const MENU_START_DATE = 'dsh-ai-usage-filter-start-date'
 const MENU_END_DATE = 'dsh-ai-usage-filter-end-date'
+const CAPSULE_CLEAR_HINT_ID = 'dsh-ai-usage-capsule-clear-hint'
 
 /**
  * Render the filter dropdowns for the usage query.
@@ -155,15 +157,24 @@ export function FilterBar({
           ? (
               <span className="dsh-ai-usage-drilldownRange">
                 {rangeMenu}
-                <button
-                  type="button"
-                  className="dsh-ai-usage-drilldownClear"
-                  aria-label={capsuleClearLabel}
-                  title={capsuleClearLabel}
-                  onClick={clearCapsule}
-                >
-                  <span aria-hidden="true">×</span>
-                </button>
+                {HintBubble({
+                  id: CAPSULE_CLEAR_HINT_ID,
+                  label: capsuleClearLabel,
+                  placement: 'bottom',
+                  className: 'dsh-ai-usage-capsuleClearHint',
+                  bubbleClassName: 'dsh-ai-usage-capsuleClearBubble',
+                  children: (
+                    <button
+                      type="button"
+                      className="dsh-ai-usage-drilldownClear"
+                      aria-label={capsuleClearLabel}
+                      aria-describedby={CAPSULE_CLEAR_HINT_ID}
+                      onClick={clearCapsule}
+                    >
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  ),
+                })}
               </span>
             )
           : rangeMenu}

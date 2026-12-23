@@ -24,6 +24,57 @@ export const PRICING_CATALOG_DEBOUNCE_MS = 200
 /** Maximum number of catalog rows fetched for one query. */
 export const PRICING_CATALOG_LIMIT = 100
 
+type PricingSortColumn = 'input' | 'output' | 'cacheRead' | 'cacheWrite'
+type PricingSortDirection = 'asc' | 'desc'
+
+interface PricingSortState {
+  column: PricingSortColumn
+  direction: PricingSortDirection
+}
+
+function nextPricingSort(
+  current: PricingSortState | null,
+  column: PricingSortColumn,
+): PricingSortState | null {
+  if (current === null || current.column !== column) return { column, direction: 'desc' }
+  if (current.direction === 'desc') return { column, direction: 'asc' }
+  return null
+}
+
+function priceValueOf(item: PricingCatalogItem, column: PricingSortColumn): number | null {
+  const value = item[column]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function sortCatalogItems(
+  items: readonly PricingCatalogItem[],
+  sort: PricingSortState | null,
+): PricingCatalogItem[] {
+  if (sort === null) return [...items]
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((left, right) => {
+      const leftValue = priceValueOf(left.item, sort.column)
+      const rightValue = priceValueOf(right.item, sort.column)
+      // Missing quotes stay at the bottom in both directions.
+      if (leftValue === null || rightValue === null) {
+        if (leftValue === rightValue) return 0
+        return leftValue === null ? 1 : -1
+      }
+      if (leftValue !== rightValue) {
+        return sort.direction === 'desc' ? rightValue - leftValue : leftValue - rightValue
+      }
+      if (left.item.model !== right.item.model) {
+        return left.item.model < right.item.model ? -1 : 1
+      }
+      if (left.item.provider !== right.item.provider) {
+        return left.item.provider < right.item.provider ? -1 : 1
+      }
+      return left.index - right.index
+    })
+    .map(entry => entry.item)
+}
+
 /**
  * Format a catalog unit price (USD per 1M tokens), preserving an explicit zero
  * price while rendering a missing quote as an em dash.
@@ -56,10 +107,39 @@ function SearchIcon() {
   )
 }
 
-function priceHeader(label: string) {
+function priceHeader(
+  label: string,
+  column: PricingSortColumn,
+  sort: PricingSortState | null,
+  onToggle: (column: PricingSortColumn) => void,
+) {
+  const active = sort !== null && sort.column === column ? sort : null
+  const ariaSort = active === null
+    ? 'none'
+    : active.direction === 'asc'
+      ? 'ascending'
+      : 'descending'
+  const indicator = active === null ? null : active.direction === 'asc' ? '↑' : '↓'
   return (
-    <th scope="col" className="dsh-ai-usage-num">
-      {label}
+    <th
+      scope="col"
+      className="dsh-ai-usage-num"
+      aria-sort={ariaSort}
+      onClick={() => { onToggle(column) }}
+    >
+      <button
+        type="button"
+        className="dsh-ai-usage-sortButton"
+        onClick={(event) => {
+          event?.stopPropagation?.()
+          onToggle(column)
+        }}
+      >
+        <span className="dsh-ai-usage-sortLabel">{label}</span>
+        {indicator === null
+          ? null
+          : <span className="dsh-ai-usage-sortIndicator" aria-hidden="true">{indicator}</span>}
+      </button>
     </th>
   )
 }
@@ -73,6 +153,22 @@ function catalogSourceLink() {
       rel="noopener noreferrer"
     >
       (models.dev)
+      <svg
+        className="dsh-ai-usage-pricingSourceIcon"
+        width="11"
+        height="11"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d="M3.5 8.5 8.5 3.5" />
+        <path d="M4.5 3.5h4v4" />
+      </svg>
     </a>
   )
 }
@@ -95,6 +191,7 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [result, setResult] = useState<PricingListResult | null>(null)
   const [loading, setLoading] = useState(true)
+  const [sort, setSort] = useState<PricingSortState | null>(null)
   const requestSeq = useRef(0)
 
   useEffect(() => {
@@ -127,7 +224,10 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
     return () => { controller.abort() }
   }, [connection, debouncedQuery, refreshTick])
 
-  const items: readonly PricingCatalogItem[] = result?.items ?? []
+  const items: readonly PricingCatalogItem[] = sortCatalogItems(result?.items ?? [], sort)
+  const toggleSort = (column: PricingSortColumn): void => {
+    setSort(current => nextPricingSort(current, column))
+  }
   const hasQuery = debouncedQuery !== ''
   const refreshing = loading && result !== null
   const emptyMessage = result === null
@@ -158,10 +258,10 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
                       {t('pricing.model')}{' '}
                       {catalogSourceLink()}
                     </th>
-                    {priceHeader(t('pricing.input'))}
-                    {priceHeader(t('pricing.output'))}
-                    {priceHeader(t('pricing.cacheRead'))}
-                    {priceHeader(t('pricing.cacheWrite'))}
+                    {priceHeader(t('pricing.input'), 'input', sort, toggleSort)}
+                    {priceHeader(t('pricing.output'), 'output', sort, toggleSort)}
+                    {priceHeader(t('pricing.cacheRead'), 'cacheRead', sort, toggleSort)}
+                    {priceHeader(t('pricing.cacheWrite'), 'cacheWrite', sort, toggleSort)}
                   </tr>
                 </thead>
                 <tbody>

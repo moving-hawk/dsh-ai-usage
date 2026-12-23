@@ -114,7 +114,7 @@ function colHeader({ short, full, numeric = false, sort }: ColHeaderProps) {
           sort.onToggle()
         }}
       >
-        <span>{short}</span>
+        <span className="dsh-ai-usage-sortLabel">{short}</span>
         {indicator === null
           ? null
           : (

@@ -196,12 +196,17 @@ test('clickable numeric headers cycle sort states with aria-sort, arrow indicato
     assert.equal(headers.length, 7)
     assert.equal(headers[0]!.props['aria-sort'], undefined, 'the name column is not sortable')
     assert.equal(byClass(headers[0]!, 'dsh-ai-usage-sortButton').length, 0)
+    assert.equal(byClass(headers[0]!, 'dsh-ai-usage-sortLabel').length, 0,
+      'the static name header keeps no sortable underline')
     assert.deepEqual(headers.slice(1).map(header => header.props['aria-sort']), [
       'none', 'none', 'none', 'none', 'none', 'none',
     ])
 
     const inputHeader = headers[2]!
     const inputButton = byClass(inputHeader, 'dsh-ai-usage-sortButton')[0]!
+    assert.equal(byClass(inputHeader, 'dsh-ai-usage-sortLabel').length, 1,
+      'sortable labels carry the dashed-underline hint class')
+    assert.equal(collectText(byClass(inputHeader, 'dsh-ai-usage-sortLabel')[0]!), 'Input')
     assert.equal(inputButton.type, 'button')
     assert.equal(typeof inputButton.props.onClick, 'function')
     let stopped = false
