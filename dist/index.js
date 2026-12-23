@@ -9,7 +9,7 @@ const RPC_METHODS = {
 	indexerStatus: "indexer.status"
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/util.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
 	return Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -544,7 +544,7 @@ function constantCatch(value) {
 	return fn;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/core.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/core.js
 var _a$1;
 const _zodDesc = {
 	value: void 0,
@@ -651,7 +651,7 @@ function config(newConfig) {
 	return globalConfig;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/errors.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/errors.js
 function _getMessage() {
 	const internals = this._zod;
 	internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -766,7 +766,7 @@ function formatError(error, mapper = (issue) => issue.message) {
 	return fieldErrors;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/parse.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
 	return {
 		callee: params?.callee ?? callee,
@@ -969,7 +969,7 @@ const _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 	return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/regexes.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/regexes.js
 /**
 * @deprecated CUID v1 is deprecated by its authors due to information leakage
 * (timestamps embedded in the id). Use {@link cuid2} instead.
@@ -1039,7 +1039,7 @@ const number$1 = /^-?\d+(?:\.\d+)?$/;
 const lowercase = /^[^A-Z]*$/;
 const uppercase = /^[^a-z]*$/;
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/checks.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/checks.js
 const $ZodCheck = /*@__PURE__*/ $constructor("$ZodCheck", (inst, def) => {
 	var _a;
 	inst._zod ?? (inst._zod = {});
@@ -1335,7 +1335,7 @@ const $ZodCheckOverwrite = /*@__PURE__*/ $constructor("$ZodCheckOverwrite", (ins
 	};
 });
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/doc.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/doc.js
 var Doc = class {
 	constructor(args = [], closed = {}) {
 		this.content = [];
@@ -1369,14 +1369,14 @@ var Doc = class {
 	}
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/versions.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/versions.js
 const version = {
 	major: 4,
 	minor: 6,
 	patch: 6
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/schemas.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/schemas.js
 const $ZodType = /*@__PURE__*/ $constructor("$ZodType", (inst, def) => {
 	var _a;
 	inst ?? (inst = {});
@@ -2602,7 +2602,7 @@ function handleRefineResult(result, payload, input, inst) {
 	}
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/memoizer.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
 	constructor() {
 		super(`Cannot parse a reference cycle that closes through a transform`);
@@ -2855,7 +2855,7 @@ function isBackEdge(ctx, value) {
 	return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/locales/en.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/locales/en.js
 const error = () => {
 	const Sizable = {
 		string: {
@@ -2963,7 +2963,7 @@ function en_default() {
 	return { localeError: error() };
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/registries.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/registries.js
 var _a;
 var $ZodRegistry = class {
 	constructor() {
@@ -3010,7 +3010,7 @@ function registry() {
 (_a = globalThis).__zod_globalRegistry ?? (_a.__zod_globalRegistry = registry());
 const globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/api.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
 	if (def.checks) def.checks = [...def.checks];
 	return def;
@@ -3512,7 +3512,7 @@ function _check(fn, params) {
 	return ch;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/to-json-schema.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
 	for (const source of sources) for (const key of Reflect.ownKeys(source)) if (Object.prototype.propertyIsEnumerable.call(source, key)) assignProp(target, key, source[key]);
 	return target;
@@ -3957,7 +3957,7 @@ const createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params)
 	return finalize(ctx, schema);
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/json-schema-processors.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/json-schema-processors.js
 const narrowMin = (agg, key, value) => {
 	if (agg[key] === void 0 || value > agg[key]) agg[key] = value;
 };
@@ -4276,7 +4276,7 @@ const optionalProcessor = (schema, ctx, _json, params) => {
 	seen.ref = def.innerType;
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/errors.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/errors.js
 const _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key, make) {
 	Object.defineProperty(proto, key, {
@@ -4326,7 +4326,7 @@ const initializer = (inst, issues) => {
 };
 const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, void 0, { Parent: Error });
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/parse.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/parse.js
 const parse = /* @__PURE__ */ _parse(ZodRealError);
 const parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 const safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -4340,7 +4340,7 @@ const safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 const safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 const safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/schemas.js
+// ../../../../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
 	if (!globalConfig.localeError) config(en_default());
 }
@@ -6316,6 +6316,23 @@ function normalizeModelId(raw) {
 	return model;
 }
 /**
+* Clean standard model name of a catalog entry, for aligning the same public
+* model across providers: the entry's `canonicalModelId` when supplied
+* (otherwise its `modelId`), reduced to the segment after the last `/`.
+* @param entry - matched catalog entry, or `undefined` when unmatched.
+* @returns clean model name, or `undefined` when none is available.
+*/
+function canonicalModelNameOf(entry) {
+	if (entry === void 0) return void 0;
+	const source = entry.canonicalModelId ?? entry.modelId;
+	if (typeof source !== "string") return void 0;
+	const trimmed = source.trim();
+	if (trimmed === "") return void 0;
+	const slash = trimmed.lastIndexOf("/");
+	const name = (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).trim();
+	return name === "" ? void 0 : name;
+}
+/**
 * Split a normalized model id into matching tokens, dropping pure date-like
 * numbers (`20250514`, `0324`, ...).
 */
@@ -7078,6 +7095,10 @@ function addCounts(target, source) {
 function matchKey(provider, model) {
 	return `${provider}\u0000${model}`;
 }
+/** Last-use timestamp of one bucket: `updatedAt`, falling back to the hour start. */
+function bucketUsedAt(bucket) {
+	return typeof bucket.updatedAt === "number" && Number.isFinite(bucket.updatedAt) ? bucket.updatedAt : bucket.hourEpochMs;
+}
 function matchedOf(entry) {
 	if (entry === void 0) return {};
 	return {
@@ -7224,9 +7245,12 @@ function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
 		}
 		let row = breakdown.get(key);
 		if (row === void 0) {
+			const canonicalModel = canonicalModelNameOf(match.entry);
 			row = {
 				provider: bucket.provider,
 				model: bucket.model,
+				lastUsedAt: bucketUsedAt(bucket),
+				...canonicalModel === void 0 ? {} : { canonicalModel },
 				...emptyCounts(),
 				costUsd: 0,
 				costParts: {
@@ -7243,6 +7267,8 @@ function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
 			};
 			breakdown.set(key, row);
 		}
+		const usedAt = bucketUsedAt(bucket);
+		if (usedAt > row.lastUsedAt) row.lastUsedAt = usedAt;
 		addCounts(row, bucket);
 		row.costUsd += costUsd;
 		row.costParts.input += costParts.input;

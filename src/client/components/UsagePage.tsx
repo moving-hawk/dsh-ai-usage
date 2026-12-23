@@ -10,7 +10,8 @@ import { formatCompactCount, formatShortDateTimeLocal } from '../format.ts'
 import type { RpcConnection } from '../rpc.ts'
 import { queryUsage, refreshPricing } from '../rpc.ts'
 import type { Translate } from '../locales.ts'
-import { customRangeProblem, initialRangeDates } from '../range.ts'
+import { loadUiPrefs, saveUiPrefs } from '../persisted-state.ts'
+import { customRangeProblem, defaultGranularity, initialRangeDates } from '../range.ts'
 import {
   buildUsageQueryParams,
   createUsageQueryState,
@@ -44,9 +45,11 @@ export const REFRESH_HINT_ID = 'dsh-ai-usage-refresh-hint'
 
 function createInitialFilterValue(): FilterBarValue {
   const dates = initialRangeDates()
+  const prefs = loadUiPrefs()
+  const range = prefs.preset ?? '24h'
   return {
-    range: '24h',
-    granularity: 'hour',
+    range,
+    granularity: prefs.granularity ?? defaultGranularity(range),
     startDate: dates.startDate,
     endDate: dates.endDate,
     provider: '',
@@ -87,7 +90,7 @@ function RefreshIcon() {
  */
 export function UsagePage({ t, connection }: UsagePageProps) {
   const [filter, setFilter] = useState<FilterBarValue>(createInitialFilterValue)
-  const [metric, setMetric] = useState<ChartMetric>('tokens')
+  const [metric, setMetric] = useState<ChartMetric>(() => loadUiPrefs().metric ?? 'tokens')
   const [feedback, setFeedback] = useState<'idle' | 'refreshed'>('idle')
   const [refreshing, setRefreshing] = useState(false)
   const [state, dispatch] = useReducer(usageQueryReducer, undefined, createUsageQueryState)
@@ -96,6 +99,14 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const requestSeq = useRef(0)
   const refreshInFlight = useRef(false)
   const tzOffsetMinutes = -new Date().getTimezoneOffset()
+
+  useEffect(() => {
+    saveUiPrefs({ preset: filter.range, granularity: filter.granularity })
+  }, [filter.range, filter.granularity])
+
+  useEffect(() => {
+    saveUiPrefs({ metric })
+  }, [metric])
 
   useEffect(() => {
     // Missing or reversed custom dates never issue a request; the filter bar
@@ -288,7 +299,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       costCoverage={costCoverage}
                       t={t}
                     />
-                    <BreakdownTable rows={visible.result.breakdown} t={t} />
+                    <BreakdownTable rows={visible.result.breakdown} t={t} metric={metric} />
                     <div style={{ minWidth: 0 }}>
                       <PricingCatalogCard
                         t={t}

@@ -11,9 +11,13 @@ import type {
   UsageBreakdownRow,
   UsageCostParts,
 } from '../shared/types.ts'
+import type { ChartMetric } from './chart-scale.ts'
 import { isUnknownPricingStatus } from './cost-coverage.ts'
 import { formatPercent } from './format.ts'
-import { sortBreakdownRows } from './table-order.ts'
+import {
+  sortBreakdownRows,
+  type BreakdownSortState,
+} from './table-order.ts'
 
 /** How the breakdown table folds its `(provider, model)` rows. */
 export type BreakdownGroupBy = 'none' | 'model' | 'provider'
@@ -84,6 +88,49 @@ function distinctSorted(values: readonly string[]): string[] {
   return [...new Set(values)].sort()
 }
 
+/** Channel suffixes such as OpenRouter's `:free` are not part of the model name. */
+const CHANNEL_SUFFIX = /:(?:free|beta|alpha|extended|nitro|exacto|online|thinking)$/iu
+
+function stripModelPrefix(value: string): string {
+  const trimmed = value.trim()
+  const slash = trimmed.lastIndexOf('/')
+  return (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).trim()
+}
+
+function stripChannelSuffix(value: string): string {
+  return value.replace(CHANNEL_SUFFIX, '')
+}
+
+/**
+ * Clean display name of a row's model: the Host-projected canonical model
+ * name when available, otherwise the raw model id reduced to its last path
+ * segment and stripped of common channel suffixes. Casing is preserved.
+ * @param row - breakdown row, raw or grouped.
+ * @returns clean model name used as the model-group label.
+ */
+export function displayModelName(
+  row: Pick<UsageBreakdownRow, 'model' | 'canonicalModel'>,
+): string {
+  const canonical = typeof row.canonicalModel === 'string'
+    ? stripModelPrefix(row.canonicalModel)
+    : ''
+  if (canonical !== '') return stripChannelSuffix(canonical)
+  return stripChannelSuffix(stripModelPrefix(row.model))
+}
+
+/**
+ * Merge key used when grouping by model: the clean display name lower-cased so
+ * `deepseek-ai/DeepSeek-V4.1-Flash` and
+ * `accounts/fireworks/models/deepseek-v4.1-flash` fold into one row.
+ * @param row - breakdown row, raw or grouped.
+ * @returns case-insensitive merge key.
+ */
+export function modelMergeKey(
+  row: Pick<UsageBreakdownRow, 'model' | 'canonicalModel'>,
+): string {
+  return displayModelName(row).toLowerCase()
+}
+
 function leafGroupRow(row: UsageBreakdownRow): BreakdownGroupRow {
   return {
     ...row,
@@ -111,6 +158,7 @@ function mergeRows(
   let requests = 0
   let totalTokens = 0
   let costUsd = 0
+  let lastUsedAt: number | undefined
   let matchType: UsageBreakdownRow['matchType'] = 'exact'
   let isReferencePrice = false
   for (const member of members) {
@@ -124,13 +172,24 @@ function mergeRows(
     if (!isUnknownPricingStatus(member.pricingStatus)) costUsd += member.costUsd
     if (MATCH_RANK[member.matchType] < MATCH_RANK[matchType]) matchType = member.matchType
     if (member.isReferencePrice) isReferencePrice = true
+    if (typeof member.lastUsedAt === 'number' && Number.isFinite(member.lastUsedAt)) {
+      lastUsedAt = lastUsedAt === undefined
+        ? member.lastUsedAt
+        : Math.max(lastUsedAt, member.lastUsedAt)
+    }
   }
   const providers = distinctSorted(members.map(member => member.provider))
   const models = distinctSorted(members.map(member => member.model))
   const single = members.length === 1 ? members[0] : undefined
+  const canonicalMembers = members.filter(member => (
+    typeof member.canonicalModel === 'string' && member.canonicalModel.trim() !== ''
+  ))
+  const modelDisplay = groupBy === 'model'
+    ? displayModelName(canonicalMembers[0] ?? members[0]!)
+    : undefined
   return {
     provider: groupBy === 'provider' ? key : '',
-    model: groupBy === 'model' ? key : '',
+    model: modelDisplay ?? '',
     inputTokens,
     outputTokens,
     cacheReadTokens,
@@ -139,6 +198,7 @@ function mergeRows(
     requests,
     totalTokens,
     costUsd,
+    ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
     costParts: sumCostParts(members),
     matchType,
     pricingStatus: status,
@@ -146,6 +206,7 @@ function mergeRows(
     matchedProviderId: single?.matchedProviderId,
     matchedModelId: single?.matchedModelId,
     unitPricing: single?.unitPricing,
+    ...(modelDisplay === undefined ? {} : { canonicalModel: modelDisplay }),
     members,
     providers,
     models,
@@ -177,20 +238,22 @@ export function isHiddenUnknownRow(row: UsageBreakdownRow): boolean {
 export function buildBreakdownRows(
   rows: readonly UsageBreakdownRow[],
   groupBy: BreakdownGroupBy,
+  sort: BreakdownSortState | null = null,
+  metric: ChartMetric = 'tokens',
 ): BreakdownGroupRow[] {
   const visible = rows.filter(row => !isHiddenUnknownRow(row))
   if (groupBy === 'none') {
-    return sortBreakdownRows(visible.map(leafGroupRow))
+    return sortBreakdownRows(visible.map(leafGroupRow), sort, metric)
   }
   const buckets = new Map<string, UsageBreakdownRow[]>()
   for (const row of visible) {
-    const key = groupBy === 'model' ? row.model : row.provider
+    const key = groupBy === 'model' ? modelMergeKey(row) : row.provider
     const bucket = buckets.get(key)
     if (bucket === undefined) buckets.set(key, [row])
     else bucket.push(row)
   }
   const merged = [...buckets].map(([key, members]) => mergeRows(groupBy, key, members))
-  return sortBreakdownRows(merged)
+  return sortBreakdownRows(merged, sort, metric)
 }
 
 /**
@@ -206,10 +269,15 @@ export function filterBreakdownRows(
 ): BreakdownGroupRow[] {
   const keyword = query.trim().toLowerCase()
   if (keyword === '') return [...rows]
-  return rows.filter(row => row.members.some(member => (
-    member.model.toLowerCase().includes(keyword)
-    || member.provider.toLowerCase().includes(keyword)
-  )))
+  return rows.filter(row => (
+    row.model.toLowerCase().includes(keyword)
+    || (row.canonicalModel ?? '').toLowerCase().includes(keyword)
+    || row.members.some(member => (
+      member.model.toLowerCase().includes(keyword)
+      || member.provider.toLowerCase().includes(keyword)
+      || (member.canonicalModel ?? '').toLowerCase().includes(keyword)
+    ))
+  ))
 }
 
 /**

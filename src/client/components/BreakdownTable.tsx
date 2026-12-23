@@ -5,7 +5,7 @@
  * column. The standard API unit price lives in the status dot's hint bubble so
  * it stays available without taking table width.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PricingStatus, UsageBreakdownRow } from '../../shared/types.ts'
 import {
   buildBreakdownRows,
@@ -14,14 +14,23 @@ import {
   type BreakdownGroupBy,
   type BreakdownGroupRow,
 } from '../breakdown-group.ts'
+import type { ChartMetric } from '../chart-scale.ts'
 import { formatCompactCount, formatTokens, formatUnitPricing, formatUsd } from '../format.ts'
 import type { Translate } from '../locales.ts'
+import { loadUiPrefs, saveUiPrefs } from '../persisted-state.ts'
+import {
+  nextBreakdownSort,
+  type BreakdownSortColumn,
+  type BreakdownSortState,
+} from '../table-order.ts'
 import { HintBubble } from './HintBubble.tsx'
 import { SelectMenu } from './SelectMenu.tsx'
 
 export interface BreakdownTableProps {
   rows: readonly UsageBreakdownRow[]
   t: Translate
+  /** Active chart metric; swaps the main/sub lines of double-value columns. */
+  metric?: ChartMetric
 }
 
 const STATUS_KEYS: Record<PricingStatus, string> = {
@@ -57,16 +66,58 @@ interface ColHeaderProps {
   /** Full accessible meaning. */
   full: string
   numeric?: boolean
+  /** Set only for clickable numeric headers. */
+  sort?: {
+    column: BreakdownSortColumn
+    state: BreakdownSortState | null
+    onToggle: () => void
+  }
 }
 
-function colHeader({ short, full, numeric = false }: ColHeaderProps) {
+function colHeader({ short, full, numeric = false, sort }: ColHeaderProps) {
+  if (sort === undefined) {
+    return (
+      <th
+        scope="col"
+        className={numeric ? 'dsh-ai-usage-num' : undefined}
+        aria-label={full}
+      >
+        {short}
+      </th>
+    )
+  }
+  const active = sort.state?.column === sort.column ? sort.state : null
+  const ariaSort = active === null
+    ? 'none'
+    : active.direction === 'asc'
+      ? 'ascending'
+      : 'descending'
+  const indicator = active === null ? null : active.direction === 'asc' ? '↑' : '↓'
   return (
     <th
       scope="col"
       className={numeric ? 'dsh-ai-usage-num' : undefined}
       aria-label={full}
+      aria-sort={ariaSort}
+      onClick={() => { sort.onToggle() }}
     >
-      {short}
+      <button
+        type="button"
+        className="dsh-ai-usage-sortButton"
+        onClick={(event) => {
+          event?.stopPropagation?.()
+          sort.onToggle()
+        }}
+      >
+        <span>{short}</span>
+        {indicator === null
+          ? null
+          : (
+              <span className="dsh-ai-usage-sortIndicator" aria-hidden="true">
+                {indicator}
+              </span>
+            )}
+      </button>
     </th>
   )
 }
@@ -101,11 +152,12 @@ function rowCostPart(
   return formatUsd(row.costParts[part])
 }
 
-function metricCell(main: string, sub: string) {
+function metricCell(tokenText: string, costText: string, metric: ChartMetric) {
+  const tokensFirst = metric === 'tokens'
   return (
     <>
-      <span className="dsh-ai-usage-cellMain">{main}</span>
-      <span className="dsh-ai-usage-cellSub">{sub}</span>
+      <span className="dsh-ai-usage-cellMain">{tokensFirst ? tokenText : costText}</span>
+      <span className="dsh-ai-usage-cellSub">{tokensFirst ? costText : tokenText}</span>
     </>
   )
 }
@@ -118,10 +170,19 @@ function pricingSummary(row: BreakdownGroupRow, t: Translate): string {
 }
 
 function groupHint(row: BreakdownGroupRow, groupBy: 'model' | 'provider', t: Translate): string {
+  const summary = pricingSummary(row, t)
+  if (
+    groupBy === 'model'
+    && (row.models.length > 1 || row.members.some(member => member.model !== row.model))
+  ) {
+    const rawMembers = [...new Set(row.members.map(member => `${member.provider} / ${member.model}`))]
+      .sort()
+    return `${summary}\n${rawMembers.join('\n')}`
+  }
   const membersLine = groupBy === 'model'
     ? t('table.group.providers', { list: row.providers.join(', ') })
     : t('table.group.models', { list: row.models.join(', ') })
-  return `${pricingSummary(row, t)}\n${membersLine}`
+  return `${summary}\n${membersLine}`
 }
 
 function primaryName(row: BreakdownGroupRow, groupBy: BreakdownGroupBy): string {
@@ -149,14 +210,21 @@ function secondaryName(
  * @param props - aggregated rows and translator.
  * @returns breakdown panel element.
  */
-export function BreakdownTable({ rows, t }: BreakdownTableProps) {
+export function BreakdownTable({ rows, t, metric = 'tokens' }: BreakdownTableProps) {
   // The Host emits an `unknown / unknown` zero-usage placeholder row for a
   // range with nothing to attribute; keep non-zero unknown rows and drop only
   // the fully empty placeholder before sorting and counting displayed rows.
   const [query, setQuery] = useState('')
-  const [groupBy, setGroupBy] = useState<BreakdownGroupBy>('none')
+  const [groupBy, setGroupBy] = useState<BreakdownGroupBy>(() => loadUiPrefs().groupBy ?? 'none')
+  const [sort, setSort] = useState<BreakdownSortState | null>(() => loadUiPrefs().sort ?? null)
   const [groupMenuOpen, setGroupMenuOpen] = useState(false)
-  const orderedRows = buildBreakdownRows(rows, groupBy)
+  useEffect(() => {
+    saveUiPrefs({ groupBy })
+  }, [groupBy])
+  useEffect(() => {
+    saveUiPrefs({ sort })
+  }, [sort])
+  const orderedRows = buildBreakdownRows(rows, groupBy, sort, metric)
   const filteredRows = filterBreakdownRows(orderedRows, query)
   const hasCacheWrite = filteredRows.some(row => row.cacheWriteTokens > 0)
   const firstColumn = groupBy === 'provider'
@@ -166,6 +234,20 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
     value,
     label: t(`table.groupBy.${value}`),
   }))
+  const sortableHeader = (
+    column: BreakdownSortColumn,
+    short: string,
+    full: string,
+  ) => colHeader({
+    short,
+    full,
+    numeric: true,
+    sort: {
+      column,
+      state: sort,
+      onToggle: () => { setSort(current => nextBreakdownSort(current, column)) },
+    },
+  })
   return (
     <section
       className="dsh-ai-usage-panel dsh-ai-usage-tablePanel"
@@ -186,14 +268,14 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                         <thead>
                           <tr>
                             {colHeader({ short: firstColumn, full: firstColumn })}
-                            {colHeader({ short: t('table.short.requests'), full: t('table.requests'), numeric: true })}
-                            {colHeader({ short: t('table.short.input'), full: t('table.inputTokens'), numeric: true })}
-                            {colHeader({ short: t('table.short.output'), full: t('table.outputTokens'), numeric: true })}
+                            {sortableHeader('requests', t('table.short.requests'), t('table.requests'))}
+                            {sortableHeader('input', t('table.short.input'), t('table.inputTokens'))}
+                            {sortableHeader('output', t('table.short.output'), t('table.outputTokens'))}
                             {hasCacheWrite
-                              ? colHeader({ short: t('table.short.cache'), full: t('table.cacheTokens'), numeric: true })
-                              : colHeader({ short: t('table.short.cacheRead'), full: t('table.cacheReadTokens'), numeric: true })}
-                            {colHeader({ short: t('table.short.cacheRate'), full: t('table.cacheHitRate'), numeric: true })}
-                            {colHeader({ short: t('table.short.total'), full: t('table.total'), numeric: true })}
+                              ? sortableHeader('cacheRead', t('table.short.cache'), t('table.cacheTokens'))
+                              : sortableHeader('cacheRead', t('table.short.cacheRead'), t('table.cacheReadTokens'))}
+                            {sortableHeader('cacheHitRate', t('table.short.cacheRate'), t('table.cacheHitRate'))}
+                            {sortableHeader('total', t('table.short.total'), t('table.total'))}
                           </tr>
                         </thead>
                         <tbody>
@@ -235,10 +317,10 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                                 </td>
                                 <td className="dsh-ai-usage-num">{formatCompactCount(row.requests)}</td>
                                 <td className="dsh-ai-usage-num">
-                                  {metricCell(formatTokens(row.inputTokens), rowCostPart(row, 'input'))}
+                                  {metricCell(formatTokens(row.inputTokens), rowCostPart(row, 'input'), metric)}
                                 </td>
                                 <td className="dsh-ai-usage-num">
-                                  {metricCell(formatTokens(row.outputTokens), rowCostPart(row, 'output'))}
+                                  {metricCell(formatTokens(row.outputTokens), rowCostPart(row, 'output'), metric)}
                                 </td>
                                 <td className="dsh-ai-usage-num">
                                   {metricCell(
@@ -246,6 +328,7 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                                       ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}`
                                       : formatTokens(row.cacheReadTokens),
                                     rowCostPart(row, 'cacheRead'),
+                                    metric,
                                   )}
                                 </td>
                                 <td className="dsh-ai-usage-num">{formatCacheHitRate(row)}</td>
@@ -253,6 +336,7 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
                                   {metricCell(
                                     formatTokens(row.totalTokens),
                                     row.costKnown ? formatUsd(row.costUsd) : '—',
+                                    metric,
                                   )}
                                 </td>
                               </tr>

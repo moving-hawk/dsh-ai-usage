@@ -216,6 +216,17 @@ export interface UsageBreakdownRow extends TokenCounts {
   /** Matched catalog model id, when a match was found. */
   matchedModelId?: string
   /**
+   * Clean standard model name matched in the catalog: the matched entry's
+   * `canonicalModelId` (or `modelId`) with any `provider/` prefix removed.
+   * Used by the client to align the same public model across providers.
+   */
+  canonicalModel?: string
+  /**
+   * Greatest `updatedAt` (falling back to `hourEpochMs`) among this row's
+   * buckets inside the queried range. Drives the default "recently used" order.
+   */
+  lastUsedAt?: number
+  /**
    * Standard API unit price of the matched pricing entry (USD per 1M tokens).
    * Omitted when unmatched or when the matched entry has no cost quote.
    */

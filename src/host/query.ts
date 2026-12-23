@@ -24,7 +24,7 @@ import type {
   UsageSummary,
 } from '../shared/types.ts'
 import { calculateTokenCostBreakdown } from './calculator.ts'
-import type { ModelMatcher } from './matcher.ts'
+import { canonicalModelNameOf, type ModelMatcher } from './matcher.ts'
 import {
   DAY_MS,
   MINUTE_MS,
@@ -81,6 +81,8 @@ function addCounts(target: TokenCounts, source: TokenCounts): void {
 interface BreakdownAccumulator extends TokenCounts {
   provider: string
   model: string
+  lastUsedAt: number
+  canonicalModel?: string
   costUsd: number
   costParts: UsageCostParts
   matchType: UsageBreakdownRow['matchType']
@@ -100,6 +102,13 @@ interface SourceAccumulator extends TokenCounts {
 
 function matchKey(provider: string, model: string): string {
   return `${provider}\u0000${model}`
+}
+
+/** Last-use timestamp of one bucket: `updatedAt`, falling back to the hour start. */
+function bucketUsedAt(bucket: HourBucket): number {
+  return typeof bucket.updatedAt === 'number' && Number.isFinite(bucket.updatedAt)
+    ? bucket.updatedAt
+    : bucket.hourEpochMs
 }
 
 function matchedOf(entry: PricingModelEntry | undefined): { matchedProviderId?: string; matchedModelId?: string } {
@@ -281,9 +290,12 @@ export function queryUsage(
 
     let row = breakdown.get(key)
     if (row === undefined) {
+      const canonicalModel = canonicalModelNameOf(match.entry)
       row = {
         provider: bucket.provider,
         model: bucket.model,
+        lastUsedAt: bucketUsedAt(bucket),
+        ...(canonicalModel === undefined ? {} : { canonicalModel }),
         ...emptyCounts(),
         costUsd: 0,
         costParts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -295,6 +307,8 @@ export function queryUsage(
       }
       breakdown.set(key, row)
     }
+    const usedAt = bucketUsedAt(bucket)
+    if (usedAt > row.lastUsedAt) row.lastUsedAt = usedAt
     addCounts(row, bucket)
     row.costUsd += costUsd
     row.costParts.input += costParts.input

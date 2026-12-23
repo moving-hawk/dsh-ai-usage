@@ -131,6 +131,24 @@ export function normalizeModelId(raw: string): string {
   return model
 }
 
+/**
+ * Clean standard model name of a catalog entry, for aligning the same public
+ * model across providers: the entry's `canonicalModelId` when supplied
+ * (otherwise its `modelId`), reduced to the segment after the last `/`.
+ * @param entry - matched catalog entry, or `undefined` when unmatched.
+ * @returns clean model name, or `undefined` when none is available.
+ */
+export function canonicalModelNameOf(entry: PricingModelEntry | undefined): string | undefined {
+  if (entry === undefined) return undefined
+  const source = entry.canonicalModelId ?? entry.modelId
+  if (typeof source !== 'string') return undefined
+  const trimmed = source.trim()
+  if (trimmed === '') return undefined
+  const slash = trimmed.lastIndexOf('/')
+  const name = (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).trim()
+  return name === '' ? undefined : name
+}
+
 interface TokenAnalysis {
   tokens: Set<string>
   /** Sorted version-bearing tokens (digits / `4o` / `o1`); `vN` revision markers are not versions. */

@@ -278,6 +278,196 @@ async function listPricing(ctx, params = {}, signal) {
 	}
 }
 
+// src/client/table-order.ts
+const BREAKDOWN_SORT_COLUMNS = [
+	"requests",
+	"input",
+	"output",
+	"cacheRead",
+	"cacheHitRate",
+	"total"
+];
+/** Next header sort state for a click: default -> desc -> asc -> default. */
+function nextBreakdownSort(current, column) {
+	if (current === null || current.column !== column) return {
+		column,
+		direction: "desc"
+	};
+	if (current.direction === "desc") return {
+		column,
+		direction: "asc"
+	};
+	return null;
+}
+function finiteTime(value) {
+	return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+}
+/** Previous default order: cost desc, total tokens desc, provider/model asc. */
+function compareBaseRows(left, right) {
+	if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd;
+	if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens;
+	if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
+	if (left.model !== right.model) return left.model < right.model ? -1 : 1;
+	return 0;
+}
+/**
+* Default order: rows with a valid `lastUsedAt` come before rows without one,
+* newest first among the dated rows; equal or absent timestamps fall back to
+* the base order. Keeping the dated/undated split ahead of the base
+* comparison makes this a strict weak order even for mixed legacy/new rows.
+*/
+function compareDefaultRows(left, right) {
+	const leftTime = finiteTime(left.lastUsedAt);
+	const rightTime = finiteTime(right.lastUsedAt);
+	const leftDated = leftTime !== void 0;
+	if (leftDated !== (rightTime !== void 0)) return leftDated ? -1 : 1;
+	if (leftTime !== void 0 && rightTime !== void 0 && leftTime !== rightTime) return rightTime - leftTime;
+	return compareBaseRows(left, right);
+}
+function costKnownOf(row) {
+	return row.costKnown ?? !isUnknownPricingStatus(row.pricingStatus);
+}
+function cacheRateOf(row) {
+	const denom = row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+	if (!Number.isFinite(denom) || denom <= 0) return null;
+	return row.cacheReadTokens / denom;
+}
+function finiteSortValue(value) {
+	return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function sortValueOf(row, column, metric) {
+	if (column === "requests") return finiteSortValue(row.requests);
+	if (column === "cacheHitRate") {
+		const rate = cacheRateOf(row);
+		return rate === null ? null : finiteSortValue(rate);
+	}
+	if (metric === "tokens") {
+		if (column === "input") return finiteSortValue(row.inputTokens);
+		if (column === "output") return finiteSortValue(row.outputTokens);
+		if (column === "cacheRead") return finiteSortValue(row.cacheReadTokens);
+		return finiteSortValue(row.totalTokens);
+	}
+	if (!costKnownOf(row)) return null;
+	if (column === "total") return finiteSortValue(row.costUsd);
+	const parts = row.costParts;
+	if (parts === void 0) return null;
+	if (column === "input") return finiteSortValue(parts.input);
+	if (column === "output") return finiteSortValue(parts.output);
+	return finiteSortValue(parts.cacheRead + parts.cacheWrite);
+}
+function compareBySort(left, right, sort, metric) {
+	const leftValue = sortValueOf(left, sort.column, metric);
+	const rightValue = sortValueOf(right, sort.column, metric);
+	if (leftValue === null && rightValue === null) return compareBaseRows(left, right);
+	if (leftValue === null) return 1;
+	if (rightValue === null) return -1;
+	if (leftValue !== rightValue) return sort.direction === "desc" ? rightValue - leftValue : leftValue - rightValue;
+	return compareBaseRows(left, right);
+}
+/**
+* Return a sorted copy of the rows.
+* @param rows - breakdown rows (never mutated).
+* @param sort - active header sort; `null` uses the default recent-first order.
+* @param metric - active chart metric; decides which value the double-value columns sort by.
+* @returns sorted copy.
+*/
+function sortBreakdownRows(rows, sort = null, metric = "tokens") {
+	return [...rows].sort((left, right) => sort === null ? compareDefaultRows(left, right) : compareBySort(left, right, sort, metric));
+}
+
+// src/client/persisted-state.ts
+/** Plugin-scoped preference key, versioned for future schema changes. */
+const UI_PREFS_STORAGE_KEY = "dsh-ai-usage:ui-prefs:v1";
+const RANGES$1 = [
+	"24h",
+	"7d",
+	"30d",
+	"all",
+	"custom"
+];
+const GRANULARITIES$1 = ["hour", "day"];
+const METRICS$1 = ["tokens", "cost"];
+const GROUP_BY_VALUES$1 = [
+	"none",
+	"model",
+	"provider"
+];
+const SORT_DIRECTIONS = ["asc", "desc"];
+function resolveStorage(store) {
+	if (store !== void 0) return store;
+	try {
+		if (typeof globalThis === "undefined") return null;
+		return globalThis.localStorage ?? null;
+	} catch {
+		return null;
+	}
+}
+function oneOf(value, allowed) {
+	return typeof value === "string" && allowed.includes(value);
+}
+function parseSort(value) {
+	if (value === null) return null;
+	if (typeof value !== "object" || value === void 0) return void 0;
+	const candidate = value;
+	if (!oneOf(candidate.column, BREAKDOWN_SORT_COLUMNS) || !oneOf(candidate.direction, SORT_DIRECTIONS)) return;
+	return {
+		column: candidate.column,
+		direction: candidate.direction
+	};
+}
+function sanitize(raw) {
+	if (raw === null) return {};
+	const prefs = {};
+	if (oneOf(raw.preset, RANGES$1)) prefs.preset = raw.preset;
+	else if (oneOf(raw.range, RANGES$1)) prefs.preset = raw.range;
+	if (oneOf(raw.granularity, GRANULARITIES$1)) prefs.granularity = raw.granularity;
+	if (oneOf(raw.metric, METRICS$1)) prefs.metric = raw.metric;
+	if (oneOf(raw.groupBy, GROUP_BY_VALUES$1)) prefs.groupBy = raw.groupBy;
+	if ("sort" in raw) {
+		const sort = parseSort(raw.sort);
+		if (sort !== void 0) prefs.sort = sort;
+	}
+	return prefs;
+}
+function rawPrefs(store) {
+	if (store === null) return null;
+	try {
+		const raw = store.getItem(UI_PREFS_STORAGE_KEY);
+		if (raw === null || raw.trim() === "") return null;
+		const parsed = JSON.parse(raw);
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+		return parsed;
+	} catch {
+		return null;
+	}
+}
+/**
+* Load and validate persisted UI preferences.
+* @param store - optional storage override (defaults to `globalThis.localStorage`).
+* @returns validated preferences; missing/corrupt data yields `{}`.
+*/
+function loadUiPrefs(store = void 0) {
+	return sanitize(rawPrefs(resolveStorage(store)));
+}
+/**
+* Merge a preference patch into the stored object. Fields not present in the
+* patch are preserved; passing `sort: null` explicitly clears the sort.
+* Storage failures are ignored so persistence never breaks the dashboard.
+* @param patch - preference fields to remember.
+* @param store - optional storage override (defaults to `globalThis.localStorage`).
+*/
+function saveUiPrefs(patch, store = void 0) {
+	const target = resolveStorage(store);
+	if (target === null) return;
+	const next = {
+		...loadUiPrefs(target),
+		...sanitize(patch)
+	};
+	try {
+		target.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+	} catch {}
+}
+
 // src/client/range.ts
 function pad2$2(value) {
 	return String(value).padStart(2, "0");
@@ -620,23 +810,6 @@ function pricingRefreshSucceeded(result) {
 	return result.ok === true;
 }
 
-// src/client/table-order.ts
-/**
-* Return a new array sorted by cost descending (then total tokens descending,
-* provider and model ascending).
-* @param rows - Host breakdown rows (never mutated).
-* @returns sorted copy.
-*/
-function sortBreakdownRows(rows) {
-	return [...rows].sort((left, right) => {
-		if (left.costUsd !== right.costUsd) return right.costUsd - left.costUsd;
-		if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens;
-		if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
-		if (left.model !== right.model) return left.model < right.model ? -1 : 1;
-		return 0;
-	});
-}
-
 // src/client/breakdown-group.ts
 const MATCH_RANK = {
 	unmatched: 0,
@@ -687,6 +860,38 @@ function sumCostParts(members) {
 function distinctSorted(values) {
 	return [...new Set(values)].sort();
 }
+/** Channel suffixes such as OpenRouter's `:free` are not part of the model name. */
+const CHANNEL_SUFFIX = /:(?:free|beta|alpha|extended|nitro|exacto|online|thinking)$/iu;
+function stripModelPrefix(value) {
+	const trimmed = value.trim();
+	const slash = trimmed.lastIndexOf("/");
+	return (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).trim();
+}
+function stripChannelSuffix(value) {
+	return value.replace(CHANNEL_SUFFIX, "");
+}
+/**
+* Clean display name of a row's model: the Host-projected canonical model
+* name when available, otherwise the raw model id reduced to its last path
+* segment and stripped of common channel suffixes. Casing is preserved.
+* @param row - breakdown row, raw or grouped.
+* @returns clean model name used as the model-group label.
+*/
+function displayModelName(row) {
+	const canonical = typeof row.canonicalModel === "string" ? stripModelPrefix(row.canonicalModel) : "";
+	if (canonical !== "") return stripChannelSuffix(canonical);
+	return stripChannelSuffix(stripModelPrefix(row.model));
+}
+/**
+* Merge key used when grouping by model: the clean display name lower-cased so
+* `deepseek-ai/DeepSeek-V4.1-Flash` and
+* `accounts/fireworks/models/deepseek-v4.1-flash` fold into one row.
+* @param row - breakdown row, raw or grouped.
+* @returns case-insensitive merge key.
+*/
+function modelMergeKey(row) {
+	return displayModelName(row).toLowerCase();
+}
 function leafGroupRow(row) {
 	return {
 		...row,
@@ -709,6 +914,7 @@ function mergeRows(groupBy, key, members) {
 	let requests = 0;
 	let totalTokens = 0;
 	let costUsd = 0;
+	let lastUsedAt;
 	let matchType = "exact";
 	let isReferencePrice = false;
 	for (const member of members) {
@@ -722,13 +928,16 @@ function mergeRows(groupBy, key, members) {
 		if (!isUnknownPricingStatus(member.pricingStatus)) costUsd += member.costUsd;
 		if (MATCH_RANK[member.matchType] < MATCH_RANK[matchType]) matchType = member.matchType;
 		if (member.isReferencePrice) isReferencePrice = true;
+		if (typeof member.lastUsedAt === "number" && Number.isFinite(member.lastUsedAt)) lastUsedAt = lastUsedAt === void 0 ? member.lastUsedAt : Math.max(lastUsedAt, member.lastUsedAt);
 	}
 	const providers = distinctSorted(members.map((member) => member.provider));
 	const models = distinctSorted(members.map((member) => member.model));
 	const single = members.length === 1 ? members[0] : void 0;
+	const canonicalMembers = members.filter((member) => typeof member.canonicalModel === "string" && member.canonicalModel.trim() !== "");
+	const modelDisplay = groupBy === "model" ? displayModelName(canonicalMembers[0] ?? members[0]) : void 0;
 	return {
 		provider: groupBy === "provider" ? key : "",
-		model: groupBy === "model" ? key : "",
+		model: modelDisplay ?? "",
 		inputTokens,
 		outputTokens,
 		cacheReadTokens,
@@ -737,6 +946,7 @@ function mergeRows(groupBy, key, members) {
 		requests,
 		totalTokens,
 		costUsd,
+		...lastUsedAt === void 0 ? {} : { lastUsedAt },
 		costParts: sumCostParts(members),
 		matchType,
 		pricingStatus: status,
@@ -744,6 +954,7 @@ function mergeRows(groupBy, key, members) {
 		matchedProviderId: single?.matchedProviderId,
 		matchedModelId: single?.matchedModelId,
 		unitPricing: single?.unitPricing,
+		...modelDisplay === void 0 ? {} : { canonicalModel: modelDisplay },
 		members,
 		providers,
 		models,
@@ -767,18 +978,18 @@ function isHiddenUnknownRow(row) {
 * @param groupBy - `none`, `model`, or `provider`.
 * @returns sorted display rows.
 */
-function buildBreakdownRows(rows, groupBy) {
+function buildBreakdownRows(rows, groupBy, sort = null, metric = "tokens") {
 	const visible = rows.filter((row) => !isHiddenUnknownRow(row));
-	if (groupBy === "none") return sortBreakdownRows(visible.map(leafGroupRow));
+	if (groupBy === "none") return sortBreakdownRows(visible.map(leafGroupRow), sort, metric);
 	const buckets = /* @__PURE__ */ new Map();
 	for (const row of visible) {
-		const key = groupBy === "model" ? row.model : row.provider;
+		const key = groupBy === "model" ? modelMergeKey(row) : row.provider;
 		const bucket = buckets.get(key);
 		if (bucket === void 0) buckets.set(key, [row]);
 		else bucket.push(row);
 	}
 	const merged = [...buckets].map(([key, members]) => mergeRows(groupBy, key, members));
-	return sortBreakdownRows(merged);
+	return sortBreakdownRows(merged, sort, metric);
 }
 /**
 * Filter grouped rows by a case-insensitive search over every member model and
@@ -790,7 +1001,7 @@ function buildBreakdownRows(rows, groupBy) {
 function filterBreakdownRows(rows, query) {
 	const keyword = query.trim().toLowerCase();
 	if (keyword === "") return [...rows];
-	return rows.filter((row) => row.members.some((member) => member.model.toLowerCase().includes(keyword) || member.provider.toLowerCase().includes(keyword)));
+	return rows.filter((row) => row.model.toLowerCase().includes(keyword) || (row.canonicalModel ?? "").toLowerCase().includes(keyword) || row.members.some((member) => member.model.toLowerCase().includes(keyword) || member.provider.toLowerCase().includes(keyword) || (member.canonicalModel ?? "").toLowerCase().includes(keyword)));
 }
 /**
 * Cache-read share of prompt tokens for one row (before grouping or after).
@@ -1041,12 +1252,37 @@ const PRICING_STATUS_ORDER = [
 	"no-price",
 	"unmatched"
 ];
-function colHeader({ short, full, numeric = false }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+function colHeader({ short, full, numeric = false, sort }) {
+	if (sort === void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
 		scope: "col",
 		className: numeric ? "dsh-ai-usage-num" : void 0,
 		"aria-label": full,
 		children: short
+	});
+	const active = sort.state?.column === sort.column ? sort.state : null;
+	const ariaSort = active === null ? "none" : active.direction === "asc" ? "ascending" : "descending";
+	const indicator = active === null ? null : active.direction === "asc" ? "↑" : "↓";
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+		scope: "col",
+		className: numeric ? "dsh-ai-usage-num" : void 0,
+		"aria-label": full,
+		"aria-sort": ariaSort,
+		onClick: () => {
+			sort.onToggle();
+		},
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			type: "button",
+			className: "dsh-ai-usage-sortButton",
+			onClick: (event) => {
+				event?.stopPropagation?.();
+				sort.onToggle();
+			},
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: short }), indicator === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-sortIndicator",
+				"aria-hidden": "true",
+				children: indicator
+			})]
+		})
 	});
 }
 function SearchIcon$1() {
@@ -1076,21 +1312,23 @@ function rowCostPart(row, part) {
 	if (part === "cacheRead") return formatUsd(row.costParts.cacheRead + row.costParts.cacheWrite);
 	return formatUsd(row.costParts[part]);
 }
-function metricCell(main, sub) {
+function metricCell(tokenText, costText, metric) {
+	const tokensFirst = metric === "tokens";
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 		className: "dsh-ai-usage-cellMain",
-		children: main
+		children: tokensFirst ? tokenText : costText
 	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 		className: "dsh-ai-usage-cellSub",
-		children: sub
+		children: tokensFirst ? costText : tokenText
 	})] });
 }
 function pricingSummary(row, t) {
 	return PRICING_STATUS_ORDER.filter((status) => row.pricingCounts[status] > 0).map((status) => `${t(STATUS_KEYS[status])} ${row.pricingCounts[status]}`).join(" · ");
 }
 function groupHint(row, groupBy, t) {
-	const membersLine = groupBy === "model" ? t("table.group.providers", { list: row.providers.join(", ") }) : t("table.group.models", { list: row.models.join(", ") });
-	return `${pricingSummary(row, t)}\n${membersLine}`;
+	const summary = pricingSummary(row, t);
+	if (groupBy === "model" && (row.models.length > 1 || row.members.some((member) => member.model !== row.model))) return `${summary}\n${[...new Set(row.members.map((member) => `${member.provider} / ${member.model}`))].sort().join("\n")}`;
+	return `${summary}\n${groupBy === "model" ? t("table.group.providers", { list: row.providers.join(", ") }) : t("table.group.models", { list: row.models.join(", ") })}`;
 }
 function primaryName(row, groupBy) {
 	return groupBy === "provider" ? row.provider : row.model;
@@ -1105,11 +1343,18 @@ function secondaryName(row, groupBy, t) {
 * @param props - aggregated rows and translator.
 * @returns breakdown panel element.
 */
-function BreakdownTable({ rows, t }) {
+function BreakdownTable({ rows, t, metric = "tokens" }) {
 	const [query, setQuery] = (0, react.useState)("");
-	const [groupBy, setGroupBy] = (0, react.useState)("none");
+	const [groupBy, setGroupBy] = (0, react.useState)(() => loadUiPrefs().groupBy ?? "none");
+	const [sort, setSort] = (0, react.useState)(() => loadUiPrefs().sort ?? null);
 	const [groupMenuOpen, setGroupMenuOpen] = (0, react.useState)(false);
-	const orderedRows = buildBreakdownRows(rows, groupBy);
+	(0, react.useEffect)(() => {
+		saveUiPrefs({ groupBy });
+	}, [groupBy]);
+	(0, react.useEffect)(() => {
+		saveUiPrefs({ sort });
+	}, [sort]);
+	const orderedRows = buildBreakdownRows(rows, groupBy, sort, metric);
 	const filteredRows = filterBreakdownRows(orderedRows, query);
 	const hasCacheWrite = filteredRows.some((row) => row.cacheWriteTokens > 0);
 	const firstColumn = groupBy === "provider" ? t("table.group.providerHeader") : t("table.model");
@@ -1117,6 +1362,18 @@ function BreakdownTable({ rows, t }) {
 		value,
 		label: t(`table.groupBy.${value}`)
 	}));
+	const sortableHeader = (column, short, full) => colHeader({
+		short,
+		full,
+		numeric: true,
+		sort: {
+			column,
+			state: sort,
+			onToggle: () => {
+				setSort((current) => nextBreakdownSort(current, column));
+			}
+		}
+	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
 		className: "dsh-ai-usage-panel dsh-ai-usage-tablePanel",
 		children: orderedRows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -1134,40 +1391,12 @@ function BreakdownTable({ rows, t }) {
 						short: firstColumn,
 						full: firstColumn
 					}),
-					colHeader({
-						short: t("table.short.requests"),
-						full: t("table.requests"),
-						numeric: true
-					}),
-					colHeader({
-						short: t("table.short.input"),
-						full: t("table.inputTokens"),
-						numeric: true
-					}),
-					colHeader({
-						short: t("table.short.output"),
-						full: t("table.outputTokens"),
-						numeric: true
-					}),
-					hasCacheWrite ? colHeader({
-						short: t("table.short.cache"),
-						full: t("table.cacheTokens"),
-						numeric: true
-					}) : colHeader({
-						short: t("table.short.cacheRead"),
-						full: t("table.cacheReadTokens"),
-						numeric: true
-					}),
-					colHeader({
-						short: t("table.short.cacheRate"),
-						full: t("table.cacheHitRate"),
-						numeric: true
-					}),
-					colHeader({
-						short: t("table.short.total"),
-						full: t("table.total"),
-						numeric: true
-					})
+					sortableHeader("requests", t("table.short.requests"), t("table.requests")),
+					sortableHeader("input", t("table.short.input"), t("table.inputTokens")),
+					sortableHeader("output", t("table.short.output"), t("table.outputTokens")),
+					hasCacheWrite ? sortableHeader("cacheRead", t("table.short.cache"), t("table.cacheTokens")) : sortableHeader("cacheRead", t("table.short.cacheRead"), t("table.cacheReadTokens")),
+					sortableHeader("cacheHitRate", t("table.short.cacheRate"), t("table.cacheHitRate")),
+					sortableHeader("total", t("table.short.total"), t("table.total"))
 				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: filteredRows.map((row, index) => {
 					const statusText = t(STATUS_KEYS[row.pricingStatus]);
 					const hintId = `dsh-ai-usage-status-${index}`;
@@ -1208,15 +1437,15 @@ function BreakdownTable({ rows, t }) {
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num",
-							children: metricCell(formatTokens(row.inputTokens), rowCostPart(row, "input"))
+							children: metricCell(formatTokens(row.inputTokens), rowCostPart(row, "input"), metric)
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num",
-							children: metricCell(formatTokens(row.outputTokens), rowCostPart(row, "output"))
+							children: metricCell(formatTokens(row.outputTokens), rowCostPart(row, "output"), metric)
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num",
-							children: metricCell(hasCacheWrite ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}` : formatTokens(row.cacheReadTokens), rowCostPart(row, "cacheRead"))
+							children: metricCell(hasCacheWrite ? `${formatTokens(row.cacheReadTokens)} / ${formatTokens(row.cacheWriteTokens)}` : formatTokens(row.cacheReadTokens), rowCostPart(row, "cacheRead"), metric)
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num",
@@ -1224,7 +1453,7 @@ function BreakdownTable({ rows, t }) {
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 							className: "dsh-ai-usage-num dsh-ai-usage-tdTotal",
-							children: metricCell(formatTokens(row.totalTokens), row.costKnown ? formatUsd(row.costUsd) : "—")
+							children: metricCell(formatTokens(row.totalTokens), row.costKnown ? formatUsd(row.costUsd) : "—", metric)
 						})
 					] }, `${groupBy}:${row.provider}\u0000${row.model}`);
 				}) })]
@@ -3117,9 +3346,11 @@ const REFRESH_FEEDBACK_MS = 1200;
 const REFRESH_HINT_ID = "dsh-ai-usage-refresh-hint";
 function createInitialFilterValue() {
 	const dates = initialRangeDates();
+	const prefs = loadUiPrefs();
+	const range = prefs.preset ?? "24h";
 	return {
-		range: "24h",
-		granularity: "hour",
+		range,
+		granularity: prefs.granularity ?? defaultGranularity(range),
 		startDate: dates.startDate,
 		endDate: dates.endDate,
 		provider: "",
@@ -3153,7 +3384,7 @@ function RefreshIcon() {
 */
 function UsagePage({ t, connection }) {
 	const [filter, setFilter] = (0, react.useState)(createInitialFilterValue);
-	const [metric, setMetric] = (0, react.useState)("tokens");
+	const [metric, setMetric] = (0, react.useState)(() => loadUiPrefs().metric ?? "tokens");
 	const [feedback, setFeedback] = (0, react.useState)("idle");
 	const [refreshing, setRefreshing] = (0, react.useState)(false);
 	const [state, dispatch] = (0, react.useReducer)(usageQueryReducer, void 0, createUsageQueryState);
@@ -3162,6 +3393,15 @@ function UsagePage({ t, connection }) {
 	const requestSeq = (0, react.useRef)(0);
 	const refreshInFlight = (0, react.useRef)(false);
 	const tzOffsetMinutes = -(/* @__PURE__ */ new Date()).getTimezoneOffset();
+	(0, react.useEffect)(() => {
+		saveUiPrefs({
+			preset: filter.range,
+			granularity: filter.granularity
+		});
+	}, [filter.range, filter.granularity]);
+	(0, react.useEffect)(() => {
+		saveUiPrefs({ metric });
+	}, [metric]);
 	(0, react.useEffect)(() => {
 		if (customRangeProblem(filter) !== null) return;
 		const params = buildUsageQueryParams(filter, Date.now(), tzOffsetMinutes);
@@ -3358,7 +3598,8 @@ function UsagePage({ t, connection }) {
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
 									rows: visible.result.breakdown,
-									t
+									t,
+									metric
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 									style: { minWidth: 0 },
@@ -5056,6 +5297,30 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-table th.dsh-ai-usage-num {
   text-align: right;
+}
+
+.dsh-ai-usage-sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dsh-ai-usage-sortButton:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.dsh-ai-usage-sortIndicator {
+  color: var(--dsw-alias-label-primary);
+  font-size: 10px;
+  line-height: 1;
 }
 
 .dsh-ai-usage-table td {

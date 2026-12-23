@@ -1158,6 +1158,30 @@ export const USAGE_PAGE_CSS = `
   text-align: right;
 }
 
+.dsh-ai-usage-sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dsh-ai-usage-sortButton:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.dsh-ai-usage-sortIndicator {
+  color: var(--dsw-alias-label-primary);
+  font-size: 10px;
+  line-height: 1;
+}
+
 .dsh-ai-usage-table td {
   padding: 7px 6px;
   color: var(--dsw-alias-label-primary);
