@@ -55,6 +55,8 @@ export interface UsageBarChartProps {
   breakdown?: readonly UsageBreakdownRow[]
   /** Cost-quote coverage of the visible breakdown. */
   costCoverage: CostCoverage
+  /** Called when a daily bucket is double-clicked to drill into its 24 hours. */
+  onDayDoubleClick?: (bucketStartMs: number) => void
   t: Translate
 }
 
@@ -151,6 +153,7 @@ export function UsageBarChart({
   groupBy = 'none',
   breakdown,
   costCoverage,
+  onDayDoubleClick,
   t,
 }: UsageBarChartProps) {
   const [width, setWidth] = useState(DEFAULT_CHART_WIDTH)
@@ -232,7 +235,8 @@ export function UsageBarChart({
   const xTicks = buildXTicks(series.length, plotWidth)
   const activeIndex = hoverIndex ?? focusIndex
   const activePoint = activeIndex !== null ? series[activeIndex] : undefined
-  const showTooltip = activePoint !== undefined && !isZeroUsage(activePoint)
+  const showTooltip = activeLegendKey === null && activePoint !== undefined && !isZeroUsage(activePoint)
+  const dayDrillDown = granularity === 'day' ? onDayDoubleClick : undefined
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
   const frameHeight = actualWidth > 0 && width > 0
@@ -290,6 +294,11 @@ export function UsageBarChart({
 
   const activate = (index: number): void => {
     setHoverIndex(previous => previous === index ? previous : index)
+  }
+
+  const clearBarSelection = (): void => {
+    setHoverIndex(null)
+    setFocusIndex(null)
   }
 
   const focusSlot = (index: number): void => {
@@ -399,7 +408,10 @@ export function UsageBarChart({
                             className="dsh-ai-usage-chartLegendTrigger"
                             tabIndex={0}
                             aria-describedby={bubbleId}
-                            onPointerEnter={() => { setLegendHoverKey(entry.key) }}
+                            onPointerEnter={() => {
+                              clearBarSelection()
+                              setLegendHoverKey(entry.key)
+                            }}
                             onPointerDown={() => { setLegendHoverKey(entry.key) }}
                             onPointerLeave={() => {
                               setLegendHoverKey(current => current === entry.key ? null : current)
@@ -407,7 +419,10 @@ export function UsageBarChart({
                             onPointerCancel={() => {
                               setLegendHoverKey(current => current === entry.key ? null : current)
                             }}
-                            onFocus={() => { setLegendFocusKey(entry.key) }}
+                            onFocus={() => {
+                              clearBarSelection()
+                              setLegendFocusKey(entry.key)
+                            }}
                             onBlur={() => {
                               setLegendFocusKey(current => current === entry.key ? null : current)
                             }}
@@ -579,6 +594,10 @@ export function UsageBarChart({
                           onPointerDown={() => { activate(index) }}
                           onPointerLeave={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onPointerCancel={() => { setHoverIndex(previous => previous === index ? null : previous) }}
+                          onDoubleClick={dayDrillDown === undefined
+                            ? undefined
+                            : () => { dayDrillDown(point.bucketMs) }}
+                          style={dayDrillDown === undefined ? undefined : { cursor: 'pointer' }}
                           onFocus={() => {
                             setHoverIndex(null)
                             setFocusIndex(previous => previous === index ? previous : index)

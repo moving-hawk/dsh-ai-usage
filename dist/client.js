@@ -3419,7 +3419,7 @@ function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, met
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, t }) {
+function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
@@ -3490,7 +3490,8 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const xTicks = buildXTicks(series.length, plotWidth);
 	const activeIndex = hoverIndex ?? focusIndex;
 	const activePoint = activeIndex !== null ? series[activeIndex] : void 0;
-	const showTooltip = activePoint !== void 0 && !isZeroUsage(activePoint);
+	const showTooltip = activeLegendKey === null && activePoint !== void 0 && !isZeroUsage(activePoint);
+	const dayDrillDown = granularity === "day" ? onDayDoubleClick : void 0;
 	const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : void 0;
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
 	const frameHeight = actualWidth > 0 && width > 0 ? CHART_HEIGHT * (actualWidth / width) : CHART_HEIGHT;
@@ -3527,6 +3528,10 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const emptyMessage = metric === "tokens" ? t("chart.empty") : costCoverage === "none" ? t("chart.noPricing") : t("chart.empty");
 	const activate = (index) => {
 		setHoverIndex((previous) => previous === index ? previous : index);
+	};
+	const clearBarSelection = () => {
+		setHoverIndex(null);
+		setFocusIndex(null);
 	};
 	const focusSlot = (index) => {
 		setHoverIndex(null);
@@ -3614,6 +3619,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 								tabIndex: 0,
 								"aria-describedby": bubbleId,
 								onPointerEnter: () => {
+									clearBarSelection();
 									setLegendHoverKey(entry.key);
 								},
 								onPointerDown: () => {
@@ -3626,6 +3632,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 									setLegendHoverKey((current) => current === entry.key ? null : current);
 								},
 								onFocus: () => {
+									clearBarSelection();
 									setLegendFocusKey(entry.key);
 								},
 								onBlur: () => {
@@ -3777,6 +3784,10 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 							onPointerCancel: () => {
 								setHoverIndex((previous) => previous === index ? null : previous);
 							},
+							onDoubleClick: dayDrillDown === void 0 ? void 0 : () => {
+								dayDrillDown(point.bucketMs);
+							},
+							style: dayDrillDown === void 0 ? void 0 : { cursor: "pointer" },
 							onFocus: () => {
 								setHoverIndex(null);
 								setFocusIndex((previous) => previous === index ? previous : index);
@@ -4006,6 +4017,16 @@ function UsagePage({ t, connection }) {
 		setPricingRefreshTick((tick) => tick + 1);
 		if (pricingOk) setFeedback("refreshed");
 	};
+	const handleDayDoubleClick = (bucketStartMs) => {
+		const day = formatDateInput(new Date(bucketStartMs));
+		setFilter((current) => ({
+			...current,
+			range: "custom",
+			startDate: day,
+			endDate: day,
+			granularity: "hour"
+		}));
+	};
 	(0, react.useEffect)(() => {
 		if (feedback !== "refreshed") return;
 		const timer = setTimeout(() => {
@@ -4126,6 +4147,7 @@ function UsagePage({ t, connection }) {
 									onMetricChange: setMetric,
 									groupBy,
 									costCoverage,
+									onDayDoubleClick: handleDayDoubleClick,
 									t
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {

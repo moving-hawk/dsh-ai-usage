@@ -36,6 +36,7 @@ const hourBucketSchema: z.ZodType<HourBucket> = z.object({
   hourEpochMs: z.number().int().nonnegative(),
   provider: z.string(),
   model: z.string(),
+  workdir: z.string().optional(),
   inputTokens: z.number().nonnegative(),
   outputTokens: z.number().nonnegative(),
   cacheReadTokens: z.number().nonnegative(),

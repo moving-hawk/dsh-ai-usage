@@ -12,7 +12,7 @@ import type { RpcConnection } from '../rpc.ts'
 import { queryUsage, refreshPricing } from '../rpc.ts'
 import type { Translate } from '../locales.ts'
 import { loadUiPrefs, saveUiPrefs } from '../persisted-state.ts'
-import { customRangeProblem, defaultGranularity, initialRangeDates } from '../range.ts'
+import { customRangeProblem, defaultGranularity, formatDateInput, initialRangeDates } from '../range.ts'
 import {
   buildUsageQueryParams,
   createUsageQueryState,
@@ -172,6 +172,17 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     if (pricingOk) setFeedback('refreshed')
   }
 
+  const handleDayDoubleClick = (bucketStartMs: number): void => {
+    const day = formatDateInput(new Date(bucketStartMs))
+    setFilter(current => ({
+      ...current,
+      range: 'custom',
+      startDate: day,
+      endDate: day,
+      granularity: 'hour',
+    }))
+  }
+
   useEffect(() => {
     if (feedback !== 'refreshed') return
     const timer = setTimeout(() => { setFeedback('idle') }, REFRESH_FEEDBACK_MS)
@@ -306,6 +317,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       onMetricChange={setMetric}
                       groupBy={groupBy}
                       costCoverage={costCoverage}
+                      onDayDoubleClick={handleDayDoubleClick}
                       t={t}
                     />
                     <BreakdownTable

@@ -1227,3 +1227,80 @@ test('shortened legend titles and provider subtitles keep the raw model id in ti
   tree = plain.render()
   assert.equal(byClass(tree, 'dsh-ai-usage-chartLegendModel')[0]!.props.title, undefined)
 })
+
+test('hovering or focusing a legend item hides a bar tooltip left active by focus or click', () => {
+  const breakdown = [breakdownRow('pa', 'vendor/model-a', { input: 100 }, 1)]
+  const point = makeSourcePoint(0, [makeSource('pa', 'vendor/model-a', 100, 1)])
+  const { render } = setup([point], { breakdown })
+  const barTooltipCount = (tree: unknown): number => byClass(tree, 'dsh-ai-usage-tooltip').length
+  const activeBarCount = (tree: unknown): number => byClass(tree, 'dsh-ai-usage-barActive').length
+  const legendItems = (tree: unknown): JsxElement[] => byClass(tree, 'dsh-ai-usage-chartLegendItem')
+
+  // Focus the bar, click it, then move the pointer off the chart: focus keeps the tooltip alive.
+  let tree = render()
+  const slot = () => byClass(tree, 'dsh-ai-usage-barSlot')[0]!
+  slot().props.onPointerEnter()
+  slot().props.onPointerDown()
+  slot().props.onFocus()
+  slot().props.onPointerLeave()
+  tree = render()
+  assert.equal(barTooltipCount(tree), 1)
+  assert.equal(activeBarCount(tree), 1)
+
+  // Hovering a legend item clears the stale bar selection and shows the legend bubble.
+  byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(barTooltipCount(tree), 0, 'the bar tooltip is hidden while the legend is hovered')
+  assert.equal(activeBarCount(tree), 0, 'no bar stays highlighted by stale hover/focus state')
+  assert.match(
+    String(legendItems(tree)[0]!.props.className),
+    /dsh-ai-usage-chartLegendItemActive/,
+  )
+  const bubble = byClass(tree, 'dsh-ai-usage-chartLegendBubble')[0]!
+  assert.equal(bubble.props.role, 'tooltip')
+  assert.equal(bubble.props.id, byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props['aria-describedby'])
+  assert.match(collectText(bubble), /\$1\.00/)
+
+  // Leaving the legend keeps the bar tooltip hidden; focusing it clears the bar focus state too.
+  byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onPointerLeave()
+  tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(barTooltipCount(tree), 1)
+
+  byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onFocus()
+  tree = render()
+  assert.equal(barTooltipCount(tree), 0)
+  assert.equal(activeBarCount(tree), 0)
+  assert.ok(byClass(tree, 'dsh-ai-usage-chartLegendBubble')[0])
+  byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onBlur()
+  tree = render()
+  assert.equal(barTooltipCount(tree), 0)
+})
+
+test('double-clicking a day bucket drills into that day and never fires for hourly buckets', () => {
+  const series = [makePoint(0, 100, 1), makePoint(1, 200, 2)]
+  const calls: number[] = []
+  const onDayDoubleClick = (bucketStartMs: number): void => { calls.push(bucketStartMs) }
+
+  const day = setup(series, { granularity: 'day', onDayDoubleClick })
+  let tree = day.render()
+  let slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(typeof slots[0]!.props.onDoubleClick, 'function')
+  assert.deepEqual(slots[0]!.props.style, { cursor: 'pointer' })
+  slots[1]!.props.onDoubleClick()
+  assert.deepEqual(calls, [series[1]!.bucketMs])
+
+  const hour = setup(series, { granularity: 'hour', onDayDoubleClick })
+  tree = hour.render()
+  slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(slots[0]!.props.onDoubleClick, undefined)
+  assert.equal(slots[0]!.props.style, undefined)
+
+  const noCallback = setup(series, { granularity: 'day' })
+  tree = noCallback.render()
+  slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(slots[0]!.props.onDoubleClick, undefined)
+  assert.equal(slots[0]!.props.style, undefined)
+  assert.deepEqual(calls, [series[1]!.bucketMs])
+})
