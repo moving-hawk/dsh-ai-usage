@@ -37,6 +37,9 @@
     "providerAll": "All providers",
     "modelLabel": "Model",
     "modelAll": "All models",
+    "workdirLabel": "Workdir",
+    "workdirAll": "All Workdirs",
+    "workdirUncategorized": "Uncategorized",
     "startDate": "Start date",
     "endDate": "End date",
     "customRangeMissing": "Select both a start date and an end date.",
@@ -85,6 +88,7 @@
     "sources": "Sources",
     "sourceDetails": "Source details",
     "close": "Close",
+    "legendItems": "{count} items",
     "moreSources": "Click to see all"
   },
   "table": {

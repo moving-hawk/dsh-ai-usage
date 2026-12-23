@@ -31,7 +31,9 @@ export interface RawTokenUsage {
 }
 
 /**
- * One UTC-hour bucket keyed by `${hourEpochMs}|${provider}|${model}`.
+ * One UTC-hour bucket keyed by hour, provider, model, and normalized workdir
+ * (the workdir dimension is omitted from the key for the uncategorized `''`
+ * bucket so old ledgers keep their keys).
  * Ledger rows are append-only: deleting a session never decrements them.
  */
 export interface HourBucket extends TokenCounts {
@@ -39,6 +41,11 @@ export interface HourBucket extends TokenCounts {
   hourEpochMs: number
   provider: string
   model: string
+  /**
+   * Normalized main-repository workdir. Omitted (or `''`) for usage whose
+   * source session is gone or had no cwd.
+   */
+  workdir?: string
   updatedAt: number
 }
 
@@ -129,6 +136,12 @@ export interface UsageQueryParams {
   range?: UsageRangePreset
   provider?: string
   model?: string
+  /**
+   * Optional normalized workdir filter. `undefined` means all workdirs;
+   * `''` (or the `'__uncategorized__'` UI sentinel, normalized by the Host)
+   * selects the uncategorized bucket.
+   */
+  workdir?: string
 }
 
 /**
@@ -147,6 +160,8 @@ export interface UsageHistoryQueryParams {
   tzOffsetMinutes: number
   provider?: string
   model?: string
+  /** Same semantics as {@link UsageQueryParams.workdir}. */
+  workdir?: string
 }
 
 /** Any payload accepted by `usage.query`. */
@@ -252,11 +267,16 @@ export interface UsageSummary extends TokenCounts {
   costParts?: UsageCostParts
 }
 
-/** Filter choices available in the queried time range (before provider/model filtering). */
+/** Filter choices available in the queried time range (before provider/model/workdir filtering). */
 export interface UsageFilterOptions {
   providers: string[]
   models: string[]
   modelsByProvider: Record<string, string[]>
+  /**
+   * Workdirs observed in the queried range, sorted ascending with the
+   * uncategorized `''` entry last when present.
+   */
+  workdirs?: string[]
 }
 
 /** Pricing catalog freshness reported with each query result. */

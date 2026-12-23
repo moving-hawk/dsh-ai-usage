@@ -143,7 +143,7 @@ Client 通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 调�
 
 | Method | 入参 | 返回值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `usage.query` | `{ startMs, endMs, granularity: 'hour' \| 'day', tzOffsetMinutes, provider?, model? }` | `{ summary, series, breakdown, filters, pricingMeta }` | 核心查询接口：返回区间总计、时间序列点、按 Provider/Model 分组明细、可用筛选项及价格表刷新时间 |
+| `usage.query` | `{ startMs, endMs, granularity: 'hour' \| 'day', tzOffsetMinutes, provider?, model?, workdir? }` | `{ summary, series, breakdown, filters, pricingMeta }` | 核心查询接口：返回区间总计、时间序列点、按 Provider/Model 分组明细、可用筛选项（含 `workdirs`）及价格表刷新时间 |
 | `pricing.refresh` | `{ force?: boolean }` | `{ ok, modelCount, fetchedAt, fromCache }` | 手动触发刷新 `models.dev/api.json`（带 `If-None-Match`） |
 | `indexer.status` | `{}` | `{ ready, scannedSessions, bucketCount, lastEventAt }` | 获取账本索引状态 |
 
@@ -158,9 +158,9 @@ Client 通过 `ctx.connection.rpc.call('/ai-usage', method, args, signal)` 调�
   - `main`：`{ key: 'ai-usage' }`
 - **页面结构**（参考 `@deepseek-ai/dsh-client-ui-schedule` 与 `@deepseek-ai/dsh-client-ui-plugin-manager` 的留白、标题栏与卡片层级）：
   1. **顶部栏**：仅放标题、「更新价格」和「刷新数据」。单击直接更新价格，不弹面板；更新中禁止重复触发，成功短暂显示「已更新」，失败可重试。更新时间和模型数仅作辅助提示。
-  2. **筛选栏**：快捷时间区间（近 24 小时 / 近 7 天 / 近 30 天 / 自定义起止日期）+ 粒度切换（按小时 / 按天）+ Provider 下拉 + Model 下拉。
+  2. **筛选栏**：快捷时间区间（近 24 小时 / 近 7 天 / 近 30 天 / 自定义起止日期）+ 粒度切换（按小时 / 按天）+ Provider 下拉 + Model 下拉 + 工作目录（`workdir`）下拉。`workdir` 在账本分桶时自动将 worktree 路径（如 `*/.agents/worktrees/*` 等）归并至主仓库目录；旧版未记录 `workdir` 的账本在本地 Session 文件仍存在时自动回溯重建补齐，缺失来源的历史桶归入「未分类」。下拉菜单默认显示末级目录名，同名冲突时附带父级路径区分。
   3. **摘要条**：四格等高，标签在上、数值在下，整体垂直居中，不留第三行。点击 Token 或金额时原格替换为 2×2 的输入、输出、缓存读写；命中率替换为命中、未命中；再点复原。请求为静态值。切换不改变栏高、无浮层。金额标签不用货币符号，数字加 $，未知为 —，不附加部分报价说明。
-  4. **柱状图**：Token / 金额切换。按时段堆叠来源，并与明细表的分组模式（不合并 / 按模型合并 / 按 Provider 合并）同步聚合（按模型合并时复用与明细表一致的 `canonicalModel` / 归一化对齐规则）；按全区间总 Token（同值时按已知金额、再按 key）选出前四名固定着色，其余合并，切换 Token / 金额与单柱之间均不重排颜色；图例与明细色块使用微倒角小方块以区分明细表的状态圆点。悬停气泡采用紧凑排版：表头 2 行左右对称（左：时间 / 总计，右：主指标 / 次指标），来源行左侧展示来源名与副标题、右侧上下双行展示主指标（上行更亮、字号略大）与次指标（下行较暗、字号略小），随 Token / 金额切换自动翻转；空间不足时减少展示条数。零值不虚增，未知金额不当成免费。支持触摸和键盘操作。
+  4. **柱状图**：Token / 金额切换。按时段堆叠来源，并与明细表的分组模式（不合并 / 按模型合并 / 按 Provider 合并）同步聚合（按模型合并时复用与明细表一致的 `canonicalModel` / 归一化对齐规则）；按当前指标全区间前四名独立着色、其余合并为「其他」，颜色槽位以全区间 Token 前四名为锚点，切换 Token / 金额时共有模型保持原色不变，仅将腾出槽位分给新进入前四名的模型；图例与明细色块使用微倒角小方块以区分明细表的状态圆点。图例项支持悬停轻量气泡（单行水平展示 `Token · 金额 · 缓存率`，当前主指标略提亮，「其他」附注项数）并联动高亮柱状图中对应的色块、压暗其余分段。悬停柱子气泡采用紧凑排版：表头 2 行左右对称（左：时间 / 总计，右：主指标 / 次指标），来源行左侧展示来源名与副标题、右侧上下双行展示主指标（上行更亮、字号略大）与次指标（下行较暗、字号略小），随 Token / 金额切换自动翻转；空间不足时减少展示条数。零值不虚增，未知金额不当成免费。支持触摸和键盘操作。
   5. **Provider / Model 明细表**：展示每个 `(provider, model)` 的请求数、输入/输出/缓存 Token、缓存命中率（纯单行百分比，分母为 `inputTokens + cacheReadTokens + cacheWriteTokens`，分母为 0 时显示 `—`）、预估费用、以及匹配状态点与悬浮提示（已匹配 / 参考官方价 / 免费 / 无价格 / 未匹配）。
      - **主次联动与表头排序**：双值列（输入 / 输出 / 缓存读 / 总计）的主行与次行随柱状图指标联动——柱状图看 Token 时 Token 在上更亮、金额在下较暗；切到金额时金额在上更亮、Token 在下较暗。默认按最近使用时间（`lastUsedAt`）降序（缺失或相同时回退总费用/总 Token 降序）；点击数值列表头按「默认 → 降序 → 升序 → 默认」三态循环，双值列按当前柱状图指标（Token 或金额）排序，未知报价始终沉底。
      - **分组与跨 Provider 模型名对齐**：底部栏为左侧搜索框与右侧向上展开的分组菜单，默认不合并（明细视图），支持切换为「按模型合并」或「按 Provider 合并」。按模型合并时优先按 Host 透出的 `canonicalModel`（剥离 provider 前缀后的规范模型名）对齐，未匹配时按路径末段小写去后缀归一化对齐；主行显示规范名，悬浮提示保留各 Provider 原始模型名。合并后按总 Token 重算缓存命中率，搜索同时匹配组内模型与 Provider。

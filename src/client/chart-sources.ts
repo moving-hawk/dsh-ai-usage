@@ -16,6 +16,7 @@ import {
 import type { ChartMetric } from './chart-scale.ts'
 import { formatUsd } from './format.ts'
 import { isUnknownPricingStatus, type CostCoverage } from './cost-coverage.ts'
+import { modelDisplayName } from './model-display.ts'
 
 /** One raw provider/model source of a period, as returned by the Host. */
 export interface ChartSource extends TokenCounts {
@@ -102,6 +103,10 @@ export interface ChartLegendEntry {
   label: string
   /** Muted second line, e.g. the provider or a provider/model count. */
   subtitle?: string
+  /** Raw model id when the primary label shortened it (for a title hint). */
+  fullLabel?: string
+  /** Raw single-model id when a provider-group subtitle shortened it. */
+  fullSubLabel?: string
   value: number
   colorSlot: SourceColorSlot
 }
@@ -146,7 +151,7 @@ interface SourceAggregate {
   hasUnknownCost: boolean
   pricingStatus: PricingStatus
   providers: Set<string>
-  /** Distinct aligned model keys mapped to a clean display name. */
+  /** Distinct aligned model keys mapped to the first raw model id seen. */
   models: Map<string, string>
   displayFallback: string
   displayCanonical?: string
@@ -301,7 +306,7 @@ function addSourceToAggregate(aggregate: SourceAggregate, source: ChartSource): 
     : weakerPricingStatus(aggregate.pricingStatus, source.pricingStatus)
   aggregate.providers.add(source.provider)
   const modelKey = modelMergeKey(source)
-  if (!aggregate.models.has(modelKey)) aggregate.models.set(modelKey, displayModelName(source))
+  if (!aggregate.models.has(modelKey)) aggregate.models.set(modelKey, source.model)
   const display = displayModelName(source)
   if (typeof source.canonicalModel === 'string' && source.canonicalModel.trim() !== '') {
     if (aggregate.displayCanonical === undefined) aggregate.displayCanonical = display
@@ -317,6 +322,10 @@ interface AggregateView {
   /** Legend primary line (short model name in the ungrouped view). */
   legendLabel: string
   subtitle?: string
+  /** Raw model id when the primary label was shortened. */
+  fullLabel?: string
+  /** Raw model id when the provider-mode single-model subtitle was shortened. */
+  fullSubLabel?: string
   provider?: string
   model?: string
 }
@@ -327,10 +336,12 @@ function viewOf(
   labels?: ChartGroupLabelForms,
 ): AggregateView {
   if (groupBy === 'none') {
+    const shortModel = modelDisplayName(aggregate.model)
     return {
-      label: aggregate.model,
-      legendLabel: shortModelName(aggregate.model) || aggregate.model,
+      label: shortModel,
+      legendLabel: shortModel,
       subtitle: aggregate.provider,
+      ...(shortModel === aggregate.model ? {} : { fullLabel: aggregate.model }),
       provider: aggregate.provider,
       model: aggregate.model,
     }
@@ -355,7 +366,11 @@ function viewOf(
   }
   const provider = aggregate.provider
   const count = aggregate.models.size
-  const singleModel = count === 1 ? aggregate.models.values().next().value as string | undefined : undefined
+  const rawSingleModel = count === 1 ? aggregate.models.values().next().value as string | undefined : undefined
+  const singleModel = rawSingleModel === undefined ? undefined : modelDisplayName(rawSingleModel)
+  const fullSubLabel = rawSingleModel !== undefined && rawSingleModel !== singleModel
+    ? rawSingleModel
+    : undefined
   const subtitle = count === 0
     ? undefined
     : count === 1
@@ -365,6 +380,7 @@ function viewOf(
     label: provider,
     legendLabel: provider,
     subtitle,
+    ...(fullSubLabel === undefined ? {} : { fullSubLabel }),
     provider,
     model: singleModel,
   }
@@ -413,14 +429,65 @@ function aggregateMetricValue(
   return groupBy === 'none' ? aggregate.costUsd : aggregate.knownCostUsd
 }
 
+function compareCostAggregates(left: SourceAggregate, right: SourceAggregate): number {
+  if (left.knownCostUsd !== right.knownCostUsd) return right.knownCostUsd - left.knownCostUsd
+  if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens
+  return left.key < right.key ? -1 : left.key > right.key ? 1 : 0
+}
+
 /**
- * Assign palette slots by the stable token-rank order of the top sources, so
- * each source keeps the same color across bars, re-renders, and metric toggles.
+ * Select the active metric's top sources and their color slots.
+ *
+ * The token top four always anchor slots `0..3` in token-rank order. Under the
+ * cost metric the top four are re-selected by known cost, but any entry that
+ * also belongs to the token anchors keeps its original slot; only the slots
+ * freed by dropped token anchors are handed to new cost entrants in ascending
+ * order. This surfaces the biggest spenders without ever recoloring a shared
+ * model.
  */
-function assignColorSlots(topKeys: readonly string[]): Map<string, number> {
-  const slots = new Map<string, number>()
-  topKeys.slice(0, SOURCE_COLOR_COUNT).forEach((key, index) => slots.set(key, index))
-  return slots
+function selectTopSources(
+  aggregates: readonly SourceAggregate[],
+  metric: ChartMetric,
+  groupBy: BreakdownGroupBy,
+): { topAggregates: SourceAggregate[]; colorByKey: Map<string, number> } {
+  const tokenTop = aggregates.slice(0, TOP_SOURCE_LIMIT)
+  const anchorSlots = new Map<string, number>()
+  tokenTop.forEach((entry, index) => { anchorSlots.set(entry.key, index) })
+  if (metric === 'tokens') {
+    return { topAggregates: tokenTop, colorByKey: anchorSlots }
+  }
+
+  const costCandidates = aggregates.filter(entry => (
+    entry.knownCostUsd > 0 || aggregateMetricValue(entry, 'cost', groupBy) > 0
+  ))
+  const topAggregates = [...costCandidates].sort(compareCostAggregates).slice(0, TOP_SOURCE_LIMIT)
+  const colorByKey = new Map<string, number>()
+  const usedSlots = new Set<number>()
+  for (const entry of topAggregates) {
+    const anchor = anchorSlots.get(entry.key)
+    if (anchor === undefined) continue
+    colorByKey.set(entry.key, anchor)
+    usedSlots.add(anchor)
+  }
+  let nextFreeSlot = 0
+  for (const entry of topAggregates) {
+    if (colorByKey.has(entry.key)) continue
+    while (usedSlots.has(nextFreeSlot)) nextFreeSlot += 1
+    colorByKey.set(entry.key, nextFreeSlot)
+    usedSlots.add(nextFreeSlot)
+  }
+  return { topAggregates, colorByKey }
+}
+
+/** Flatten every raw source present in a series (used for legend stats fallbacks). */
+export function collectChartSources(points: readonly UsageSeriesPoint[]): ChartSource[] {
+  const sources: ChartSource[] = []
+  for (const point of points) {
+    const raw = readSources(point)
+    if (raw === undefined) continue
+    for (const source of raw) sources.push(source)
+  }
+  return sources
 }
 
 function sourceCoverage(sources: readonly ChartSource[]): CostCoverage {
@@ -561,10 +628,10 @@ export function buildChartSourcePlan(
   labels?: ChartGroupLabelForms,
 ): ChartSourcePlan {
   const aggregates = aggregateSources(points, groupBy)
-  const topAggregates = aggregates.slice(0, TOP_SOURCE_LIMIT)
+  const { topAggregates, colorByKey } = selectTopSources(aggregates, metric, groupBy)
   const topKeys = topAggregates.map(entry => entry.key)
   const topKeySet = new Set(topKeys)
-  const colorByKey = assignColorSlots(topKeys)
+  const foldedAggregates = aggregates.filter(entry => !topKeySet.has(entry.key))
 
   const legend: ChartLegendEntry[] = topAggregates.map(entry => {
     const slot = colorByKey.get(entry.key)
@@ -576,18 +643,21 @@ export function buildChartSourcePlan(
       model: view.model,
       label: view.legendLabel,
       subtitle: view.subtitle,
+      ...(view.fullLabel === undefined ? {} : { fullLabel: view.fullLabel }),
+      ...(view.fullSubLabel === undefined ? {} : { fullSubLabel: view.fullSubLabel }),
       value: aggregateMetricValue(entry, metric, groupBy),
       colorSlot: slot === undefined ? 'other' : slot as SourceColorSlot,
     }
   })
-  if (aggregates.length > topAggregates.length) {
+  if (foldedAggregates.length > 0) {
     legend.push({
       key: 'other',
       kind: 'other',
       label: otherLabel,
-      value: aggregates
-        .slice(TOP_SOURCE_LIMIT)
-        .reduce((sum, entry) => sum + aggregateMetricValue(entry, metric, groupBy), 0),
+      value: foldedAggregates.reduce(
+        (sum, entry) => sum + aggregateMetricValue(entry, metric, groupBy),
+        0,
+      ),
       colorSlot: 'other',
     })
   }

@@ -15,6 +15,7 @@ import type {
   UsageQueryInput,
   UsageQueryResult,
 } from '../shared/types.ts'
+import { WORKDIR_FILTER_UNCATEGORIZED } from '../shared/workdir.ts'
 import { resolveQueryRange, type QuickRange } from './range.ts'
 
 /** Filter fields that determine one query request. */
@@ -25,6 +26,8 @@ export interface UsageFilterInput {
   endDate: string
   provider: string
   model: string
+  /** `''` all workdirs, `'__uncategorized__'` uncategorized, else a normalized path. */
+  workdir?: string
 }
 
 /**
@@ -41,6 +44,7 @@ export function usageQueryKey(filter: UsageFilterInput, tzOffsetMinutes: number)
     ...(filter.range === 'custom' ? { startDate: filter.startDate, endDate: filter.endDate } : {}),
     provider: filter.provider,
     model: filter.model,
+    workdir: filter.workdir ?? '',
     tzOffsetMinutes,
   })
 }
@@ -60,16 +64,19 @@ export function buildUsageQueryParams(
   // "All history" bounds are resolved by the Host from the ledger; legacy
   // clients that always send explicit bounds remain supported by the Host.
   if (filter.range === 'all') {
+    const workdir = workdirParamOf(filter.workdir)
     return {
       range: 'all',
       granularity: filter.granularity,
       tzOffsetMinutes,
       ...(filter.provider === '' ? {} : { provider: filter.provider }),
       ...(filter.model === '' ? {} : { model: filter.model }),
+      ...(workdir === undefined ? {} : { workdir }),
     }
   }
   const range = resolveQueryRange(filter, now)
   if (!range.ok) return null
+  const workdir = workdirParamOf(filter.workdir)
   return {
     startMs: range.startMs,
     endMs: range.endMs,
@@ -77,7 +84,17 @@ export function buildUsageQueryParams(
     tzOffsetMinutes,
     ...(filter.provider === '' ? {} : { provider: filter.provider }),
     ...(filter.model === '' ? {} : { model: filter.model }),
+    ...(workdir === undefined ? {} : { workdir }),
   }
+}
+
+/**
+ * Convert the UI workdir state to the RPC value: `undefined` (omitted) for
+ * all workdirs, `''` for uncategorized, or the normalized path itself.
+ */
+function workdirParamOf(workdir: string | undefined): string | undefined {
+  if (workdir === undefined || workdir === '') return undefined
+  return workdir === WORKDIR_FILTER_UNCATEGORIZED ? '' : workdir
 }
 
 export interface QuerySnapshot {
@@ -127,7 +144,12 @@ export type UsageQueryAction =
   | { type: 'pricing/failure'; message: string }
 
 /** Empty filter options shown before the first successful query. */
-export const EMPTY_USAGE_FILTERS: UsageFilterOptions = { providers: [], models: [], modelsByProvider: {} }
+export const EMPTY_USAGE_FILTERS: UsageFilterOptions = {
+  providers: [],
+  models: [],
+  modelsByProvider: {},
+  workdirs: [],
+}
 
 /**
  * Create the initial query state before any request has been issued.

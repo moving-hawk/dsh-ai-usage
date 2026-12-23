@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { PricingCatalogItem, PricingListResult } from '../../shared/types.ts'
 import { formatUnitPrice } from '../format.ts'
 import type { Translate } from '../locales.ts'
+import { modelDisplayName } from '../model-display.ts'
 import { listPricing, type RpcConnection } from '../rpc.ts'
 
 export interface PricingCatalogCardProps {
@@ -164,20 +165,28 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map(item => (
-                    <tr key={`${item.provider}\u0000${item.model}`}>
-                      <td className="dsh-ai-usage-tdModel">
-                        <span className="dsh-ai-usage-modelText">
-                          <span className="dsh-ai-usage-modelName">{item.model}</span>
-                          <span className="dsh-ai-usage-modelProvider">{item.provider}</span>
-                        </span>
-                      </td>
-                      {priceCell(item.input)}
-                      {priceCell(item.output)}
-                      {priceCell(item.cacheRead)}
-                      {priceCell(item.cacheWrite)}
-                    </tr>
-                  ))}
+                  {items.map((item) => {
+                    const displayModel = modelDisplayName(item.model)
+                    return (
+                      <tr key={`${item.provider}\u0000${item.model}`}>
+                        <td className="dsh-ai-usage-tdModel">
+                          <span className="dsh-ai-usage-modelText">
+                            <span
+                              className="dsh-ai-usage-modelName"
+                              title={displayModel === item.model ? undefined : item.model}
+                            >
+                              {displayModel}
+                            </span>
+                            <span className="dsh-ai-usage-modelProvider">{item.provider}</span>
+                          </span>
+                        </td>
+                        {priceCell(item.input)}
+                        {priceCell(item.output)}
+                        {priceCell(item.cacheRead)}
+                        {priceCell(item.cacheWrite)}
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

@@ -10,6 +10,7 @@ import type { Translate } from '../locales.ts'
 import { customRangeProblem, defaultGranularity, type QuickRange } from '../range.ts'
 import { DatePickerMenu } from './DatePickerMenu.tsx'
 import { SelectMenu } from './SelectMenu.tsx'
+import { buildWorkdirOptions } from '../workdir-options.ts'
 
 export interface FilterBarValue {
   range: QuickRange
@@ -18,6 +19,8 @@ export interface FilterBarValue {
   endDate: string
   provider: string
   model: string
+  /** `''` all workdirs, `'__uncategorized__'` uncategorized, else a normalized path. */
+  workdir: string
 }
 
 export interface FilterBarProps {
@@ -34,6 +37,7 @@ const MENU_RANGE = 'dsh-ai-usage-filter-range'
 const MENU_GRANULARITY = 'dsh-ai-usage-filter-granularity'
 const MENU_PROVIDER = 'dsh-ai-usage-filter-provider'
 const MENU_MODEL = 'dsh-ai-usage-filter-model'
+const MENU_WORKDIR = 'dsh-ai-usage-filter-workdir'
 const MENU_START_DATE = 'dsh-ai-usage-filter-start-date'
 const MENU_END_DATE = 'dsh-ai-usage-filter-end-date'
 
@@ -75,6 +79,14 @@ export function FilterBar({ value, filters, onChange, t }: FilterBarProps) {
     { value: '', label: t('filter.modelAll') },
     ...modelChoices.map(model => ({ value: model, label: model })),
   ]
+  const workdirMenuOptions = buildWorkdirOptions(
+    filters.workdirs ?? [],
+    value.workdir ?? '',
+    {
+      all: t('filter.workdirAll'),
+      uncategorized: t('filter.workdirUncategorized'),
+    },
+  )
 
   const selectRange = (range: QuickRange): void => {
     onChange({ ...value, range, granularity: defaultGranularity(range) })
@@ -128,6 +140,15 @@ export function FilterBar({ value, filters, onChange, t }: FilterBarProps) {
           onChange={(next) => { onChange({ ...value, model: next }) }}
           open={openMenu === MENU_MODEL}
           onOpenChange={openOnly(MENU_MODEL)}
+        />
+        <SelectMenu
+          id={MENU_WORKDIR}
+          ariaLabel={t('filter.workdirLabel')}
+          value={value.workdir ?? ''}
+          options={workdirMenuOptions}
+          onChange={(next) => { onChange({ ...value, workdir: next }) }}
+          open={openMenu === MENU_WORKDIR}
+          onOpenChange={openOnly(MENU_WORKDIR)}
         />
       </div>
       {value.range === 'custom'

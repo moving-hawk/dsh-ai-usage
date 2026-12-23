@@ -23,6 +23,7 @@ const MESSAGES: Record<string, string> = {
   'chart.cost': 'Cost',
   'chart.other': 'Other',
   'chart.sources': 'Sources',
+  'chart.legendItems': '{count} items',
   'chart.totalTokens': 'Total tokens',
   'chart.tooltipCost': 'Cost',
   'table.short.total': 'Total',
@@ -445,10 +446,11 @@ test('stacked cost bars skip zero and unknown quotes and never inflate tiny segm
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
   const focused = render()
   const tooltip = byClass(focused, 'dsh-ai-usage-tooltip')[0]!
-  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 4)
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 3,
+    'two cost-bearing sources plus the folded other group')
   const text = collectText(tooltip)
   assert.match(text, /—/)
-  assert.match(text, /\$0\.00/)
+  assert.match(text, /\$10\.00/)
   assert.match(text, /100/)
   assert.doesNotMatch(text, /Known prices only/)
 })
@@ -477,13 +479,13 @@ test('hover and keyboard focus expose bucket sources in the tooltip without pinn
     'the compact tooltip fits all four top sources plus the folded other group')
   assert.deepEqual(
     modelTexts(tooltip),
-    ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'Other', 'vendor/model-d'],
-    'the range-wide top-four set is token-based, so model-e folds into Other under cost',
+    ['model-b', 'model-a', 'model-c', 'model-e', 'Other'],
+    'cost mode promotes model-e into the top four and folds the unpriced model-d into Other',
   )
   const tooltipText = collectText(tooltip)
   assert.match(tooltipText, /\$5\.00/)
   assert.match(tooltipText, /1,000/)
-  assert.doesNotMatch(tooltipText, /vendor\/model-e/)
+  assert.match(tooltipText, /model-e/)
   assert.doesNotMatch(tooltipText, /vendor\/model-f/)
   assert.doesNotMatch(tooltipText, /Known prices only/)
   const more = byClass(tooltip, 'dsh-ai-usage-tooltipMore')[0]
@@ -510,7 +512,7 @@ test('hover and keyboard focus expose bucket sources in the tooltip without pinn
   assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
 })
 
-test('legend order and source colors stay fixed across metric changes while tooltip rows follow the active metric', () => {
+test('legend order follows the active metric while shared sources keep their anchored colors and tooltip values flip', () => {
   const tokensHeavy = makeSource('pa', 'm-tokens-heavy', 1_000, 1)
   const costHeavy = makeSource('pb', 'm-cost-heavy', 100, 10)
   const point = makeSourcePoint(0, [tokensHeavy, costHeavy])
@@ -528,10 +530,24 @@ test('legend order and source colors stay fixed across metric changes while tool
   items = byClass(tree, 'dsh-ai-usage-chartLegendItem')
   assert.deepEqual(
     items.map(item => collectText(byClass(item, 'dsh-ai-usage-chartLegendModel')[0]!)),
-    ['m-tokens-heavy', 'm-cost-heavy'],
+    ['m-cost-heavy', 'm-tokens-heavy'],
+    'cost mode ranks the legend by cost',
   )
   const costSwatches = items.map(item => String(byClass(item, 'dsh-ai-usage-chartLegendSwatch')[0]!.props.className))
-  assert.deepEqual(costSwatches, tokensSwatches)
+  const swatchByModel = (names: string[], swatches: string[]): Map<string, string> => (
+    new Map(names.map((name, index) => [name, swatches[index]!]))
+  )
+  const tokenSwatchByModel = swatchByModel(['m-tokens-heavy', 'm-cost-heavy'], tokensSwatches)
+  const costSwatchByModel = swatchByModel(['m-cost-heavy', 'm-tokens-heavy'], costSwatches)
+  assert.equal(
+    costSwatchByModel.get('m-tokens-heavy'),
+    tokenSwatchByModel.get('m-tokens-heavy'),
+    'the token-anchored heavy source keeps its color',
+  )
+  assert.equal(
+    costSwatchByModel.get('m-cost-heavy'),
+    tokenSwatchByModel.get('m-cost-heavy'),
+  )
 
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
@@ -1002,12 +1018,23 @@ test('chart model grouping merges aligned cross-provider sources and keeps color
   assert.equal(collectText(byClass(deepseekValues, 'dsh-ai-usage-sourceValueSub')[0]!), '$3.00')
 
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
-  assert.deepEqual(legendLabels(tree), ['deepseek-v4.1-flash', 'gemini-4', 'Qwen-3'])
-  assert.deepEqual(legendSubtitles(tree), ['2 providers', 'google', 'deepseek-ai'])
-  assert.deepEqual(legendSwatches(tree), swatches, 'color slots stay fixed across the metric switch')
+  assert.deepEqual(
+    legendLabels(tree),
+    ['deepseek-v4.1-flash', 'gemini-4', 'Other'],
+    'the free model leaves the cost top four and folds into Other',
+  )
+  assert.deepEqual(legendSubtitles(tree), ['2 providers', 'google'])
+  const costSwatches = legendSwatches(tree)
+  assert.equal(costSwatches[0], swatches[0])
+  assert.equal(costSwatches[1], swatches[1], 'models shared with the token top four keep their colors')
+  assert.ok(costSwatches[2]!.includes('dsh-ai-usage-sourceOther'))
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.deepEqual(
+    byClass(tooltip, 'dsh-ai-usage-sourceModel').map(element => collectText(element)),
+    ['deepseek-v4.1-flash', 'gemini-4', 'Other'],
+  )
   const costRow = byClass(tooltip, 'dsh-ai-usage-sourceRow')[0]!
   const costValues = byClass(costRow, 'dsh-ai-usage-sourceValues')[0]!
   assert.equal(collectText(byClass(costValues, 'dsh-ai-usage-sourceValueMain')[0]!), '$3.00')
@@ -1057,4 +1084,146 @@ test('chart provider grouping folds models per provider and shows model count su
     byClass(tree, 'dsh-ai-usage-chartLegendModel').map(element => collectText(element)),
     ['openai', 'anthropic'],
   )
+})
+
+function breakdownRow(
+  provider: string,
+  model: string,
+  tokens: { input: number; output?: number; cacheRead?: number; cacheWrite?: number },
+  costUsd: number,
+  pricingStatus = 'matched',
+) {
+  const output = tokens.output ?? 0
+  const cacheRead = tokens.cacheRead ?? 0
+  const cacheWrite = tokens.cacheWrite ?? 0
+  return {
+    provider,
+    model,
+    inputTokens: tokens.input,
+    outputTokens: output,
+    cacheReadTokens: cacheRead,
+    cacheWriteTokens: cacheWrite,
+    reasoningTokens: 0,
+    requests: 1,
+    totalTokens: tokens.input + output + cacheRead + cacheWrite,
+    costUsd,
+    matchType: 'exact',
+    pricingStatus,
+    isReferencePrice: false,
+  }
+}
+
+test('legend hover and focus show a compact stats bubble and highlight matching bar segments', () => {
+  const sources = [
+    makeSource('pa', 'vendor/model-a', 1_010, 2),
+    makeSource('pb', 'vendor/model-b', 100, 3),
+    makeSource('pc', 'vendor/model-c', 80, 0.5),
+    makeSource('pd', 'vendor/model-d', 60, 0.4),
+    makeSource('pe', 'vendor/model-e', 30, 0.2),
+    makeSource('pf', 'vendor/model-f', 10, 0.1),
+  ]
+  const breakdown = [
+    breakdownRow('pa', 'vendor/model-a', { input: 100, output: 10, cacheRead: 900 }, 2),
+    breakdownRow('pb', 'vendor/model-b', { input: 100 }, 3),
+    breakdownRow('pc', 'vendor/model-c', { input: 80 }, 0.5),
+    breakdownRow('pd', 'vendor/model-d', { input: 60 }, 0.4),
+    breakdownRow('pe', 'vendor/model-e', { input: 10, cacheRead: 10, cacheWrite: 10 }, 0.2),
+    breakdownRow('pf', 'vendor/model-f', { input: 10 }, 0.1),
+  ]
+  const point = makeSourcePoint(0, sources)
+  const { render, hooks, UsageBarChart, props } = setup([point], { breakdown })
+
+  const triggers = (tree: unknown): JsxElement[] =>
+    byClass(tree, 'dsh-ai-usage-chartLegendTrigger')
+  const bubbles = (tree: unknown): JsxElement[] =>
+    byClass(tree, 'dsh-ai-usage-chartLegendBubble')
+  const segmentClasses = (tree: unknown): string[] =>
+    byClass(tree, 'dsh-ai-usage-barSegment').map(segment => String(segment.props.className))
+  const highlightedCount = (tree: unknown): number =>
+    segmentClasses(tree).filter(className => className.includes('dsh-ai-usage-barSegmentHighlight')).length
+  const dimmedCount = (tree: unknown): number =>
+    segmentClasses(tree).filter(className => className.includes('dsh-ai-usage-barSegmentDim')).length
+
+  let tree = render()
+  assert.equal(triggers(tree).length, 5)
+  assert.equal(bubbles(tree).length, 5)
+  assert.equal(bubbles(tree)[0]!.props.role, 'tooltip')
+  assert.equal(collectText(bubbles(tree)[0]!), '1,010 tok · $2.00 · 90.0%')
+  assert.equal(highlightedCount(tree), 0)
+  assert.equal(dimmedCount(tree), 0)
+
+  // Pointer hover on the first legend item: its bubble shows stats, and only
+  // bar segments belonging to that legend key stay highlighted.
+  triggers(tree)[0]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(collectText(bubbles(tree)[0]!), '1,010 tok · $2.00 · 90.0%')
+  const primarySegments = collectText(byClass(bubbles(tree)[0]!, 'dsh-ai-usage-chartLegendBubblePrimary')[0]!)
+  assert.equal(primarySegments, '1,010 tok', 'the active metric segment is emphasized')
+  assert.equal(highlightedCount(tree), 1)
+  assert.equal(dimmedCount(tree), 4)
+
+  // The folded Other entry adds its item count and highlights the other segment.
+  triggers(tree)[4]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(collectText(bubbles(tree)[4]!), '40 tok · $0.30 · 25.0% · 2 items')
+  assert.equal(highlightedCount(tree), 1)
+  assert.ok(segmentClasses(tree).some(className => (
+    className.includes('dsh-ai-usage-sourceOther')
+    && className.includes('dsh-ai-usage-barSegmentHighlight')
+  )))
+  assert.equal(dimmedCount(tree), 4)
+
+  // Focus highlights too; leaving/blurring restores every segment.
+  triggers(tree)[4]!.props.onPointerLeave()
+  triggers(tree)[1]!.props.onFocus()
+  tree = render()
+  assert.equal(highlightedCount(tree), 1)
+  assert.equal(dimmedCount(tree), 4)
+  triggers(tree)[1]!.props.onBlur()
+  tree = render()
+  assert.equal(highlightedCount(tree), 0)
+  assert.equal(dimmedCount(tree), 0)
+
+  triggers(tree)[0]!.props.onPointerEnter()
+  tree = render()
+  triggers(tree)[0]!.props.onPointerLeave()
+  tree = render()
+  assert.equal(highlightedCount(tree), 0)
+  assert.equal(dimmedCount(tree), 0)
+
+  // Switching to cost re-emphasizes the cost segment but keeps the shared color.
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  triggers(tree)[1]!.props.onPointerEnter()
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  assert.equal(
+    collectText(byClass(bubbles(tree)[1]!, 'dsh-ai-usage-chartLegendBubblePrimary')[0]!),
+    '$2.00',
+  )
+  assert.equal(highlightedCount(tree), 1)
+  assert.equal(dimmedCount(tree), 4)
+})
+
+test('shortened legend titles and provider subtitles keep the raw model id in title', () => {
+  const { render } = setup([
+    makeSourcePoint(0, [makeSource('pa', 'vendor/model-a', 10, 1)]),
+  ])
+  let tree = render()
+  const modelLabel = byClass(tree, 'dsh-ai-usage-chartLegendModel')[0]!
+  assert.equal(collectText(modelLabel), 'model-a')
+  assert.equal(modelLabel.props.title, 'vendor/model-a')
+
+  const provider = setup(
+    [makeSourcePoint(0, [makeSource('pa', 'vendor/model-x', 10, 1)])],
+    { groupBy: 'provider' },
+  )
+  tree = provider.render()
+  const providerLabel = byClass(tree, 'dsh-ai-usage-chartLegendProvider')[0]!
+  assert.equal(collectText(providerLabel), 'model-x')
+  assert.equal(providerLabel.props.title, 'vendor/model-x')
+
+  const plain = setup([
+    makeSourcePoint(0, [makeSource('pa', 'gpt-4o', 10, 1)]),
+  ])
+  tree = plain.render()
+  assert.equal(byClass(tree, 'dsh-ai-usage-chartLegendModel')[0]!.props.title, undefined)
 })

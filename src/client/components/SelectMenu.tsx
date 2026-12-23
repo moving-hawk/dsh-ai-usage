@@ -12,6 +12,8 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 export interface SelectOption {
   value: string
   label: string
+  /** Optional hover tooltip (e.g. the full workdir path). */
+  title?: string
 }
 
 export interface SelectMenuProps {
@@ -177,6 +179,7 @@ export function SelectMenu({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
+        title={selected?.title}
         onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
       >
@@ -216,6 +219,7 @@ export function SelectMenu({
                   id={`${id}-option-${index}`}
                   role="option"
                   aria-selected={isSelected}
+                  title={option.title}
                   tabIndex={-1}
                   className={`dsh-ai-usage-selectOption${isActive ? ' dsh-ai-usage-selectOptionActive' : ''}`}
                   onClick={() => { choose(option.value) }}

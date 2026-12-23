@@ -59,11 +59,14 @@ const sessionCursorSchema: z.ZodType<SessionCursor> = z.object({
 export interface PendingLedgerBatch {
   buckets: HourBucket[]
   cursors: SessionCursor[]
+  /** Bucket keys superseded by this batch (used by the workdir rebuild). */
+  deletedBucketKeys?: string[]
 }
 
 const pendingLedgerBatchSchema: z.ZodType<PendingLedgerBatch> = z.object({
   buckets: z.array(hourBucketSchema),
   cursors: z.array(sessionCursorSchema),
+  deletedBucketKeys: z.array(z.string()).optional(),
 }).strict()
 
 const pricingCatalogCacheSchema: z.ZodType<PricingCatalogCache> = z.object({
@@ -79,6 +82,12 @@ const pricingCatalogCacheSchema: z.ZodType<PricingCatalogCache> = z.object({
  */
 export interface LegacyUsageGlobal extends PricingCatalogCache {
   pendingBatch?: PendingLedgerBatch
+  /**
+   * Ledger layout marker. Version 2 means buckets carry the `workdir`
+   * dimension; an absent marker means a pre-workdir ledger that still needs
+   * the one-time session backfill.
+   */
+  ledgerVersion?: number
 }
 
 const legacyUsageGlobalSchema: z.ZodType<LegacyUsageGlobal> = z.object({
@@ -86,6 +95,7 @@ const legacyUsageGlobalSchema: z.ZodType<LegacyUsageGlobal> = z.object({
   fetchedAt: z.number(),
   models: z.array(pricingModelEntrySchema),
   pendingBatch: pendingLedgerBatchSchema.optional(),
+  ledgerVersion: z.number().int().nonnegative().optional(),
 }).strict()
 
 const bucketsTable: DomainTableSpec<string, HourBucket> = { valueSchema: hourBucketSchema }
@@ -209,6 +219,22 @@ export function clearedLegacyPricing(current: LegacyUsageGlobal): LegacyUsageGlo
     fetchedAt: 0,
     models: [],
     ...(current.pendingBatch === undefined ? {} : { pendingBatch: structuredClone(current.pendingBatch) }),
+    ...(current.ledgerVersion === undefined ? {} : { ledgerVersion: current.ledgerVersion }),
+  }
+}
+
+/**
+ * Current legacy global with the pending batch log removed, preserving pricing
+ * fields and the ledger schema marker.
+ * @param current - current legacy global value.
+ * @returns a copy without `pendingBatch`.
+ */
+export function clearedLegacyPendingBatch(current: LegacyUsageGlobal): LegacyUsageGlobal {
+  return {
+    ...(current.etag === undefined ? {} : { etag: current.etag }),
+    fetchedAt: current.fetchedAt,
+    models: current.models,
+    ...(current.ledgerVersion === undefined ? {} : { ledgerVersion: current.ledgerVersion }),
   }
 }
 

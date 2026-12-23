@@ -131,7 +131,7 @@ test('all falls back to today for an empty ledger', () => {
   assert.equal(daily.summary.totalTokens, 0)
   assert.equal(daily.summary.costUsd, 0)
   assert.deepEqual(daily.breakdown, [])
-  assert.deepEqual(daily.filters, { providers: [], models: [], modelsByProvider: {} })
+  assert.deepEqual(daily.filters, { providers: [], models: [], modelsByProvider: {}, workdirs: [] })
 
   const hourly = queryUsage([], matcher, metadata, {
     range: 'all',

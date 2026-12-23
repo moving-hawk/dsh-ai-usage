@@ -6,6 +6,7 @@
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { IndexerStatus, RawTokenUsage } from '../shared/types.ts'
 import type { UsageLedger } from './ledger.ts'
+import { resolveWorkdir as defaultResolveWorkdir } from './workdir.ts'
 
 /** Minimal structural view of a persisted session event. */
 export interface SessionEventLike {
@@ -18,11 +19,13 @@ export interface SessionEventLike {
 /** Minimal structural view of a session that owns a delivered event. */
 export interface SessionLike {
   id: string
+  /** Session creation metadata; `header.cwd` supplies the workdir. */
+  header?: { cwd?: string }
 }
 
 /** Minimal structural view of one `sessionPersistence.list` snapshot. */
 export interface PersistedSessionMetaLike {
-  header: { id: string }
+  header: { id: string; cwd?: string }
   eventCount?: number
   sizeBytes?: number
 }
@@ -168,6 +171,12 @@ export interface UsageIndexerOptions {
   watermarkSyncDelayMs?: number
   /** Optional initial session-persistence source for live watermark refreshes. */
   persistence?: SessionPersistenceSource
+  /**
+   * Resolve a raw session cwd to a normalized main-repository workdir.
+   * Defaults to the Host filesystem resolver (which also handles `.git`
+   * worktree files); tests may inject a pure stub.
+   */
+  resolveWorkdir?: (raw?: string) => string
 }
 
 interface BufferedEvent {
@@ -210,6 +219,8 @@ export class UsageIndexer {
   private readonly failedSessionIds = new Set<string>()
   private readonly watermarkTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly latestWatermarkRequest = new Map<string, number>()
+  private readonly sessionWorkdirs = new Map<string, string>()
+  private readonly resolveWorkdir: (raw?: string) => string
   private persistence: SessionPersistenceSource | undefined
   private watermarkEpoch = 0
   private watermarkRequestSeq = 0
@@ -233,6 +244,7 @@ export class UsageIndexer {
         ? Math.floor(configuredDelay)
         : DEFAULT_WATERMARK_SYNC_DELAY_MS
     this.persistence = options.persistence
+    this.resolveWorkdir = options.resolveWorkdir ?? defaultResolveWorkdir
   }
 
   /** Update the optional session-persistence source used for live `stat` syncs. */
@@ -272,6 +284,7 @@ export class UsageIndexer {
    */
   onSessionEvent(session: SessionLike, event: SessionEventLike): void {
     if (this.stopped) return
+    this.rememberSessionWorkdir(session)
     if (this.scanning || this.listFailed || this.failedSessionIds.has(session.id)) {
       this.bufferEvent(session.id, event)
       return
@@ -309,6 +322,9 @@ export class UsageIndexer {
     this.invalidateWatermarks()
     const activePersistence = persistence ?? this.persistence
     const pendingWatermarks: Promise<void>[] = []
+    const workdirBackfill = this.ledger.needsWorkdirBackfill
+    let backfillStarted = false
+    let backfillFailed = false
     try {
       let records: Awaited<ReturnType<HistorySource['listSessions']>> = []
       try {
@@ -321,67 +337,108 @@ export class UsageIndexer {
         }
       }
       if (!this.listFailed && !this.abortController.signal.aborted) {
-        const persistedMeta = await this.listPersistedMeta(activePersistence)
-        const listedSessionIds = new Set<string>()
-        for (const record of records) {
-          if (this.abortController.signal.aborted) break
-          const sessionId = record.header.id
-          listedSessionIds.add(sessionId)
-          this.scannedSessions += 1
-          const meta = persistedMeta.get(sessionId)
-          const cursor = this.ledger.getCursor(sessionId)
-          if (
-            !this.failedSessionIds.has(sessionId)
-            && !record.live
-            && record.persisted !== false
-            && cursorMatchesMeta(cursor, meta)
-          ) {
-            continue
-          }
+        if (workdirBackfill) {
           try {
-            const snapshot = await source.readSession(sessionId)
-            if (this.abortController.signal.aborted) break
-            const events = [...snapshot.events].sort((left, right) => left.seq - right.seq)
-            for (const event of events) {
-              if (this.abortController.signal.aborted) break
-              this.dispatch(sessionId, event)
-            }
-            if (this.abortController.signal.aborted) break
-            this.failedSessionIds.delete(sessionId)
-            if (meta !== undefined) {
-              pendingWatermarks.push(
-                this.ledger.markSessionScanned(sessionId, meta).catch((error: unknown) => {
-                  if (!this.abortController.signal.aborted) this.onError?.(error)
-                }),
-              )
-            }
+            await this.ledger.startWorkdirBackfill()
+            backfillStarted = true
           } catch (error) {
-            if (!this.abortController.signal.aborted) {
-              this.failedSessionIds.add(sessionId)
+            backfillFailed = true
+            this.onError?.(error)
+          }
+        }
+        if (!backfillFailed) {
+          const persistedMeta = await this.listPersistedMeta(activePersistence)
+          const listedSessionIds = new Set<string>()
+          for (const record of records) {
+            if (this.abortController.signal.aborted) break
+            const sessionId = record.header.id
+            listedSessionIds.add(sessionId)
+            this.scannedSessions += 1
+            const meta = persistedMeta.get(sessionId)
+            const cursor = this.ledger.getCursor(sessionId)
+            const headerCwd = this.cwdFromHeader(record.header)
+            this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(headerCwd))
+            if (
+              !workdirBackfill
+              && !this.failedSessionIds.has(sessionId)
+              && !record.live
+              && record.persisted !== false
+              && cursorMatchesMeta(cursor, meta)
+            ) {
+              continue
+            }
+            try {
+              const snapshot = await source.readSession(sessionId)
+              if (this.abortController.signal.aborted) break
+              if (headerCwd === undefined) {
+                const snapshotCwd = this.cwdFromHeader((snapshot as { session?: unknown }).session)
+                if (snapshotCwd !== undefined) {
+                  this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotCwd))
+                }
+              }
+              const events = [...snapshot.events].sort((left, right) => left.seq - right.seq)
+              for (const event of events) {
+                if (this.abortController.signal.aborted) break
+                this.dispatch(sessionId, event)
+              }
+              if (this.abortController.signal.aborted) break
+              this.failedSessionIds.delete(sessionId)
+              if (meta !== undefined) {
+                pendingWatermarks.push(
+                  this.ledger.markSessionScanned(sessionId, meta).catch((error: unknown) => {
+                    if (!this.abortController.signal.aborted) this.onError?.(error)
+                  }),
+                )
+              }
+            } catch (error) {
+              if (!this.abortController.signal.aborted) {
+                this.failedSessionIds.add(sessionId)
+                this.onError?.(error)
+              }
+            }
+          }
+          // A session deleted since its failed read is no longer listed: drop its
+          // failure mark so any buffered live events for it can drain.
+          if (!this.abortController.signal.aborted) {
+            for (const failedId of [...this.failedSessionIds]) {
+              if (!listedSessionIds.has(failedId)) this.failedSessionIds.delete(failedId)
+            }
+          }
+          await Promise.all(pendingWatermarks)
+          if (
+            backfillStarted
+            && !this.abortController.signal.aborted
+            && !this.listFailed
+            && this.failedSessionIds.size === 0
+          ) {
+            try {
+              await this.ledger.commitWorkdirBackfill()
+            } catch (error) {
+              backfillFailed = true
               this.onError?.(error)
             }
           }
         }
-        // A session deleted since its failed read is no longer listed: drop its
-        // failure mark so any buffered live events for it can drain.
-        if (!this.abortController.signal.aborted) {
-          for (const failedId of [...this.failedSessionIds]) {
-            if (!listedSessionIds.has(failedId)) this.failedSessionIds.delete(failedId)
-          }
-        }
-        await Promise.all(pendingWatermarks)
       }
     } finally {
+      if (backfillStarted && this.ledger.isBackfilling) {
+        try {
+          await this.ledger.abortWorkdirBackfill()
+        } catch (error) {
+          if (!this.abortController.signal.aborted) this.onError?.(error)
+        }
+      }
       // Only drain buffered live events when the listing succeeded; sessions
       // whose history could not be read keep their events buffered so their
       // cursors never advance past unread history.
-      if (!this.abortController.signal.aborted && !this.listFailed) {
+      if (!this.abortController.signal.aborted && !this.listFailed && !backfillFailed) {
         this.drainBuffer()
       }
       this.scanning = false
       this.invalidateWatermarks()
       this.scanCompleted = !this.abortController.signal.aborted
         && !this.listFailed
+        && !backfillFailed
         && this.failedSessionIds.size === 0
     }
   }
@@ -405,6 +462,18 @@ export class UsageIndexer {
     // Preserved events came from older buffered batches; keep them ahead of
     // anything appended while draining.
     if (preserved.length > 0) this.buffer.unshift(...preserved)
+  }
+
+  private cwdFromHeader(header: unknown): string | undefined {
+    if (typeof header !== 'object' || header === null) return undefined
+    const cwd = (header as { cwd?: unknown }).cwd
+    return typeof cwd === 'string' ? cwd : undefined
+  }
+
+  private rememberSessionWorkdir(session: SessionLike): void {
+    const cwd = this.cwdFromHeader(session.header)
+    if (cwd === undefined) return
+    this.sessionWorkdirs.set(session.id, this.resolveWorkdir(cwd))
   }
 
   private async listPersistedMeta(persistence?: SessionPersistenceSource): Promise<Map<string, SessionScanMeta>> {
@@ -495,12 +564,14 @@ export class UsageIndexer {
       if (Number.isFinite(event.time) && (this.lastEventAtValue === null || event.time > this.lastEventAtValue)) {
         this.lastEventAtValue = event.time
       }
+      const workdir = this.sessionWorkdirs.get(sessionId) ?? ''
       void this.ledger.recordEvent({
         sessionId,
         seq: event.seq,
         time: event.time,
         ...(extracted.provider === undefined ? {} : { provider: extracted.provider }),
         ...(extracted.model === undefined ? {} : { model: extracted.model }),
+        ...(workdir === '' ? {} : { workdir }),
         usage: extracted.usage,
       }).catch((error: unknown) => this.onError?.(error))
       return

@@ -7,11 +7,13 @@
  */
 
 import type { HourBucket, RawTokenUsage, SessionCursor } from '../shared/types.ts'
+import { normalizeWorkdir } from '../shared/workdir.ts'
 import type {
   LegacyGlobalLike,
   LegacyUsageGlobal,
   PendingLedgerBatch,
 } from './domain.ts'
+import { clearedLegacyPendingBatch } from './domain.ts'
 
 export type { PendingLedgerBatch } from './domain.ts'
 
@@ -19,10 +21,23 @@ export const HOUR_MS = 3_600_000
 /** Provider/model placeholder used when neither the event nor the cursor knows the route. */
 export const UNKNOWN_PROVIDER = 'unknown'
 export const UNKNOWN_MODEL = 'unknown'
+/** Current ledger layout version (`2` adds the workdir bucket dimension). */
+export const LEDGER_SCHEMA_VERSION = 2
 
-/** Deterministic bucket key: `${hourEpochMs}|${provider}|${model}`. */
-export function hourBucketKey(hourEpochMs: number, provider: string, model: string): string {
-  return `${hourEpochMs}|${provider}|${model}`
+/**
+ * Deterministic bucket key. Uncategorized buckets keep the legacy
+ * `${hourEpochMs}|${provider}|${model}` key; categorized buckets append
+ * `\0${workdir}` so old ledger rows stay readable and overwritable in place.
+ */
+export function hourBucketKey(
+  hourEpochMs: number,
+  provider: string,
+  model: string,
+  workdir?: string,
+): string {
+  const normalized = normalizeWorkdir(workdir)
+  const base = `${hourEpochMs}|${provider}|${model}`
+  return normalized === '' ? base : `${base}\u0000${normalized}`
 }
 
 export interface LedgerSnapshot {
@@ -35,6 +50,14 @@ export interface LedgerStore {
   load(): Promise<LedgerSnapshot>
   putBucket(bucket: HourBucket): Promise<void>
   putCursor(cursor: SessionCursor): Promise<void>
+  /** Remove one bucket row by its canonical {@link hourBucketKey}. */
+  deleteBucket?(key: string): Promise<void>
+  /**
+   * Ledger layout marker stored outside the tables. Implementations that omit
+   * it are treated as already current (tests and in-memory stores).
+   */
+  getSchemaVersion?(): number | undefined
+  setSchemaVersion?(version: number): Promise<void>
   /** Durable in-flight batch log (rows are absolute snapshots). */
   readPendingBatch?(): PendingLedgerBatch | undefined
   /** Persist the batch log before writing any of its rows. */
@@ -55,6 +78,9 @@ function clonePendingBatch(batch: PendingLedgerBatch): PendingLedgerBatch {
   return {
     buckets: batch.buckets.map(cloneBucket),
     cursors: batch.cursors.map(cloneCursor),
+    ...(batch.deletedBucketKeys === undefined
+      ? {}
+      : { deletedBucketKeys: [...batch.deletedBucketKeys] }),
   }
 }
 
@@ -72,6 +98,9 @@ export async function recoverPendingBatch(store: LedgerStore): Promise<boolean> 
   if (pending === undefined) return false
   for (const bucket of pending.buckets) await store.putBucket(cloneBucket(bucket))
   for (const cursor of pending.cursors) await store.putCursor(cloneCursor(cursor))
+  if (typeof store.deleteBucket === 'function') {
+    for (const key of pending.deletedBucketKeys ?? []) await store.deleteBucket(key)
+  }
   if (typeof store.clearPendingBatch !== 'function') {
     throw new Error('ledger store cannot clear a pending batch log')
   }
@@ -84,6 +113,15 @@ export class MemoryLedgerStore implements LedgerStore {
   private readonly buckets = new Map<string, HourBucket>()
   private readonly cursors = new Map<string, SessionCursor>()
   private pendingBatch: PendingLedgerBatch | undefined
+  private schemaVersion: number
+
+  /**
+   * @param schemaVersion - initial ledger layout marker; defaults to current.
+   *   Pass `1` to simulate a pre-workdir ledger in tests.
+   */
+  constructor(schemaVersion: number = LEDGER_SCHEMA_VERSION) {
+    this.schemaVersion = schemaVersion
+  }
 
   async load(): Promise<LedgerSnapshot> {
     return {
@@ -93,11 +131,26 @@ export class MemoryLedgerStore implements LedgerStore {
   }
 
   async putBucket(bucket: HourBucket): Promise<void> {
-    this.buckets.set(hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model), cloneBucket(bucket))
+    this.buckets.set(
+      hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model, bucket.workdir),
+      cloneBucket(bucket),
+    )
   }
 
   async putCursor(cursor: SessionCursor): Promise<void> {
     this.cursors.set(cursor.sessionId, cloneCursor(cursor))
+  }
+
+  async deleteBucket(key: string): Promise<void> {
+    this.buckets.delete(key)
+  }
+
+  getSchemaVersion(): number | undefined {
+    return this.schemaVersion
+  }
+
+  async setSchemaVersion(version: number): Promise<void> {
+    this.schemaVersion = version
   }
 
   readPendingBatch(): PendingLedgerBatch | undefined {
@@ -117,6 +170,7 @@ export class MemoryLedgerStore implements LedgerStore {
 export interface LedgerTable<V> {
   entries(): IterableIterator<[string, V]>
   put(key: string, value: V): Promise<void>
+  delete?(key: string): Promise<boolean>
 }
 
 export interface LedgerDomainTables {
@@ -149,11 +203,26 @@ export class StorageDomainLedgerStore implements LedgerStore {
   }
 
   async putBucket(bucket: HourBucket): Promise<void> {
-    await this.tables.buckets.put(hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model), bucket)
+    await this.tables.buckets.put(
+      hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model, bucket.workdir),
+      bucket,
+    )
   }
 
   async putCursor(cursor: SessionCursor): Promise<void> {
     await this.tables.cursors.put(cursor.sessionId, cursor)
+  }
+
+  async deleteBucket(key: string): Promise<void> {
+    await this.tables.buckets.delete?.(key)
+  }
+
+  getSchemaVersion(): number | undefined {
+    return this.tables.global.get().ledgerVersion
+  }
+
+  async setSchemaVersion(version: number): Promise<void> {
+    await this.updateGlobal(current => ({ ...current, ledgerVersion: version }))
   }
 
   readPendingBatch(): PendingLedgerBatch | undefined {
@@ -169,12 +238,7 @@ export class StorageDomainLedgerStore implements LedgerStore {
   async clearPendingBatch(): Promise<void> {
     await this.updateGlobal((current) => {
       if (current.pendingBatch === undefined) return current
-      const next: LegacyUsageGlobal = {
-        ...(current.etag === undefined ? {} : { etag: current.etag }),
-        fetchedAt: current.fetchedAt,
-        models: current.models,
-      }
-      return next
+      return clearedLegacyPendingBatch(current)
     })
   }
 
@@ -197,6 +261,11 @@ export interface UsageLedgerEvent {
   time: number
   provider?: string
   model?: string
+  /**
+   * Normalized/resolved session workdir. Omitted or blank means uncategorized
+   * (`''`), which is stored as a bucket without a `workdir` field.
+   */
+  workdir?: string
   usage: RawTokenUsage
 }
 
@@ -271,6 +340,12 @@ export class UsageLedger {
   private readonly clock: () => number
   private readonly onError: ((error: unknown) => void) | undefined
   private readonly retryDelayMs: number
+  private backfilling = false
+  private workdirBackfillPending = false
+  private backfillBaseline: Map<string, HourBucket> | undefined
+  private backfillCursorSnapshot: Map<string, number> | undefined
+  private backfillDeducted: Map<string, HourBucket> | undefined
+  private previousBucketKeys = new Set<string>()
   private activeBatch: {
     batch: PendingLedgerBatch
     bucketIndex: number
@@ -305,16 +380,38 @@ export class UsageLedger {
       await recoverPendingBatch(store)
     }
     await ledger.load()
+    if (typeof store.getSchemaVersion === 'function' && typeof store.setSchemaVersion === 'function') {
+      const version = store.getSchemaVersion()
+      if (version === undefined || version < LEDGER_SCHEMA_VERSION) {
+        if (ledger.buckets.size === 0) {
+          // Nothing historical to rebuild: stamp the new layout immediately so
+          // later workdir-aware buckets are never mistaken for a legacy ledger.
+          await store.setSchemaVersion(LEDGER_SCHEMA_VERSION)
+        } else {
+          ledger.workdirBackfillPending = true
+        }
+      }
+    }
     return ledger
   }
 
   /** Load/reload buckets and cursors from the store, replacing memory. */
   async load(): Promise<void> {
     const snapshot = await this.store.load()
+    this.backfilling = false
+    this.backfillBaseline = undefined
+    this.backfillCursorSnapshot = undefined
+    this.backfillDeducted = undefined
+    this.previousBucketKeys.clear()
+    this.dirtyBuckets.clear()
+    this.dirtyCursors.clear()
     this.buckets.clear()
     this.cursors.clear()
     for (const bucket of snapshot.buckets) {
-      this.buckets.set(hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model), cloneBucket(bucket))
+      this.buckets.set(
+        hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model, bucket.workdir),
+        cloneBucket(bucket),
+      )
     }
     for (const cursor of snapshot.cursors) {
       this.cursors.set(cursor.sessionId, cloneCursor(cursor))
@@ -331,6 +428,16 @@ export class UsageLedger {
     return this.lastErrorMessage
   }
 
+  /** True when a legacy ledger still needs its one-time workdir backfill. */
+  get needsWorkdirBackfill(): boolean {
+    return this.workdirBackfillPending
+  }
+
+  /** True while a backfill scan is accumulating in-memory without persistence. */
+  get isBackfilling(): boolean {
+    return this.backfilling
+  }
+
   /** Defensive copy of all buckets (used by query and tests). */
   listBuckets(): HourBucket[] {
     return [...this.buckets.values()].map(cloneBucket)
@@ -342,9 +449,14 @@ export class UsageLedger {
     return cursor === undefined ? undefined : cloneCursor(cursor)
   }
 
-  /** Copy of one bucket by key, if present. */
-  getBucket(hourEpochMs: number, provider: string, model: string): HourBucket | undefined {
-    const bucket = this.buckets.get(hourBucketKey(hourEpochMs, provider, model))
+  /** Copy of one bucket by key (workdir omitted/blank selects uncategorized). */
+  getBucket(
+    hourEpochMs: number,
+    provider: string,
+    model: string,
+    workdir?: string,
+  ): HourBucket | undefined {
+    const bucket = this.buckets.get(hourBucketKey(hourEpochMs, provider, model, workdir))
     return bucket === undefined ? undefined : cloneBucket(bucket)
   }
 
@@ -382,10 +494,11 @@ export class UsageLedger {
 
     const provider = cleanLabel(event.provider) ?? cursor?.lastProvider ?? UNKNOWN_PROVIDER
     const model = cleanLabel(event.model) ?? cursor?.lastModel ?? UNKNOWN_MODEL
+    const workdir = normalizeWorkdir(event.workdir)
     const now = this.clock()
     const time = Number.isFinite(event.time) ? event.time : now
     const hourEpochMs = Math.floor(time / HOUR_MS) * HOUR_MS
-    const key = hourBucketKey(hourEpochMs, provider, model)
+    const key = hourBucketKey(hourEpochMs, provider, model, workdir)
     const existing = this.buckets.get(key)
     const usage = event.usage ?? {}
 
@@ -393,6 +506,7 @@ export class UsageLedger {
       hourEpochMs,
       provider,
       model,
+      ...(workdir === '' ? {} : { workdir }),
       inputTokens: (existing?.inputTokens ?? 0) + nonNegative(usage.inputTokens),
       outputTokens: (existing?.outputTokens ?? 0) + nonNegative(usage.outputTokens),
       cacheReadTokens: (existing?.cacheReadTokens ?? 0) + nonNegative(usage.cacheReadTokens),
@@ -414,9 +528,6 @@ export class UsageLedger {
     // Synchronous in-memory commit first: later events of this session see it.
     this.buckets.set(key, bucket)
     this.cursors.set(sessionId, nextCursor)
-    // Coalesce by bucket key / session id: only the latest snapshot is written.
-    this.dirtyBuckets.set(key, bucket)
-    this.dirtyCursors.set(sessionId, nextCursor)
 
     const result: RecordEventResult = {
       recorded: true,
@@ -424,6 +535,19 @@ export class UsageLedger {
       bucket: cloneBucket(bucket),
       cursor: cloneCursor(nextCursor),
     }
+    // Backfill scans accumulate absolute state in memory only; nothing is
+    // durable until {@link commitWorkdirBackfill} succeeds.
+    if (this.backfilling) {
+      const previousLastSeq = this.backfillCursorSnapshot?.get(sessionId)
+      if (previousLastSeq !== undefined && event.seq <= previousLastSeq) {
+        this.addBackfillDeduction(hourEpochMs, provider, model, usage, now)
+      }
+      return Promise.resolve(result)
+    }
+
+    // Coalesce by bucket key / session id: only the latest snapshot is written.
+    this.dirtyBuckets.set(key, bucket)
+    this.dirtyCursors.set(sessionId, nextCursor)
     const drained = this.waitForDrain()
     this.requestPump()
     return drained.then(() => result)
@@ -471,6 +595,7 @@ export class UsageLedger {
       updatedAt: this.clock(),
     }
     this.cursors.set(id, cursor)
+    if (this.backfilling) return Promise.resolve()
     this.dirtyCursors.set(id, cursor)
     const drained = this.waitForDrain()
     this.requestPump()
@@ -513,10 +638,204 @@ export class UsageLedger {
       return Promise.resolve()
     }
     this.cursors.set(id, cursor)
+    if (this.backfilling) return Promise.resolve()
     this.dirtyCursors.set(id, cursor)
     const drained = this.waitForDrain()
     this.requestPump()
     return drained
+  }
+
+  /**
+   * Accumulate one already-accounted event's contribution for the backfill
+   * deduction (keyed without workdir, matching the legacy baseline layout).
+   */
+  private addBackfillDeduction(
+    hourEpochMs: number,
+    provider: string,
+    model: string,
+    usage: RawTokenUsage,
+    now: number,
+  ): void {
+    if (this.backfillDeducted === undefined) this.backfillDeducted = new Map()
+    const baseKey = hourBucketKey(hourEpochMs, provider, model)
+    const existing = this.backfillDeducted.get(baseKey)
+    this.backfillDeducted.set(baseKey, {
+      hourEpochMs,
+      provider,
+      model,
+      inputTokens: (existing?.inputTokens ?? 0) + nonNegative(usage.inputTokens),
+      outputTokens: (existing?.outputTokens ?? 0) + nonNegative(usage.outputTokens),
+      cacheReadTokens: (existing?.cacheReadTokens ?? 0) + nonNegative(usage.cacheReadTokens),
+      cacheWriteTokens: (existing?.cacheWriteTokens ?? 0) + nonNegative(usage.cacheWriteTokens),
+      reasoningTokens: (existing?.reasoningTokens ?? 0) + nonNegative(usage.reasoningTokens),
+      requests: (existing?.requests ?? 0) + 1,
+      updatedAt: now,
+    })
+  }
+
+  /**
+   * Begin the one-time workdir backfill: snapshot the current aggregated
+   * buckets as the historical baseline, then clear the in-memory ledger so a
+   * full session rescan can rebuild it with workdir attribution. No durable
+   * write happens until {@link commitWorkdirBackfill} succeeds, so an aborted
+   * or crashed backfill leaves the old ledger untouched.
+   */
+  async startWorkdirBackfill(): Promise<void> {
+    if (this.backfilling) return
+    await this.drainToEmpty()
+    // A previous interrupted commit leaves a complete final-state batch log;
+    // apply it first so the baseline below is the consistent final ledger.
+    if (this.supportsBatchLog()) {
+      const recovered = await recoverPendingBatch(this.store)
+      if (recovered) await this.load()
+    }
+    const baseline = new Map<string, HourBucket>()
+    for (const bucket of this.buckets.values()) {
+      const key = hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model)
+      const current = baseline.get(key)
+      if (current === undefined) {
+        baseline.set(key, {
+          hourEpochMs: bucket.hourEpochMs,
+          provider: bucket.provider,
+          model: bucket.model,
+          inputTokens: bucket.inputTokens,
+          outputTokens: bucket.outputTokens,
+          cacheReadTokens: bucket.cacheReadTokens,
+          cacheWriteTokens: bucket.cacheWriteTokens,
+          reasoningTokens: bucket.reasoningTokens,
+          requests: bucket.requests,
+          updatedAt: bucket.updatedAt,
+        })
+        continue
+      }
+      current.inputTokens += bucket.inputTokens
+      current.outputTokens += bucket.outputTokens
+      current.cacheReadTokens += bucket.cacheReadTokens
+      current.cacheWriteTokens += bucket.cacheWriteTokens
+      current.reasoningTokens += bucket.reasoningTokens
+      current.requests += bucket.requests
+      if (bucket.updatedAt > current.updatedAt) current.updatedAt = bucket.updatedAt
+    }
+    this.previousBucketKeys = new Set(this.buckets.keys())
+    this.backfillBaseline = baseline
+    // Snapshot the pre-upgrade cursors so only events the old ledger had
+    // already accounted for are deducted from the baseline. A session without
+    // an old cursor had nothing accounted yet, so none of its events deduct.
+    const cursorSnapshot = new Map<string, number>()
+    for (const cursor of this.cursors.values()) cursorSnapshot.set(cursor.sessionId, cursor.lastSeq)
+    this.backfillCursorSnapshot = cursorSnapshot
+    this.backfillDeducted = new Map()
+    this.buckets.clear()
+    this.cursors.clear()
+    this.dirtyBuckets.clear()
+    this.dirtyCursors.clear()
+    this.backfilling = true
+  }
+
+  /** Discard an incomplete backfill and restore the durable ledger state. */
+  async abortWorkdirBackfill(): Promise<void> {
+    if (!this.backfilling) return
+    this.backfilling = false
+    this.backfillBaseline = undefined
+    this.backfillCursorSnapshot = undefined
+    this.backfillDeducted = undefined
+    this.previousBucketKeys.clear()
+    // A failed commit may still have its final-state batch log; completing it
+    // is safer than reloading a half-written mix of old and new rows.
+    try {
+      if (this.supportsBatchLog()) await recoverPendingBatch(this.store)
+    } finally {
+      await this.load()
+    }
+  }
+
+  /**
+   * Finish a backfill: historical usage not covered by any existing session is
+   * preserved as the uncategorized (`''`) residual, then every rebuilt bucket
+   * and cursor is persisted, stale workdir rows are removed, and the ledger
+   * layout marker is written last. The commit is idempotent: a crash before
+   * the marker is stamped is detected on restart and recomputed from whatever
+   * rows reached storage.
+   */
+  async commitWorkdirBackfill(): Promise<void> {
+    if (!this.backfilling) throw new Error('no workdir backfill in progress')
+    const baseline = this.backfillBaseline ?? new Map<string, HourBucket>()
+    // Only events covered by the old cursors were part of the baseline. Events
+    // added while the upgrade was running belong to the rebuilt buckets alone.
+    const deducted = this.backfillDeducted ?? new Map<string, HourBucket>()
+
+    for (const [baseKey, old] of baseline) {
+      const accounted = deducted.get(baseKey)
+      const residual: HourBucket = {
+        hourEpochMs: old.hourEpochMs,
+        provider: old.provider,
+        model: old.model,
+        inputTokens: Math.max(0, old.inputTokens - (accounted?.inputTokens ?? 0)),
+        outputTokens: Math.max(0, old.outputTokens - (accounted?.outputTokens ?? 0)),
+        cacheReadTokens: Math.max(0, old.cacheReadTokens - (accounted?.cacheReadTokens ?? 0)),
+        cacheWriteTokens: Math.max(0, old.cacheWriteTokens - (accounted?.cacheWriteTokens ?? 0)),
+        reasoningTokens: Math.max(0, old.reasoningTokens - (accounted?.reasoningTokens ?? 0)),
+        requests: Math.max(0, old.requests - (accounted?.requests ?? 0)),
+        updatedAt: old.updatedAt,
+      }
+      if (
+        residual.inputTokens === 0
+        && residual.outputTokens === 0
+        && residual.cacheReadTokens === 0
+        && residual.cacheWriteTokens === 0
+        && residual.reasoningTokens === 0
+        && residual.requests === 0
+      ) {
+        continue
+      }
+      const uncategorizedKey = hourBucketKey(old.hourEpochMs, old.provider, old.model)
+      const existing = this.buckets.get(uncategorizedKey)
+      const merged: HourBucket = existing === undefined
+        ? residual
+        : {
+            hourEpochMs: old.hourEpochMs,
+            provider: old.provider,
+            model: old.model,
+            inputTokens: existing.inputTokens + residual.inputTokens,
+            outputTokens: existing.outputTokens + residual.outputTokens,
+            cacheReadTokens: existing.cacheReadTokens + residual.cacheReadTokens,
+            cacheWriteTokens: existing.cacheWriteTokens + residual.cacheWriteTokens,
+            reasoningTokens: existing.reasoningTokens + residual.reasoningTokens,
+            requests: existing.requests + residual.requests,
+            updatedAt: Math.max(existing.updatedAt, residual.updatedAt),
+          }
+      this.buckets.set(uncategorizedKey, merged)
+    }
+
+    const finalBuckets = [...this.buckets.entries()]
+    const finalCursors = [...this.cursors.entries()]
+    const finalKeys = new Set(finalBuckets.map(([key]) => key))
+    const staleKeys = [...this.previousBucketKeys].filter(key => !finalKeys.has(key))
+    if (this.supportsBatchLog()) {
+      await this.store.putPendingBatch?.({
+        buckets: finalBuckets.map(([, bucket]) => cloneBucket(bucket)),
+        cursors: finalCursors.map(([, cursor]) => cloneCursor(cursor)),
+        ...(staleKeys.length === 0 ? {} : { deletedBucketKeys: staleKeys }),
+      })
+    }
+    for (const [, bucket] of finalBuckets) await this.store.putBucket(cloneBucket(bucket))
+    for (const [, cursor] of finalCursors) await this.store.putCursor(cloneCursor(cursor))
+    if (typeof this.store.deleteBucket === 'function') {
+      for (const key of staleKeys) await this.store.deleteBucket(key)
+    }
+    if (this.supportsBatchLog()) {
+      await this.store.clearPendingBatch?.()
+    }
+    if (typeof this.store.setSchemaVersion === 'function') {
+      await this.store.setSchemaVersion(LEDGER_SCHEMA_VERSION)
+    }
+    this.backfilling = false
+    this.backfillBaseline = undefined
+    this.backfillCursorSnapshot = undefined
+    this.backfillDeducted = undefined
+    this.previousBucketKeys.clear()
+    this.workdirBackfillPending = false
+    this.lastErrorMessage = undefined
   }
 
   /**

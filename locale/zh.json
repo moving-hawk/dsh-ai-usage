@@ -37,6 +37,9 @@
     "providerAll": "全部 Provider",
     "modelLabel": "模型",
     "modelAll": "全部模型",
+    "workdirLabel": "工作目录",
+    "workdirAll": "全部目录",
+    "workdirUncategorized": "未分类",
     "startDate": "开始日期",
     "endDate": "结束日期",
     "customRangeMissing": "请选择开始日期和结束日期。",
@@ -85,6 +88,7 @@
     "sources": "来源",
     "sourceDetails": "来源明细",
     "close": "关闭",
+    "legendItems": "{count} 项",
     "moreSources": "点击查看全部"
   },
   "table": {

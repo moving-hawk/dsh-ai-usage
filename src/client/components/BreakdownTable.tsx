@@ -17,6 +17,7 @@ import {
 import type { ChartMetric } from '../chart-scale.ts'
 import { formatCompactCount, formatTokens, formatUnitPricing, formatUsd } from '../format.ts'
 import type { Translate } from '../locales.ts'
+import { modelDisplayName } from '../model-display.ts'
 import { loadUiPrefs, saveUiPrefs } from '../persisted-state.ts'
 import {
   nextBreakdownSort,
@@ -190,7 +191,17 @@ function groupHint(row: BreakdownGroupRow, groupBy: 'model' | 'provider', t: Tra
 }
 
 function primaryName(row: BreakdownGroupRow, groupBy: BreakdownGroupBy): string {
-  return groupBy === 'provider' ? row.provider : row.model
+  return groupBy === 'provider' ? row.provider : modelDisplayName(row.model)
+}
+
+function primaryTitle(row: BreakdownGroupRow, groupBy: BreakdownGroupBy): string | undefined {
+  if (groupBy === 'provider') return undefined
+  if (groupBy === 'model') {
+    const rawModels = [...new Set(row.members.map(member => member.model))]
+    const raw = rawModels.join(', ')
+    return raw !== row.model ? raw : undefined
+  }
+  return row.model !== modelDisplayName(row.model) ? row.model : undefined
 }
 
 function secondaryName(
@@ -205,8 +216,17 @@ function secondaryName(
       : t('table.group.providerCount', { count: row.providers.length })
   }
   return row.models.length === 1
-    ? row.models[0]!
+    ? modelDisplayName(row.models[0]!)
     : t('table.group.modelCount', { count: row.models.length })
+}
+
+function secondaryTitle(
+  row: BreakdownGroupRow,
+  groupBy: BreakdownGroupBy,
+): string | undefined {
+  if (groupBy !== 'provider' || row.models.length !== 1) return undefined
+  const raw = row.models[0]!
+  return raw !== modelDisplayName(raw) ? raw : undefined
 }
 
 /**
@@ -325,8 +345,18 @@ export function BreakdownTable({
                                       ),
                                     })}
                                     <span className="dsh-ai-usage-modelText">
-                                      <span className="dsh-ai-usage-modelName">{primaryName(row, groupBy)}</span>
-                                      <span className="dsh-ai-usage-modelProvider">{secondaryName(row, groupBy, t)}</span>
+                                      <span
+                                        className="dsh-ai-usage-modelName"
+                                        title={primaryTitle(row, groupBy)}
+                                      >
+                                        {primaryName(row, groupBy)}
+                                      </span>
+                                      <span
+                                        className="dsh-ai-usage-modelProvider"
+                                        title={secondaryTitle(row, groupBy)}
+                                      >
+                                        {secondaryName(row, groupBy, t)}
+                                      </span>
                                     </span>
                                   </span>
                                 </td>

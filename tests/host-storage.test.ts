@@ -167,7 +167,9 @@ test('host migrates legacy pricing into ai_usage_pricing and keeps ledger tables
   const legacy = new FakeLegacyDomain({
     buckets: { [key]: bucket },
     cursors: { s1: cursor },
-    cache: legacyCache,
+    // Current ledger layout: this test covers pricing migration only, not the
+    // one-time workdir backfill.
+    cache: { ...legacyCache, ledgerVersion: 2 },
   })
   const pricing = new FakePricingDomain()
   const opened: unknown[] = []
@@ -200,7 +202,7 @@ test('host migrates legacy pricing into ai_usage_pricing and keeps ledger tables
   // Pricing moved to the new domain and was cleared from the old global slot.
   assert.deepEqual(pricing.global.value, legacyCache)
   assert.equal(pricing.global.setCalls.length, 1)
-  assert.deepEqual(legacy.global.value, EMPTY_PRICING_CACHE)
+  assert.deepEqual(legacy.global.value, { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 })
   assert.equal(legacy.global.setCalls.length, 1)
 
   // Migration never writes or deletes ledger buckets/cursors.
@@ -335,7 +337,7 @@ test('host recovers pending batch before migration and ignores replays (no doubl
     })),
   }
   const priceCache = samplePriceCache()
-  const legacy: LegacyUsageGlobal = { ...priceCache, pendingBatch: pending }
+  const legacy: LegacyUsageGlobal = { ...priceCache, pendingBatch: pending, ledgerVersion: 2 }
   const legacyDomain = new FakeLegacyDomain({ buckets: {}, cursors: {}, cache: legacy })
   const pricingDomain = new FakePricingDomain()
   const ctx = hostContext(legacyDomain, pricingDomain)
@@ -347,7 +349,7 @@ test('host recovers pending batch before migration and ignores replays (no doubl
   assert.equal(legacyDomain.cursors.putCalls.length, 3)
   assert.deepEqual(legacyDomain.buckets.get(RECOVERY_KEY), pendingBucket)
   assert.equal(legacyDomain.cursors.records.size, 3)
-  assert.deepEqual(legacyDomain.global.value, EMPTY_PRICING_CACHE)
+  assert.deepEqual(legacyDomain.global.value, { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 })
   assert.equal(legacyDomain.global.setCalls.length, 2)
   assert.deepEqual(pricingDomain.global.value, priceCache)
   assert.equal('pendingBatch' in pricingDomain.global.value, false)
@@ -397,7 +399,7 @@ test('host refuses to activate when pending batch recovery fails', async () => {
 })
 
 test('dispose aborts an in-flight pricing refresh and blocks its late save', async () => {
-  const stale = samplePriceCache(1)
+  const stale = { ...samplePriceCache(1), ledgerVersion: 2 }
   const legacyDomain = new FakeLegacyDomain({ buckets: {}, cursors: {}, cache: stale })
   const pricingDomain = new FakePricingDomain(stale)
   const ctx = hostContext(legacyDomain, pricingDomain)
@@ -460,7 +462,7 @@ test('host passes optional sessionPersistence to the cold scan and skips unchang
   const legacyDomain = new FakeLegacyDomain({
     buckets: { [key]: bucket },
     cursors: { s1: cursor },
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain()
   let reads = 0
@@ -592,7 +594,7 @@ test('host automatically retries a failed listSessions cold scan and recovers bu
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let listCalls = 0
@@ -650,7 +652,7 @@ test('host automatically retries a failed readSession cold scan and recovers buf
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let readCalls = 0
@@ -708,7 +710,7 @@ test('host cancels pending scan retry timers on dispose and the scheduler handle
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let listCalls = 0
@@ -768,7 +770,7 @@ test('host rescans when sessionPersistence becomes available after the completed
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let listCalls = 0
@@ -822,7 +824,7 @@ test('host queues a single rescan when sessionPersistence arrives while the cold
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let listCalls = 0
@@ -882,7 +884,7 @@ test('host does not double-scan when sessionPersistence is ready before startup'
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let listCalls = 0
@@ -929,7 +931,7 @@ test('host does not double-scan with a real Cordis Service sessionPersistence re
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let listCalls = 0
@@ -984,7 +986,7 @@ test('host dispose cancels pending live watermark-sync debounce timers', async (
   const legacyDomain = new FakeLegacyDomain({
     buckets: {},
     cursors: {},
-    cache: { ...EMPTY_PRICING_CACHE },
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
   })
   const pricingDomain = new FakePricingDomain(samplePriceCache())
   let statCalls = 0
@@ -1026,4 +1028,122 @@ test('host dispose cancels pending live watermark-sync debounce timers', async (
   await new Promise<void>(resolve => setTimeout(resolve, 150))
   assert.equal(statCalls, 0)
   assert.equal(legacyDomain.cursors.get('s1')?.scannedSizeBytes, 1024)
+})
+
+test('host backfills a pre-workdir ledger from existing sessions and keeps deleted history uncategorized', async () => {
+  const hour = Date.UTC(2025, 0, 1, 10)
+  const legacyKey = hourBucketKey(hour, 'openai', 'gpt-4o')
+  const oldBucket = sampleBucket({
+    hourEpochMs: hour,
+    inputTokens: 30,
+    outputTokens: 0,
+    requests: 3,
+    updatedAt: 100,
+  })
+  // No ledgerVersion marker: a pre-workdir ledger. The 30 input tokens / 3
+  // requests aggregate s1 (10), s2 (5), and a deleted session (15).
+  const legacyDomain = new FakeLegacyDomain({
+    buckets: { [legacyKey]: oldBucket },
+    cursors: {
+      s1: {
+        sessionId: 's1',
+        lastSeq: 1,
+        lastProvider: 'openai',
+        lastModel: 'gpt-4o',
+        updatedAt: 1,
+      },
+      s2: {
+        sessionId: 's2',
+        lastSeq: 1,
+        lastProvider: 'openai',
+        lastModel: 'gpt-4o',
+        updatedAt: 1,
+      },
+    },
+    cache: { ...EMPTY_PRICING_CACHE },
+  })
+  const pricingDomain = new FakePricingDomain()
+  const event = (inputTokens: number) => ({
+    type: 'assistant/message',
+    seq: 1,
+    time: hour,
+    data: {
+      message: { source: { provider: 'openai', model: 'gpt-4o' } },
+      usage: { inputTokens, outputTokens: 0 },
+      stream: [],
+    },
+  })
+  const ctx = hostContext(legacyDomain, pricingDomain, {
+    async listSessions() {
+      return [
+        { header: { id: 's1', cwd: '/repo/.agents/worktrees/feat' }, live: false, persisted: true },
+        { header: { id: 's2', cwd: '/other' }, live: false, persisted: true },
+      ]
+    },
+    async readSession(sessionId: string) {
+      return {
+        session: { id: sessionId },
+        inheritedEventCount: 0,
+        events: sessionId === 's1' ? [event(10)] : [event(5)],
+      }
+    },
+  })
+
+  const fiber = ctx.plugin(hostPlugin, {})
+  await fiber
+  await waitFor(() => legacyDomain.global.value.ledgerVersion === 2)
+
+  const repoKey = hourBucketKey(hour, 'openai', 'gpt-4o', '/repo')
+  const otherKey = hourBucketKey(hour, 'openai', 'gpt-4o', '/other')
+  assert.equal(legacyDomain.buckets.get(repoKey)?.inputTokens, 10)
+  assert.equal(legacyDomain.buckets.get(repoKey)?.requests, 1)
+  assert.equal(legacyDomain.buckets.get(otherKey)?.inputTokens, 5)
+  assert.equal(legacyDomain.buckets.get(otherKey)?.requests, 1)
+  assert.equal(legacyDomain.buckets.get(legacyKey)?.inputTokens, 15)
+  assert.equal(legacyDomain.buckets.get(legacyKey)?.requests, 1)
+  assert.equal(legacyDomain.buckets.records.size, 3, 'no duplicate buckets were left behind')
+  const buckets = [...legacyDomain.buckets.records.values()]
+  assert.equal(buckets.reduce((sum, bucket) => sum + bucket.inputTokens, 0), 30)
+  assert.equal(buckets.reduce((sum, bucket) => sum + bucket.requests, 0), 3)
+
+  // The marker stops a second host start from rebuilding again: the existing
+  // session cursors skip the unchanged events, while the uncategorized residual
+  // remains in place.
+  const secondDomain = new FakeLegacyDomain({
+    buckets: Object.fromEntries(legacyDomain.buckets.records),
+    cursors: Object.fromEntries(legacyDomain.cursors.records),
+    cache: { ...EMPTY_PRICING_CACHE, ledgerVersion: 2 },
+  })
+  const secondPricing = new FakePricingDomain()
+  let secondReads = 0
+  const second = hostContext(secondDomain, secondPricing, {
+    async listSessions() {
+      return [
+        { header: { id: 's1', cwd: '/repo/.agents/worktrees/feat' }, live: false, persisted: true },
+        { header: { id: 's2', cwd: '/other' }, live: false, persisted: true },
+      ]
+    },
+    async readSession(sessionId: string) {
+      secondReads += 1
+      return {
+        session: { id: sessionId },
+        inheritedEventCount: 0,
+        events: sessionId === 's1' ? [event(10)] : [event(5)],
+      }
+    },
+  })
+  const secondFiber = second.plugin(hostPlugin, {})
+  await secondFiber
+  await new Promise<void>(resolve => setImmediate(resolve))
+  // Without persistence metadata the cursor watermark cannot skip a read, but
+  // replayed events stay idempotent and the marker prevents another backfill.
+  assert.equal(secondDomain.global.value.ledgerVersion, 2)
+  assert.equal(secondDomain.buckets.get(repoKey)?.inputTokens, 10)
+  assert.equal(secondDomain.buckets.get(otherKey)?.inputTokens, 5)
+  assert.equal(secondDomain.buckets.get(legacyKey)?.inputTokens, 15)
+  assert.equal(secondDomain.buckets.records.size, 3)
+  assert.equal(secondReads, 2)
+  await secondFiber.dispose()
+
+  await fiber.dispose()
 })

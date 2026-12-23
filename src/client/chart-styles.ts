@@ -35,6 +35,47 @@ export const CHART_CSS = `
   max-width: 100%;
 }
 
+.dsh-ai-usage-chartLegendHint {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dsh-ai-usage-chartLegendTrigger {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 4px;
+  outline: none;
+}
+
+.dsh-ai-usage-chartLegendTrigger:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-secondary);
+  outline-offset: 2px;
+}
+
+.dsh-ai-usage-chartLegendHint > .dsh-ai-usage-hintBubble {
+  z-index: 70;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.dsh-ai-usage-chartLegendBubblePrimary {
+  color: var(--dsw-alias-tooltip-label, #ffffff);
+  font-weight: 500;
+}
+
+.dsh-ai-usage-chartLegendBubbleSecondary {
+  opacity: 0.72;
+}
+
 .dsh-ai-usage-chartLegendSwatch {
   flex: none;
   width: 7px;
@@ -102,6 +143,18 @@ export const CHART_CSS = `
 .dsh-ai-usage-bar.dsh-ai-usage-barSegment.dsh-ai-usage-barActive {
   fill: var(--dsh-ai-usage-source-color);
   filter: brightness(1.08);
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSegment {
+  transition: opacity 0.12s ease;
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSegment.dsh-ai-usage-barSegmentHighlight {
+  filter: brightness(1.08);
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSegment.dsh-ai-usage-barSegmentDim {
+  opacity: 0.25;
 }
 
 .dsh-ai-usage-sourceList {

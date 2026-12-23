@@ -7,11 +7,17 @@
  * element that shows the detail tooltip.
  */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import type { UsageGranularity, UsageSeriesPoint } from '../../shared/types.ts'
+import type { UsageBreakdownRow, UsageGranularity, UsageSeriesPoint } from '../../shared/types.ts'
 import type { BreakdownGroupBy } from '../breakdown-group.ts'
+import {
+  buildChartLegendStats,
+  legendBubbleSegments,
+  withOtherLegendTotals,
+} from '../chart-legend.ts'
 import { buildChartTicks, chartHasData, formatChartAxisValue, type ChartMetric } from '../chart-scale.ts'
 import {
   buildChartSourcePlan,
+  collectChartSources,
   estimateTooltipHeight,
   fitTooltipSources,
   placeSideTooltip,
@@ -24,6 +30,7 @@ import {
 import { formatCoverageCost, type CostCoverage } from '../cost-coverage.ts'
 import { formatDateTimeLocal, formatTokens } from '../format.ts'
 import type { Translate } from '../locales.ts'
+import { HintBubble } from './HintBubble.tsx'
 
 const METRICS: readonly ChartMetric[] = ['tokens', 'cost']
 const CHART_HEIGHT = 260
@@ -44,6 +51,8 @@ export interface UsageBarChartProps {
   onMetricChange: (metric: ChartMetric) => void
   /** Grouping mode shared with the breakdown table. */
   groupBy?: BreakdownGroupBy
+  /** Host breakdown rows used for legend hover totals (same grouping as the table). */
+  breakdown?: readonly UsageBreakdownRow[]
   /** Cost-quote coverage of the visible breakdown. */
   costCoverage: CostCoverage
   t: Translate
@@ -140,6 +149,7 @@ export function UsageBarChart({
   metric,
   onMetricChange,
   groupBy = 'none',
+  breakdown,
   costCoverage,
   t,
 }: UsageBarChartProps) {
@@ -147,6 +157,8 @@ export function UsageBarChart({
   const [actualWidth, setActualWidth] = useState(DEFAULT_CHART_WIDTH)
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
+  const [legendHoverKey, setLegendHoverKey] = useState<string | null>(null)
+  const [legendFocusKey, setLegendFocusKey] = useState<string | null>(null)
   const [rovingIndex, setRovingIndex] = useState(0)
   const frameRef = useRef<HTMLDivElement>(null)
   const slotRefs = useRef<Array<SVGRectElement | null>>([])
@@ -174,6 +186,8 @@ export function UsageBarChart({
   useEffect(() => {
     setHoverIndex(null)
     setFocusIndex(null)
+    setLegendHoverKey(null)
+    setLegendFocusKey(null)
     setRovingIndex(0)
   }, [series, metric, groupBy])
 
@@ -189,6 +203,14 @@ export function UsageBarChart({
       modelCount: count => t('table.group.modelCount', { count }),
     },
   )
+  const legendTotals = withOtherLegendTotals(
+    buildChartLegendStats(
+      breakdown !== undefined ? breakdown : collectChartSources(series),
+      groupBy,
+    ),
+    sourcePlan.topKeys,
+  )
+  const activeLegendKey = legendHoverKey ?? legendFocusKey
   const plotWidth = Math.max(1, width - PADDING.left - PADDING.right)
   const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom
   const baseY = PADDING.top + plotHeight
@@ -337,24 +359,87 @@ export function UsageBarChart({
                 role="list"
                 aria-label={t('chart.sources')}
               >
-                {sourcePlan.legend.map(entry => (
-                  <span key={entry.key} role="listitem" className="dsh-ai-usage-chartLegendItem">
-                    <span
-                      className={`dsh-ai-usage-chartLegendSwatch ${sourceColorClass(entry.colorSlot)}`}
-                      aria-hidden="true"
-                    />
-                    <span className="dsh-ai-usage-chartLegendLabel">
-                      <span className="dsh-ai-usage-chartLegendModel">{entry.label}</span>
-                      {entry.subtitle === undefined && entry.provider === undefined
-                        ? null
-                        : (
-                            <span className="dsh-ai-usage-chartLegendProvider">
-                              {entry.subtitle ?? entry.provider}
-                            </span>
-                          )}
+                {sourcePlan.legend.map((entry, index) => {
+                  const bubbleId = `dsh-ai-usage-legend-hint-${index}`
+                  const segments = legendBubbleSegments(
+                    entry,
+                    legendTotals.get(entry.key),
+                    metric,
+                    count => t('chart.legendItems', { count }),
+                  )
+                  const bubbleLabel = segments.map((segment, segmentIndex) => (
+                    <span key={segment.key} className="dsh-ai-usage-chartLegendBubblePart">
+                      {segmentIndex > 0
+                        ? <span className="dsh-ai-usage-chartLegendBubbleSep" aria-hidden="true"> · </span>
+                        : null}
+                      <span
+                        className={segment.primary
+                          ? 'dsh-ai-usage-chartLegendBubblePrimary'
+                          : 'dsh-ai-usage-chartLegendBubbleSecondary'}
+                      >
+                        {segment.text}
+                      </span>
                     </span>
-                  </span>
-                ))}
+                  ))
+                  return (
+                    <span
+                      key={entry.key}
+                      role="listitem"
+                      className={`dsh-ai-usage-chartLegendItem${
+                        activeLegendKey === entry.key ? ' dsh-ai-usage-chartLegendItemActive' : ''}`}
+                    >
+                      {HintBubble({
+                        id: bubbleId,
+                        label: bubbleLabel,
+                        placement: 'bottom',
+                        className: 'dsh-ai-usage-chartLegendHint',
+                        bubbleClassName: 'dsh-ai-usage-chartLegendBubble',
+                        children: (
+                          <span
+                            className="dsh-ai-usage-chartLegendTrigger"
+                            tabIndex={0}
+                            aria-describedby={bubbleId}
+                            onPointerEnter={() => { setLegendHoverKey(entry.key) }}
+                            onPointerDown={() => { setLegendHoverKey(entry.key) }}
+                            onPointerLeave={() => {
+                              setLegendHoverKey(current => current === entry.key ? null : current)
+                            }}
+                            onPointerCancel={() => {
+                              setLegendHoverKey(current => current === entry.key ? null : current)
+                            }}
+                            onFocus={() => { setLegendFocusKey(entry.key) }}
+                            onBlur={() => {
+                              setLegendFocusKey(current => current === entry.key ? null : current)
+                            }}
+                          >
+                            <span
+                              className={`dsh-ai-usage-chartLegendSwatch ${sourceColorClass(entry.colorSlot)}`}
+                              aria-hidden="true"
+                            />
+                            <span className="dsh-ai-usage-chartLegendLabel">
+                              <span
+                                className="dsh-ai-usage-chartLegendModel"
+                                title={entry.fullLabel}
+                              >
+                                {entry.label}
+                              </span>
+                              {entry.subtitle === undefined && entry.provider === undefined
+                                ? null
+                                : (
+                                    <span
+                                      className="dsh-ai-usage-chartLegendProvider"
+                                      title={entry.fullSubLabel}
+                                    >
+                                      {entry.subtitle ?? entry.provider}
+                                    </span>
+                                  )}
+                            </span>
+                          </span>
+                        ),
+                      })}
+                    </span>
+                  )
+                })}
               </div>
             )
           : null}
@@ -453,10 +538,15 @@ export function UsageBarChart({
                           const end = cursor / groupTotal
                           const bottomY = baseY - start * height
                           const topY = baseY - end * height
+                          const legendClass = activeLegendKey === null
+                            ? ''
+                            : group.key === activeLegendKey
+                              ? ' dsh-ai-usage-barSegmentHighlight'
+                              : ' dsh-ai-usage-barSegmentDim'
                           return (
                             <rect
                               key={`${point.bucketMs}-${group.key}`}
-                              className={`dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? ' dsh-ai-usage-barActive' : ''}`}
+                              className={`dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? ' dsh-ai-usage-barActive' : ''}${legendClass}`}
                               x={barX(index)}
                               y={topY}
                               width={barWidth}

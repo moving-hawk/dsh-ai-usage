@@ -186,7 +186,7 @@ test('every source exposes the short model label and provider separately, includ
   for (const label of labels) assert.equal(label.includes('/'), false)
 })
 
-test('topKeys, legend order, and source color slots are unchanged when switching between tokens and cost', () => {
+test('cost re-ranks the top four while shared sources keep their token-anchored color slots', () => {
   const a = makeSource('pa', 'm-a', 100, 1)
   const b = makeSource('pb', 'm-b', 80, 2)
   const c = makeSource('pc', 'm-c', 60, 3)
@@ -205,11 +205,23 @@ test('topKeys, legend order, and source color slots are unchanged when switching
   }
   const costSlots = new Map<string, unknown>()
   for (const entry of costPlan.legend) costSlots.set(entry.key, entry.colorSlot)
-  assert.deepEqual(costSlots, tokenSlots)
-  assert.deepEqual(costPlan.topKeys, tokenPlan.topKeys)
+  for (const [key, slot] of tokenSlots) {
+    assert.equal(costSlots.get(key), slot, `shared source ${key} keeps its anchored slot`)
+  }
+  assert.deepEqual(costPlan.topKeys, [
+    sourceKey('pd', 'm-d'),
+    sourceKey('pc', 'm-c'),
+    sourceKey('pb', 'm-b'),
+    sourceKey('pa', 'm-a'),
+  ])
   assert.deepEqual(
     costPlan.legend.map(entry => entry.key),
-    tokenPlan.legend.map(entry => entry.key),
+    costPlan.topKeys,
+  )
+  assert.deepEqual(
+    costPlan.legend.map(entry => entry.colorSlot),
+    [3, 2, 1, 0],
+    'cost ordering reuses the token-anchored slots instead of recoloring',
   )
   assert.deepEqual(
     [...tokenSlots.values()],
@@ -310,10 +322,19 @@ test('provider grouping merges models and renders localized provider/model count
   assert.equal(bucket.groups.reduce((sum, group) => sum + group.value, 0), point.totalTokens)
 
   const costPlan = buildChartSourcePlan([point], 'cost', '其他', 'provider', labels)
-  assert.deepEqual(costPlan.topKeys, tokenPlan.topKeys)
+  assert.deepEqual(costPlan.topKeys, [
+    'provider\u0000google',
+    'provider\u0000openai',
+    'provider\u0000anthropic',
+  ])
   assert.deepEqual(
     costPlan.legend.map(entry => [entry.key, entry.colorSlot]),
-    tokenPlan.legend.map(entry => [entry.key, entry.colorSlot]),
+    [
+      ['provider\u0000google', 2],
+      ['provider\u0000openai', 0],
+      ['provider\u0000anthropic', 1],
+    ],
+    'cost re-orders providers but each provider keeps its anchored token slot',
   )
 })
 
@@ -330,32 +351,55 @@ test('model grouping with one provider shows the provider as the subtitle', () =
   assert.equal(plan.buckets[0]!.rows[0]!.totalTokens, 60)
 })
 
-test('cost metric keeps the token-ranked top four, never inflates unknown prices, and keeps the four cost states visible', () => {
-  const cheapTokens = makeSource('pa', 'm-cheap-tokens', 1_000, 1, 'matched')
-  const expensiveTokens = makeSource('pb', 'm-expensive-tokens', 900, 5, 'reference')
-  const free = makeSource('pc', 'm-free', 100, 0, 'free')
-  const unknown = makeSource('pd', 'm-no-price', 500, 0, 'no-price')
-  const unmatched = makeSource('pe', 'm-unmatched', 400, 0, 'unmatched')
-  const point = makePoint(0, [cheapTokens, expensiveTokens, free, unknown, unmatched])
+test('cost metric selects the cost top four, folds low-cost heavy-token sources into other, and keeps shared anchors colored', () => {
+  const highTokens = makeSource('p-high', 'm-high-token-low-cost', 1_000, 0.1, 'matched')
+  const cost1 = makeSource('p-c1', 'm-cost-1', 100, 10, 'matched')
+  const cost2 = makeSource('p-c2', 'm-cost-2', 90, 9, 'matched')
+  const cost3 = makeSource('p-c3', 'm-cost-3', 80, 8, 'matched')
+  const cost4 = makeSource('p-c4', 'm-cost-4', 70, 7, 'matched')
+  const free = makeSource('p-free', 'm-free', 200, 0, 'free')
+  const unknown = makeSource('p-unknown', 'm-no-price', 300, 0, 'no-price')
+  const unmatched = makeSource('p-unmatched', 'm-unmatched', 50, 0, 'unmatched')
+  const point = makePoint(0, [highTokens, cost1, cost2, cost3, cost4, free, unknown, unmatched])
 
   const tokenPlan = buildChartSourcePlan([point], 'tokens', 'Other')
   assert.deepEqual(
     tokenPlan.legend.slice(0, 4).map(entry => entry.model),
-    ['m-cheap-tokens', 'm-expensive-tokens', 'm-no-price', 'm-unmatched'],
+    ['m-high-token-low-cost', 'm-no-price', 'm-free', 'm-cost-1'],
+    'token mode keeps the token-ranked top four',
   )
+  assert.deepEqual(tokenPlan.legend.slice(0, 4).map(entry => entry.colorSlot), [0, 1, 2, 3])
 
   const costPlan = buildChartSourcePlan([point], 'cost', 'Other')
-  assert.deepEqual(costPlan.topKeys, tokenPlan.topKeys)
   assert.deepEqual(
-    costPlan.legend.map(entry => entry.key),
-    tokenPlan.legend.map(entry => entry.key),
+    costPlan.topKeys,
+    [cost1, cost2, cost3, cost4].map(source => sourceKey(source.provider, source.model)),
+    'cost mode re-selects the four highest known-cost sources',
   )
-  assert.equal(costPlan.legend[0]!.value, 1)
-  assert.equal(costPlan.legend[1]!.value, 5)
+  assert.equal(
+    costPlan.topKeys.includes(sourceKey(highTokens.provider, highTokens.model)),
+    false,
+    'a low-cost heavy-token source leaves the top four under cost',
+  )
+  assert.deepEqual(
+    costPlan.legend.map(entry => [entry.model ?? 'other', entry.colorSlot]),
+    [
+      ['m-cost-1', 3],
+      ['m-cost-2', 0],
+      ['m-cost-3', 1],
+      ['m-cost-4', 2],
+      ['other', 'other'],
+    ],
+    'the shared anchor keeps slot 3 and new entrants fill the freed slots in ascending order',
+  )
+  const other = costPlan.legend.find(entry => entry.kind === 'other')!
+  assert.equal(other.label, 'Other')
+  assert.equal(other.value, 0.1, 'the folded other group carries the low-cost heavy source cost')
+
   // Only known prices contribute to the stacked cost; unknown/free rows stay at zero.
-  assert.equal(costPlan.legend.reduce((sum, entry) => sum + entry.value, 0), 6)
   const bucket = costPlan.buckets[0]!
-  assert.equal(bucket.groups.reduce((sum, group) => sum + group.value, 0), 6)
+  const totalCost = bucket.groups.reduce((sum, group) => sum + group.value, 0)
+  assert.ok(Math.abs(totalCost - 34.1) < 1e-9)
   assert.equal(bucket.rows.find(row => row.pricingStatus === 'free')!.value, 0)
   assert.equal(bucket.rows.find(row => row.pricingStatus === 'no-price')!.value, 0)
   assert.equal(bucket.rows.find(row => row.pricingStatus === 'unmatched')!.value, 0)
@@ -364,7 +408,7 @@ test('cost metric keeps the token-ranked top four, never inflates unknown prices
   assert.equal(sourceCostLabel(byStatus.get('free')!), '$0.00')
   assert.equal(sourceCostLabel(byStatus.get('no-price')!), '—')
   assert.equal(sourceCostLabel(byStatus.get('unmatched')!), '—')
-  assert.equal(sourceCostLabel(byStatus.get('reference')!), '$5.00')
+  assert.equal(sourceCostLabel(bucket.rows.find(row => row.model === 'm-cost-4')!), '$7.00')
 })
 
 test('sourceCostLabel shows — for a partially known other group instead of an unqualified subtotal', () => {
@@ -619,4 +663,35 @@ test('estimateTooltipHeight reserves the hint row only when sources overflow the
     52 + 4 * 14,
     'legacy token rows add height so the compact header never clips them',
   )
+})
+
+test('legend entries carry the raw model id when display labels shorten it', () => {
+  const nonePlan = buildChartSourcePlan(
+    [makePoint(0, [makeSource('pa', 'vendor/model-a', 10, 1)])],
+    'tokens',
+    'Other',
+  )
+  const noneEntry = nonePlan.legend[0]!
+  assert.equal(noneEntry.label, 'model-a')
+  assert.equal(noneEntry.fullLabel, 'vendor/model-a')
+  assert.equal(noneEntry.fullSubLabel, undefined)
+
+  const plainPlan = buildChartSourcePlan(
+    [makePoint(0, [makeSource('pa', 'gpt-4o', 10, 1)])],
+    'tokens',
+    'Other',
+  )
+  assert.equal('fullLabel' in plainPlan.legend[0]!, false)
+
+  const providerPlan = buildChartSourcePlan(
+    [makePoint(0, [makeSource('pa', 'vendor/model-x', 10, 1)])],
+    'tokens',
+    'Other',
+    'provider',
+  )
+  const providerEntry = providerPlan.legend[0]!
+  assert.equal(providerEntry.label, 'pa')
+  assert.equal(providerEntry.subtitle, 'model-x')
+  assert.equal(providerEntry.fullSubLabel, 'vendor/model-x')
+  assert.equal(providerEntry.fullLabel, undefined)
 })

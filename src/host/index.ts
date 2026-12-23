@@ -40,6 +40,7 @@ import {
   type PricingUsedModel,
 } from './pricing.ts'
 import { queryUsage } from './query.ts'
+import { WORKDIR_FILTER_UNCATEGORIZED, normalizeWorkdir } from '../shared/workdir.ts'
 
 /** Plugin identity used in diagnostics. */
 export const name = 'ai-usage'
@@ -200,7 +201,7 @@ const USAGE_QUERY_RANGES: readonly string[] = ['24h', '7d', '30d', 'custom', 'al
  */
 export function parseUsageQueryParams(payload: unknown): UsageQueryInput {
   if (!isRecord(payload)) throw new Error('usage.query expects an object payload')
-  const { startMs, endMs, granularity, tzOffsetMinutes, provider, model, range } = payload
+  const { startMs, endMs, granularity, tzOffsetMinutes, provider, model, workdir, range } = payload
   if (range !== undefined && (typeof range !== 'string' || !USAGE_QUERY_RANGES.includes(range))) {
     throw new Error("usage.query range must be '24h', '7d', '30d', 'custom', or 'all'")
   }
@@ -209,9 +210,15 @@ export function parseUsageQueryParams(payload: unknown): UsageQueryInput {
   }
   if (provider !== undefined && typeof provider !== 'string') throw new Error('usage.query provider must be a string')
   if (model !== undefined && typeof model !== 'string') throw new Error('usage.query model must be a string')
+  if (workdir !== undefined && typeof workdir !== 'string') throw new Error('usage.query workdir must be a string')
   const filterFields = {
     ...(provider === undefined || provider === '' ? {} : { provider }),
     ...(model === undefined || model === '' ? {} : { model }),
+    // Unlike provider/model, an explicit empty workdir selects uncategorized
+    // usage; `undefined` keeps the all-workdirs default.
+    ...(workdir === undefined
+      ? {}
+      : { workdir: workdir === WORKDIR_FILTER_UNCATEGORIZED ? '' : normalizeWorkdir(workdir) }),
   }
 
   if (range === 'all') {

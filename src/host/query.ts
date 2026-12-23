@@ -25,6 +25,7 @@ import type {
 } from '../shared/types.ts'
 import { calculateTokenCostBreakdown } from './calculator.ts'
 import { canonicalModelNameOf, type ModelMatcher } from './matcher.ts'
+import { WORKDIR_FILTER_UNCATEGORIZED, normalizeWorkdir } from '../shared/workdir.ts'
 import {
   DAY_MS,
   MINUTE_MS,
@@ -200,21 +201,29 @@ export function queryUsage(
 
   const providerFilter = params.provider === '' ? undefined : params.provider
   const modelFilter = params.model === '' ? undefined : params.model
+  const workdirFilter = params.workdir === undefined
+    ? undefined
+    : params.workdir === WORKDIR_FILTER_UNCATEGORIZED
+      ? ''
+      : normalizeWorkdir(params.workdir)
 
   // Filter once on the closed UTC-hour range; granularity never widens or
   // narrows it. Available filter options come from every selected bucket,
-  // before provider/model narrowing, so the UI can keep its dropdowns stable.
+  // before provider/model/workdir narrowing, so the UI can keep its dropdowns stable.
   const providerSet = new Set<string>()
   const modelSet = new Set<string>()
   const modelsByProvider = new Map<string, Set<string>>()
-  const rangeBuckets: Array<{ bucket: HourBucket; period: number }> = []
+  const workdirSet = new Set<string>()
+  const rangeBuckets: Array<{ bucket: HourBucket; period: number; workdir: string }> = []
   for (const bucket of buckets) {
     if (bucket.hourEpochMs < rangeStartHour || bucket.hourEpochMs > rangeEndHour) continue
     const period = alignToLocalPeriod(bucket.hourEpochMs, offsetMs, periodMs)
-    rangeBuckets.push({ bucket, period })
+    const workdir = normalizeWorkdir(bucket.workdir)
+    rangeBuckets.push({ bucket, period, workdir })
     if (isZeroUnknownBucket(bucket)) continue
     providerSet.add(bucket.provider)
     modelSet.add(bucket.model)
+    workdirSet.add(workdir)
     let models = modelsByProvider.get(bucket.provider)
     if (models === undefined) {
       models = new Set<string>()
@@ -231,6 +240,12 @@ export function queryUsage(
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .map(([provider, models]) => [provider, [...models].sort()]),
     ),
+    workdirs: [...workdirSet].sort((left, right) => {
+      if (left === right) return 0
+      if (left === '') return 1
+      if (right === '') return -1
+      return left < right ? -1 : 1
+    }),
   }
 
   const series: UsageSeriesPoint[] = []
@@ -252,9 +267,10 @@ export function queryUsage(
   const summaryCostParts: UsageCostParts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   const matchCache = new Map<string, MatchResult>()
 
-  for (const { bucket, period } of rangeBuckets) {
+  for (const { bucket, period, workdir } of rangeBuckets) {
     if (providerFilter !== undefined && bucket.provider !== providerFilter) continue
     if (modelFilter !== undefined && bucket.model !== modelFilter) continue
+    if (workdirFilter !== undefined && workdir !== workdirFilter) continue
 
     const key = matchKey(bucket.provider, bucket.model)
     let match = matchCache.get(key)

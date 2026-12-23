@@ -262,7 +262,7 @@ test('empty input still emits zero-filled series and empty filters', () => {
   assert.equal(result.series.length, 3)
   assert.ok(result.series.every(point => point.totalTokens === 0 && point.costUsd === 0 && point.requests === 0))
   assert.deepEqual(result.breakdown, [])
-  assert.deepEqual(result.filters, { providers: [], models: [], modelsByProvider: {} })
+  assert.deepEqual(result.filters, { providers: [], models: [], modelsByProvider: {}, workdirs: [] })
   assert.deepEqual(result.pricingMeta, { fetchedAt: null, modelCount: 0 })
   assert.equal(result.summary.totalTokens, 0)
   assert.equal(result.summary.costUsd, 0)

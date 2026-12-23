@@ -55,6 +55,7 @@ function createInitialFilterValue(): FilterBarValue {
     endDate: dates.endDate,
     provider: '',
     model: '',
+    workdir: '',
   }
 }
 
@@ -299,6 +300,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                   <div className={`dsh-ai-usage-layout${refreshingContent ? ' dsh-ai-usage-refreshing' : ''}`}>
                     <UsageBarChart
                       series={visible.result.series}
+                      breakdown={visible.result.breakdown}
                       granularity={visible.params.granularity ?? filter.granularity}
                       metric={metric}
                       onMetricChange={setMetric}

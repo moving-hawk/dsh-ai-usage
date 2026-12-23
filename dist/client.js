@@ -582,6 +582,83 @@ function resolveQueryRange(input, now = Date.now()) {
 	};
 }
 
+// src/shared/workdir.ts
+/**
+* Pure working-directory normalization shared by the Host and Client halves.
+*
+* Worktree checkouts (`.agents/worktrees/<name>`, `.worktrees/<name>`,
+* `.git/worktrees/<name>`, plus their subpaths) fold into the main repository
+* root so usage can be grouped by repository instead of by transient worktree.
+* No Node API or filesystem access belongs here; the Host additionally
+* resolves `.git` worktree files in `src/host/workdir.ts`.
+*/
+/** Sentinel accepted by the UI and RPC for the uncategorized bucket (`''`). */
+const WORKDIR_FILTER_UNCATEGORIZED = "__uncategorized__";
+/** True for a filesystem root (`/`, `C:\`, `C:/`). */
+function isRootPath(value) {
+	return value === "/" || /^[A-Za-z]:[\\/]$/u.test(value);
+}
+/** Last path segment of a normalized workdir, or the path itself for roots. */
+function workdirBasename(workdir) {
+	if (workdir === "") return "";
+	if (isRootPath(workdir)) return workdir;
+	return workdir.split(/[\\/]+/u).filter((segment) => segment !== "").at(-1) ?? workdir;
+}
+function splitWorkdirSegments(workdir) {
+	const separator = workdir.includes("\\") && !workdir.includes("/") ? "\\" : "/";
+	return {
+		segments: workdir.split(/[\\/]+/u).filter((segment) => segment !== ""),
+		separator
+	};
+}
+/**
+* Build unique display labels for a set of normalized workdirs.
+*
+* Labels default to the last path segment. Paths sharing a basename grow
+* progressively longer parent suffixes (e.g. `a/app`, `b/app`) until distinct.
+* The uncategorized entry (`''`) and roots use themselves / a caller-provided
+* label and never participate in conflict resolution.
+* @param workdirs - normalized non-empty workdirs.
+* @returns map from workdir to display label.
+*/
+function buildWorkdirLabels(workdirs) {
+	const labels = /* @__PURE__ */ new Map();
+	const groups = /* @__PURE__ */ new Map();
+	for (const workdir of workdirs) {
+		if (workdir === "") continue;
+		if (isRootPath(workdir)) {
+			labels.set(workdir, workdir);
+			continue;
+		}
+		const base = workdirBasename(workdir);
+		const group = groups.get(base);
+		if (group === void 0) groups.set(base, [workdir]);
+		else group.push(workdir);
+	}
+	for (const [base, group] of groups) {
+		if (group.length === 1) {
+			labels.set(group[0], base);
+			continue;
+		}
+		const splits = group.map((workdir) => splitWorkdirSegments(workdir));
+		const maxDepth = Math.max(...splits.map((split) => split.segments.length));
+		for (const workdir of group) {
+			const index = group.indexOf(workdir);
+			const split = splits[index];
+			let label = workdir;
+			for (let depth = 2; depth <= Math.max(2, maxDepth); depth += 1) {
+				const candidate = split.segments.slice(-depth).join(split.separator);
+				if (!group.some((other, otherIndex) => otherIndex !== index && splits[otherIndex].segments.slice(-depth).join(splits[otherIndex].separator) === candidate)) {
+					label = candidate;
+					break;
+				}
+			}
+			labels.set(workdir, label);
+		}
+	}
+	return labels;
+}
+
 // src/client/usage-state.ts
 /**
 * Serialize the query-defining filter fields plus the timezone offset. Quick
@@ -600,6 +677,7 @@ function usageQueryKey(filter, tzOffsetMinutes) {
 		} : {},
 		provider: filter.provider,
 		model: filter.model,
+		workdir: filter.workdir ?? "",
 		tzOffsetMinutes
 	});
 }
@@ -611,29 +689,44 @@ function usageQueryKey(filter, tzOffsetMinutes) {
 * @returns `usage.query` params, or `null` when custom dates are invalid and no request may be sent.
 */
 function buildUsageQueryParams(filter, now, tzOffsetMinutes) {
-	if (filter.range === "all") return {
-		range: "all",
-		granularity: filter.granularity,
-		tzOffsetMinutes,
-		...filter.provider === "" ? {} : { provider: filter.provider },
-		...filter.model === "" ? {} : { model: filter.model }
-	};
+	if (filter.range === "all") {
+		const workdir = workdirParamOf(filter.workdir);
+		return {
+			range: "all",
+			granularity: filter.granularity,
+			tzOffsetMinutes,
+			...filter.provider === "" ? {} : { provider: filter.provider },
+			...filter.model === "" ? {} : { model: filter.model },
+			...workdir === void 0 ? {} : { workdir }
+		};
+	}
 	const range = resolveQueryRange(filter, now);
 	if (!range.ok) return null;
+	const workdir = workdirParamOf(filter.workdir);
 	return {
 		startMs: range.startMs,
 		endMs: range.endMs,
 		granularity: filter.granularity,
 		tzOffsetMinutes,
 		...filter.provider === "" ? {} : { provider: filter.provider },
-		...filter.model === "" ? {} : { model: filter.model }
+		...filter.model === "" ? {} : { model: filter.model },
+		...workdir === void 0 ? {} : { workdir }
 	};
+}
+/**
+* Convert the UI workdir state to the RPC value: `undefined` (omitted) for
+* all workdirs, `''` for uncategorized, or the normalized path itself.
+*/
+function workdirParamOf(workdir) {
+	if (workdir === void 0 || workdir === "") return void 0;
+	return workdir === "__uncategorized__" ? "" : workdir;
 }
 /** Empty filter options shown before the first successful query. */
 const EMPTY_USAGE_FILTERS = {
 	providers: [],
 	models: [],
-	modelsByProvider: {}
+	modelsByProvider: {},
+	workdirs: []
 };
 /**
 * Create the initial query state before any request has been issued.
@@ -1023,20 +1116,35 @@ function formatCacheHitRate(row) {
 	return rate === null ? "—" : formatPercent(rate);
 }
 
+// src/client/model-display.ts
+/**
+* Model-name display rule: show only the part after the last `/`, keeping the
+* original value when there is no slash or it ends with one. Search and query
+* values always keep the full raw model id.
+* @param model - raw model id.
+* @returns display-friendly short model name.
+*/
+function modelDisplayName(model) {
+	const slash = model.lastIndexOf("/");
+	if (slash < 0 || slash === model.length - 1) return model;
+	return model.slice(slash + 1);
+}
+
 // src/client/components/HintBubble.tsx
 /**
 * Render a trigger with a tooltip bubble anchored beside it.
 * @param props - bubble text, trigger, placement, id, and optional wrapper class.
 * @returns inline wrapper element.
 */
-function HintBubble({ label, children, placement = "top", id, className }) {
+function HintBubble({ label, children, placement = "top", id, className, bubbleClassName }) {
 	const placementClass = placement === "bottom" ? "dsh-ai-usage-hintBubbleBottom" : "dsh-ai-usage-hintBubbleTop";
+	const bubbleClass = bubbleClassName === void 0 ? `dsh-ai-usage-hintBubble ${placementClass}` : `dsh-ai-usage-hintBubble ${placementClass} ${bubbleClassName}`;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 		className: className === void 0 ? "dsh-ai-usage-hint" : `dsh-ai-usage-hint ${className}`,
 		children: [children, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			id,
 			role: "tooltip",
-			className: `dsh-ai-usage-hintBubble ${placementClass}`,
+			className: bubbleClass,
 			children: label
 		})]
 	});
@@ -1163,6 +1271,7 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 			"aria-haspopup": "listbox",
 			"aria-expanded": open,
 			"aria-controls": listboxId,
+			title: selected?.title,
 			onClick: handleTriggerClick,
 			onKeyDown: handleTriggerKeyDown,
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -1197,6 +1306,7 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 					id: `${id}-option-${index}`,
 					role: "option",
 					"aria-selected": isSelected,
+					title: option.title,
 					tabIndex: -1,
 					className: `dsh-ai-usage-selectOption${isActive ? " dsh-ai-usage-selectOptionActive" : ""}`,
 					onClick: () => {
@@ -1331,12 +1441,25 @@ function groupHint(row, groupBy, t) {
 	return `${summary}\n${groupBy === "model" ? t("table.group.providers", { list: row.providers.join(", ") }) : t("table.group.models", { list: row.models.join(", ") })}`;
 }
 function primaryName(row, groupBy) {
-	return groupBy === "provider" ? row.provider : row.model;
+	return groupBy === "provider" ? row.provider : modelDisplayName(row.model);
+}
+function primaryTitle(row, groupBy) {
+	if (groupBy === "provider") return void 0;
+	if (groupBy === "model") {
+		const raw = [...new Set(row.members.map((member) => member.model))].join(", ");
+		return raw !== row.model ? raw : void 0;
+	}
+	return row.model !== modelDisplayName(row.model) ? row.model : void 0;
 }
 function secondaryName(row, groupBy, t) {
 	if (groupBy === "none") return row.provider;
 	if (groupBy === "model") return row.providers.length === 1 ? row.providers[0] : t("table.group.providerCount", { count: row.providers.length });
-	return row.models.length === 1 ? row.models[0] : t("table.group.modelCount", { count: row.models.length });
+	return row.models.length === 1 ? modelDisplayName(row.models[0]) : t("table.group.modelCount", { count: row.models.length });
+}
+function secondaryTitle(row, groupBy) {
+	if (groupBy !== "provider" || row.models.length !== 1) return void 0;
+	const raw = row.models[0];
+	return raw !== modelDisplayName(raw) ? raw : void 0;
 }
 /**
 * Render the provider/model breakdown panel.
@@ -1428,9 +1551,11 @@ function BreakdownTable({ rows, t, metric = "tokens", groupBy: controlledGroupBy
 									className: "dsh-ai-usage-modelText",
 									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: "dsh-ai-usage-modelName",
+										title: primaryTitle(row, groupBy),
 										children: primaryName(row, groupBy)
 									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: "dsh-ai-usage-modelProvider",
+										title: secondaryTitle(row, groupBy),
 										children: secondaryName(row, groupBy, t)
 									})]
 								})]
@@ -1780,6 +1905,44 @@ function DatePickerMenu({ id, ariaLabel, value, onChange, open, onOpenChange, in
 	});
 }
 
+// src/client/workdir-options.ts
+/**
+* Pure helpers that turn `filters.workdirs` into dropdown choices.
+*
+* The "all" option uses `''`; the uncategorized bucket (`''` from the Host)
+* uses {@link WORKDIR_FILTER_UNCATEGORIZED} so it never collides with "all".
+* Labels default to the last path segment and grow parent suffixes only when
+* basenames collide; the full normalized path rides along as the option title.
+*/
+/**
+* Build the workdir select options.
+* @param workdirs - normalized workdirs returned by the Host (`''` = uncategorized).
+* @param selected - current UI value (`''` all, sentinel uncategorized, or a path).
+* @param labels - localized labels for the all and uncategorized entries.
+* @returns ordered options: all, extra/known workdirs, uncategorized last.
+*/
+function buildWorkdirOptions(workdirs, selected, labels) {
+	const available = [...new Set(workdirs)];
+	const hasUncategorized = available.includes("");
+	const selectedPath = selected !== "" && selected !== "__uncategorized__" && !available.includes(selected) ? selected : void 0;
+	const paths = [...selectedPath === void 0 ? [] : [selectedPath], ...available.filter((workdir) => workdir !== "")];
+	const displayLabels = buildWorkdirLabels(paths);
+	const options = [{
+		value: "",
+		label: labels.all
+	}];
+	for (const path of paths) options.push({
+		value: path,
+		label: displayLabels.get(path) ?? (workdirBasename(path) || path),
+		title: path
+	});
+	if (hasUncategorized || selected === "__uncategorized__") options.push({
+		value: WORKDIR_FILTER_UNCATEGORIZED,
+		label: labels.uncategorized
+	});
+	return options;
+}
+
 // src/client/components/FilterBar.tsx
 /**
 * Compact filter controls: time range, granularity, provider, and model are
@@ -1799,6 +1962,7 @@ const MENU_RANGE = "dsh-ai-usage-filter-range";
 const MENU_GRANULARITY = "dsh-ai-usage-filter-granularity";
 const MENU_PROVIDER = "dsh-ai-usage-filter-provider";
 const MENU_MODEL = "dsh-ai-usage-filter-model";
+const MENU_WORKDIR = "dsh-ai-usage-filter-workdir";
 const MENU_START_DATE = "dsh-ai-usage-filter-start-date";
 const MENU_END_DATE = "dsh-ai-usage-filter-end-date";
 /**
@@ -1835,6 +1999,10 @@ function FilterBar({ value, filters, onChange, t }) {
 		value: model,
 		label: model
 	}))];
+	const workdirMenuOptions = buildWorkdirOptions(filters.workdirs ?? [], value.workdir ?? "", {
+		all: t("filter.workdirAll"),
+		uncategorized: t("filter.workdirUncategorized")
+	});
 	const selectRange = (range) => {
 		onChange({
 			...value,
@@ -1904,6 +2072,20 @@ function FilterBar({ value, filters, onChange, t }) {
 				},
 				open: openMenu === MENU_MODEL,
 				onOpenChange: openOnly(MENU_MODEL)
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
+				id: MENU_WORKDIR,
+				ariaLabel: t("filter.workdirLabel"),
+				value: value.workdir ?? "",
+				options: workdirMenuOptions,
+				onChange: (next) => {
+					onChange({
+						...value,
+						workdir: next
+					});
+				},
+				open: openMenu === MENU_WORKDIR,
+				onOpenChange: openOnly(MENU_WORKDIR)
 			})
 		]
 	}), value.range === "custom" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -2101,25 +2283,29 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 					priceHeader(t("pricing.output")),
 					priceHeader(t("pricing.cacheRead")),
 					priceHeader(t("pricing.cacheWrite"))
-				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: items.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						className: "dsh-ai-usage-tdModel",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-							className: "dsh-ai-usage-modelText",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-modelName",
-								children: item.model
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-modelProvider",
-								children: item.provider
-							})]
-						})
-					}),
-					priceCell(item.input),
-					priceCell(item.output),
-					priceCell(item.cacheRead),
-					priceCell(item.cacheWrite)
-				] }, `${item.provider}\u0000${item.model}`)) })]
+				] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: items.map((item) => {
+					const displayModel = modelDisplayName(item.model);
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+							className: "dsh-ai-usage-tdModel",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: "dsh-ai-usage-modelText",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-modelName",
+									title: displayModel === item.model ? void 0 : item.model,
+									children: displayModel
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-modelProvider",
+									children: item.provider
+								})]
+							})
+						}),
+						priceCell(item.input),
+						priceCell(item.output),
+						priceCell(item.cacheRead),
+						priceCell(item.cacheWrite)
+					] }, `${item.provider}\u0000${item.model}`);
+				}) })]
 			})
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-tableSearch",
@@ -2408,79 +2594,9 @@ function SummaryPills({ summary, costCoverage, t }) {
 	});
 }
 
-// src/client/chart-scale.ts
-function niceStep(span) {
-	if (!Number.isFinite(span) || span <= 0) return 1;
-	const raw = span / 4;
-	const power = 10 ** Math.floor(Math.log10(raw));
-	const fraction = raw / power;
-	return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10) * power;
-}
-/**
-* Build evenly spaced axis ticks and the rounded axis maximum.
-* @param maxValue - largest plotted value.
-* @param metric - token counts or USD cost.
-* @returns axis maximum, tick step, and ascending tick values.
-*/
-function buildChartTicks(maxValue, metric) {
-	if (!Number.isFinite(maxValue) || maxValue <= 0) return metric === "tokens" ? {
-		max: 1,
-		step: 1,
-		ticks: [0, 1]
-	} : {
-		max: 1,
-		step: .5,
-		ticks: [
-			0,
-			.5,
-			1
-		]
-	};
-	let step = niceStep(maxValue);
-	if (metric === "tokens") step = Math.max(1, Math.ceil(step));
-	const count = Math.max(1, Math.ceil(maxValue / step));
-	return {
-		max: count * step,
-		step,
-		ticks: Array.from({ length: count + 1 }, (_, index) => Number((index * step).toPrecision(12)))
-	};
-}
-/**
-* Format one y-axis label, choosing enough USD decimals for the tick step to
-* keep every label distinct (e.g. `$0.002` rather than repeated `<$0.0001`).
-* @param value - tick value.
-* @param metric - token counts or USD cost.
-* @param step - spacing between adjacent ticks.
-* @returns axis label.
-*/
-function formatChartAxisValue(value, metric, step) {
-	if (metric === "tokens") return formatTokens(value);
-	if (!Number.isFinite(value)) return "$0";
-	const decimals = Math.min(12, Math.max(2, Math.ceil(-Math.log10(Number.isFinite(step) && step > 0 ? step : 1)) + 1));
-	const raw = value.toFixed(decimals);
-	return `$${raw.includes(".") ? raw.replace(/0+$/, "").replace(/\.$/, "") : raw}`;
-}
-/**
-* Whether the chart should plot a line rather than its empty state. Free rows
-* are known quotes, so an all-zero cost with usage still plots a zero line;
-* fully unknown cost ranges show the no-pricing state instead; no requests
-* keep the empty state.
-* @param metric - active chart perspective.
-* @param seriesLength - number of series points in the range.
-* @param coverage - cost-quote coverage of the breakdown.
-* @returns true when the SVG chart should render.
-*/
-function chartHasData(metric, seriesLength, coverage) {
-	if (seriesLength === 0 || coverage === "empty") return false;
-	if (metric === "tokens") return true;
-	return coverage === "full" || coverage === "partial";
-}
-
 // src/client/chart-sources.ts
 /** Number of sources given their own color/legend entry. */
 const TOP_SOURCE_LIMIT = 4;
-/** Number of distinct host-theme palette slots. */
-const SOURCE_COLOR_COUNT = 4;
 const PRICING_STATUS_RANK = {
 	free: 0,
 	matched: 1,
@@ -2491,7 +2607,7 @@ const PRICING_STATUS_RANK = {
 function weakerPricingStatus(left, right) {
 	return PRICING_STATUS_RANK[left] >= PRICING_STATUS_RANK[right] ? left : right;
 }
-function finiteNonNegative(value) {
+function finiteNonNegative$1(value) {
 	return Number.isFinite(value) && value > 0 ? value : 0;
 }
 /**
@@ -2502,7 +2618,7 @@ function finiteNonNegative(value) {
 * @returns true when the source has tokens or recorded cost.
 */
 function isMeaningfulSource(source) {
-	return finiteNonNegative(source.totalTokens) > 0 || finiteNonNegative(source.costUsd) > 0;
+	return finiteNonNegative$1(source.totalTokens) > 0 || finiteNonNegative$1(source.costUsd) > 0;
 }
 /**
 * Stable key for a raw provider/model pair.
@@ -2532,20 +2648,6 @@ function formatProviderCount(count, labels) {
 }
 function formatModelCount(count, labels) {
 	return labels?.modelCount?.(count) ?? `${count} models`;
-}
-/**
-* Compact model label for legends and tooltips: the segment after the last
-* `/` (e.g. `deepseek/deepseek-chat` -> `deepseek-chat`), falling back to the
-* full id when stripping would leave nothing.
-* @param model - raw model id.
-* @returns short model name.
-*/
-function shortModelName(model) {
-	const trimmed = model.trim();
-	if (trimmed === "") return model;
-	const slash = trimmed.lastIndexOf("/");
-	const short = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
-	return short === "" ? trimmed : short;
 }
 /**
 * Read the optional source array from a series point. An absent or empty array
@@ -2595,8 +2697,8 @@ function createAggregate(key, source) {
 	};
 }
 function addSourceToAggregate(aggregate, source) {
-	const totalTokens = finiteNonNegative(source.totalTokens);
-	const costUsd = finiteNonNegative(source.costUsd);
+	const totalTokens = finiteNonNegative$1(source.totalTokens);
+	const costUsd = finiteNonNegative$1(source.costUsd);
 	const unknown = isUnknownPricingStatus(source.pricingStatus);
 	aggregate.totalTokens += totalTokens;
 	aggregate.costUsd += costUsd;
@@ -2608,7 +2710,7 @@ function addSourceToAggregate(aggregate, source) {
 	aggregate.pricingStatus = aggregate.memberCount === 0 ? source.pricingStatus : weakerPricingStatus(aggregate.pricingStatus, source.pricingStatus);
 	aggregate.providers.add(source.provider);
 	const modelKey = modelMergeKey(source);
-	if (!aggregate.models.has(modelKey)) aggregate.models.set(modelKey, displayModelName(source));
+	if (!aggregate.models.has(modelKey)) aggregate.models.set(modelKey, source.model);
 	const display = displayModelName(source);
 	if (typeof source.canonicalModel === "string" && source.canonicalModel.trim() !== "") {
 		if (aggregate.displayCanonical === void 0) aggregate.displayCanonical = display;
@@ -2616,13 +2718,17 @@ function addSourceToAggregate(aggregate, source) {
 	aggregate.memberCount += 1;
 }
 function viewOf(aggregate, groupBy, labels) {
-	if (groupBy === "none") return {
-		label: aggregate.model,
-		legendLabel: shortModelName(aggregate.model) || aggregate.model,
-		subtitle: aggregate.provider,
-		provider: aggregate.provider,
-		model: aggregate.model
-	};
+	if (groupBy === "none") {
+		const shortModel = modelDisplayName(aggregate.model);
+		return {
+			label: shortModel,
+			legendLabel: shortModel,
+			subtitle: aggregate.provider,
+			...shortModel === aggregate.model ? {} : { fullLabel: aggregate.model },
+			provider: aggregate.provider,
+			model: aggregate.model
+		};
+	}
 	if (groupBy === "model") {
 		const display = aggregate.displayCanonical ?? aggregate.displayFallback;
 		const providers = [...aggregate.providers].sort();
@@ -2638,11 +2744,14 @@ function viewOf(aggregate, groupBy, labels) {
 	}
 	const provider = aggregate.provider;
 	const count = aggregate.models.size;
-	const singleModel = count === 1 ? aggregate.models.values().next().value : void 0;
+	const rawSingleModel = count === 1 ? aggregate.models.values().next().value : void 0;
+	const singleModel = rawSingleModel === void 0 ? void 0 : modelDisplayName(rawSingleModel);
+	const fullSubLabel = rawSingleModel !== void 0 && rawSingleModel !== singleModel ? rawSingleModel : void 0;
 	return {
 		label: provider,
 		legendLabel: provider,
 		subtitle: count === 0 ? void 0 : count === 1 ? singleModel : formatModelCount(count, labels),
+		...fullSubLabel === void 0 ? {} : { fullSubLabel },
 		provider,
 		model: singleModel
 	};
@@ -2677,14 +2786,61 @@ function aggregateMetricValue(aggregate, metric, groupBy) {
 	if (metric === "tokens") return aggregate.totalTokens;
 	return groupBy === "none" ? aggregate.costUsd : aggregate.knownCostUsd;
 }
+function compareCostAggregates(left, right) {
+	if (left.knownCostUsd !== right.knownCostUsd) return right.knownCostUsd - left.knownCostUsd;
+	if (left.totalTokens !== right.totalTokens) return right.totalTokens - left.totalTokens;
+	return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+}
 /**
-* Assign palette slots by the stable token-rank order of the top sources, so
-* each source keeps the same color across bars, re-renders, and metric toggles.
+* Select the active metric's top sources and their color slots.
+*
+* The token top four always anchor slots `0..3` in token-rank order. Under the
+* cost metric the top four are re-selected by known cost, but any entry that
+* also belongs to the token anchors keeps its original slot; only the slots
+* freed by dropped token anchors are handed to new cost entrants in ascending
+* order. This surfaces the biggest spenders without ever recoloring a shared
+* model.
 */
-function assignColorSlots(topKeys) {
-	const slots = /* @__PURE__ */ new Map();
-	topKeys.slice(0, 4).forEach((key, index) => slots.set(key, index));
-	return slots;
+function selectTopSources(aggregates, metric, groupBy) {
+	const tokenTop = aggregates.slice(0, 4);
+	const anchorSlots = /* @__PURE__ */ new Map();
+	tokenTop.forEach((entry, index) => {
+		anchorSlots.set(entry.key, index);
+	});
+	if (metric === "tokens") return {
+		topAggregates: tokenTop,
+		colorByKey: anchorSlots
+	};
+	const topAggregates = [...aggregates.filter((entry) => entry.knownCostUsd > 0 || aggregateMetricValue(entry, "cost", groupBy) > 0)].sort(compareCostAggregates).slice(0, 4);
+	const colorByKey = /* @__PURE__ */ new Map();
+	const usedSlots = /* @__PURE__ */ new Set();
+	for (const entry of topAggregates) {
+		const anchor = anchorSlots.get(entry.key);
+		if (anchor === void 0) continue;
+		colorByKey.set(entry.key, anchor);
+		usedSlots.add(anchor);
+	}
+	let nextFreeSlot = 0;
+	for (const entry of topAggregates) {
+		if (colorByKey.has(entry.key)) continue;
+		while (usedSlots.has(nextFreeSlot)) nextFreeSlot += 1;
+		colorByKey.set(entry.key, nextFreeSlot);
+		usedSlots.add(nextFreeSlot);
+	}
+	return {
+		topAggregates,
+		colorByKey
+	};
+}
+/** Flatten every raw source present in a series (used for legend stats fallbacks). */
+function collectChartSources(points) {
+	const sources = [];
+	for (const point of points) {
+		const raw = readSources(point);
+		if (raw === void 0) continue;
+		for (const source of raw) sources.push(source);
+	}
+	return sources;
 }
 function sourceCoverage(sources) {
 	let hasKnown = false;
@@ -2804,10 +2960,10 @@ function bucketPlan(point, metric, topKeys, colorByKey, groupBy, labels, otherLa
 */
 function buildChartSourcePlan(points, metric, otherLabel, groupBy = "none", labels) {
 	const aggregates = aggregateSources(points, groupBy);
-	const topAggregates = aggregates.slice(0, 4);
+	const { topAggregates, colorByKey } = selectTopSources(aggregates, metric, groupBy);
 	const topKeys = topAggregates.map((entry) => entry.key);
 	const topKeySet = new Set(topKeys);
-	const colorByKey = assignColorSlots(topKeys);
+	const foldedAggregates = aggregates.filter((entry) => !topKeySet.has(entry.key));
 	const legend = topAggregates.map((entry) => {
 		const slot = colorByKey.get(entry.key);
 		const view = viewOf(entry, groupBy, labels);
@@ -2818,15 +2974,17 @@ function buildChartSourcePlan(points, metric, otherLabel, groupBy = "none", labe
 			model: view.model,
 			label: view.legendLabel,
 			subtitle: view.subtitle,
+			...view.fullLabel === void 0 ? {} : { fullLabel: view.fullLabel },
+			...view.fullSubLabel === void 0 ? {} : { fullSubLabel: view.fullSubLabel },
 			value: aggregateMetricValue(entry, metric, groupBy),
 			colorSlot: slot === void 0 ? "other" : slot
 		};
 	});
-	if (aggregates.length > topAggregates.length) legend.push({
+	if (foldedAggregates.length > 0) legend.push({
 		key: "other",
 		kind: "other",
 		label: otherLabel,
-		value: aggregates.slice(4).reduce((sum, entry) => sum + aggregateMetricValue(entry, metric, groupBy), 0),
+		value: foldedAggregates.reduce((sum, entry) => sum + aggregateMetricValue(entry, metric, groupBy), 0),
 		colorSlot: "other"
 	});
 	return {
@@ -2991,6 +3149,186 @@ function tooltipTopForBar(input) {
 	return Math.round(Math.min(Math.max(preferred, Math.min(margin, maxTop)), maxTop) * 100) / 100;
 }
 
+// src/client/chart-legend.ts
+function finiteNonNegative(value) {
+	return Number.isFinite(value) && value > 0 ? value : 0;
+}
+function emptyTotals() {
+	return {
+		totalTokens: 0,
+		inputTokens: 0,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+		costUsd: 0,
+		costKnown: false,
+		itemCount: 0
+	};
+}
+function addTotals(target, source) {
+	target.totalTokens += source.totalTokens;
+	target.inputTokens += source.inputTokens;
+	target.cacheReadTokens += source.cacheReadTokens;
+	target.cacheWriteTokens += source.cacheWriteTokens;
+	target.costUsd += source.costUsd;
+	target.costKnown = target.costKnown || source.costKnown;
+	target.itemCount += source.itemCount;
+}
+/**
+* Aggregate breakdown/source rows into chart legend keys.
+* @param rows - raw breakdown rows or series sources.
+* @param groupBy - active chart grouping mode.
+* @returns totals keyed by the same group key the chart plan uses.
+*/
+function buildChartLegendStats(rows, groupBy) {
+	const stats = /* @__PURE__ */ new Map();
+	for (const row of rows) {
+		const totalTokens = finiteNonNegative(row.totalTokens);
+		if (totalTokens <= 0 && finiteNonNegative(row.costUsd) <= 0) continue;
+		const key = chartGroupKey(row, groupBy);
+		let current = stats.get(key);
+		if (current === void 0) {
+			current = emptyTotals();
+			stats.set(key, current);
+		}
+		current.totalTokens += totalTokens;
+		current.inputTokens += finiteNonNegative(row.inputTokens);
+		current.cacheReadTokens += finiteNonNegative(row.cacheReadTokens);
+		current.cacheWriteTokens += finiteNonNegative(row.cacheWriteTokens);
+		if (!isUnknownPricingStatus(row.pricingStatus)) {
+			current.costKnown = true;
+			current.costUsd += finiteNonNegative(row.costUsd);
+		}
+	}
+	return stats;
+}
+/**
+* Add an `other` totals entry that sums every group outside the active top
+* keys. Its `itemCount` is the number of folded legend groups.
+* @param stats - per-group totals.
+* @param topKeys - keys currently colored as top sources.
+* @returns a copy of `stats` with `other` appended when non-empty.
+*/
+function withOtherLegendTotals(stats, topKeys) {
+	const result = new Map(stats);
+	const top = new Set(topKeys);
+	const other = emptyTotals();
+	let itemCount = 0;
+	for (const [key, totals] of stats) {
+		if (top.has(key)) continue;
+		addTotals(other, totals);
+		itemCount += 1;
+	}
+	if (itemCount > 0) {
+		other.itemCount = itemCount;
+		result.set("other", other);
+	}
+	return result;
+}
+/**
+* Format a legend hover bubble's single-line segments.
+* @param entry - legend entry (`source` or `other`).
+* @param totals - range-wide totals for the entry.
+* @param metric - active chart metric whose segment is highlighted.
+* @param formatItems - localized formatter for the folded item count.
+* @returns ordered bubble segments without separators.
+*/
+function legendBubbleSegments(entry, totals, metric, formatItems) {
+	const resolved = totals ?? emptyTotals();
+	const promptTokens = resolved.inputTokens + resolved.cacheReadTokens + resolved.cacheWriteTokens;
+	const rate = promptTokens > 0 ? formatPercent(resolved.cacheReadTokens / promptTokens) : "—";
+	const segments = [
+		{
+			key: "tokens",
+			text: `${formatTokens(resolved.totalTokens)} tok`,
+			primary: metric === "tokens"
+		},
+		{
+			key: "cost",
+			text: resolved.costKnown ? formatUsd(resolved.costUsd) : "—",
+			primary: metric === "cost"
+		},
+		{
+			key: "rate",
+			text: rate,
+			primary: false
+		}
+	];
+	if (entry.kind === "other") segments.push({
+		key: "items",
+		text: formatItems(resolved.itemCount),
+		primary: false
+	});
+	return segments;
+}
+
+// src/client/chart-scale.ts
+function niceStep(span) {
+	if (!Number.isFinite(span) || span <= 0) return 1;
+	const raw = span / 4;
+	const power = 10 ** Math.floor(Math.log10(raw));
+	const fraction = raw / power;
+	return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10) * power;
+}
+/**
+* Build evenly spaced axis ticks and the rounded axis maximum.
+* @param maxValue - largest plotted value.
+* @param metric - token counts or USD cost.
+* @returns axis maximum, tick step, and ascending tick values.
+*/
+function buildChartTicks(maxValue, metric) {
+	if (!Number.isFinite(maxValue) || maxValue <= 0) return metric === "tokens" ? {
+		max: 1,
+		step: 1,
+		ticks: [0, 1]
+	} : {
+		max: 1,
+		step: .5,
+		ticks: [
+			0,
+			.5,
+			1
+		]
+	};
+	let step = niceStep(maxValue);
+	if (metric === "tokens") step = Math.max(1, Math.ceil(step));
+	const count = Math.max(1, Math.ceil(maxValue / step));
+	return {
+		max: count * step,
+		step,
+		ticks: Array.from({ length: count + 1 }, (_, index) => Number((index * step).toPrecision(12)))
+	};
+}
+/**
+* Format one y-axis label, choosing enough USD decimals for the tick step to
+* keep every label distinct (e.g. `$0.002` rather than repeated `<$0.0001`).
+* @param value - tick value.
+* @param metric - token counts or USD cost.
+* @param step - spacing between adjacent ticks.
+* @returns axis label.
+*/
+function formatChartAxisValue(value, metric, step) {
+	if (metric === "tokens") return formatTokens(value);
+	if (!Number.isFinite(value)) return "$0";
+	const decimals = Math.min(12, Math.max(2, Math.ceil(-Math.log10(Number.isFinite(step) && step > 0 ? step : 1)) + 1));
+	const raw = value.toFixed(decimals);
+	return `$${raw.includes(".") ? raw.replace(/0+$/, "").replace(/\.$/, "") : raw}`;
+}
+/**
+* Whether the chart should plot a line rather than its empty state. Free rows
+* are known quotes, so an all-zero cost with usage still plots a zero line;
+* fully unknown cost ranges show the no-pricing state instead; no requests
+* keep the empty state.
+* @param metric - active chart perspective.
+* @param seriesLength - number of series points in the range.
+* @param coverage - cost-quote coverage of the breakdown.
+* @returns true when the SVG chart should render.
+*/
+function chartHasData(metric, seriesLength, coverage) {
+	if (seriesLength === 0 || coverage === "empty") return false;
+	if (metric === "tokens") return true;
+	return coverage === "full" || coverage === "partial";
+}
+
 // src/client/components/UsageBarChart.tsx
 /**
 * Native React + SVG bar chart. Each time bucket is one equal-width slot with
@@ -3081,11 +3419,13 @@ function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, met
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", costCoverage, t }) {
+function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
 	const [focusIndex, setFocusIndex] = (0, react.useState)(null);
+	const [legendHoverKey, setLegendHoverKey] = (0, react.useState)(null);
+	const [legendFocusKey, setLegendFocusKey] = (0, react.useState)(null);
 	const [rovingIndex, setRovingIndex] = (0, react.useState)(0);
 	const frameRef = (0, react.useRef)(null);
 	const slotRefs = (0, react.useRef)([]);
@@ -3115,6 +3455,8 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	(0, react.useEffect)(() => {
 		setHoverIndex(null);
 		setFocusIndex(null);
+		setLegendHoverKey(null);
+		setLegendFocusKey(null);
 		setRovingIndex(0);
 	}, [
 		series,
@@ -3127,6 +3469,8 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		providerCount: (count) => t("table.group.providerCount", { count }),
 		modelCount: (count) => t("table.group.modelCount", { count })
 	});
+	const legendTotals = withOtherLegendTotals(buildChartLegendStats(breakdown !== void 0 ? breakdown : collectChartSources(series), groupBy), sourcePlan.topKeys);
+	const activeLegendKey = legendHoverKey ?? legendFocusKey;
 	const plotWidth = Math.max(1, width - PADDING.left - PADDING.right);
 	const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom;
 	const baseY = PADDING.top + plotHeight;
@@ -3243,23 +3587,69 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 				className: "dsh-ai-usage-chartLegend",
 				role: "list",
 				"aria-label": t("chart.sources"),
-				children: sourcePlan.legend.map((entry) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					role: "listitem",
-					className: "dsh-ai-usage-chartLegendItem",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: `dsh-ai-usage-chartLegendSwatch ${sourceColorClass(entry.colorSlot)}`,
-						"aria-hidden": "true"
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-						className: "dsh-ai-usage-chartLegendLabel",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "dsh-ai-usage-chartLegendModel",
-							children: entry.label
-						}), entry.subtitle === void 0 && entry.provider === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "dsh-ai-usage-chartLegendProvider",
-							children: entry.subtitle ?? entry.provider
+				children: sourcePlan.legend.map((entry, index) => {
+					const bubbleId = `dsh-ai-usage-legend-hint-${index}`;
+					const bubbleLabel = legendBubbleSegments(entry, legendTotals.get(entry.key), metric, (count) => t("chart.legendItems", { count })).map((segment, segmentIndex) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+						className: "dsh-ai-usage-chartLegendBubblePart",
+						children: [segmentIndex > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-chartLegendBubbleSep",
+							"aria-hidden": "true",
+							children: " · "
+						}) : null, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: segment.primary ? "dsh-ai-usage-chartLegendBubblePrimary" : "dsh-ai-usage-chartLegendBubbleSecondary",
+							children: segment.text
 						})]
-					})]
-				}, entry.key))
+					}, segment.key));
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						role: "listitem",
+						className: `dsh-ai-usage-chartLegendItem${activeLegendKey === entry.key ? " dsh-ai-usage-chartLegendItemActive" : ""}`,
+						children: HintBubble({
+							id: bubbleId,
+							label: bubbleLabel,
+							placement: "bottom",
+							className: "dsh-ai-usage-chartLegendHint",
+							bubbleClassName: "dsh-ai-usage-chartLegendBubble",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: "dsh-ai-usage-chartLegendTrigger",
+								tabIndex: 0,
+								"aria-describedby": bubbleId,
+								onPointerEnter: () => {
+									setLegendHoverKey(entry.key);
+								},
+								onPointerDown: () => {
+									setLegendHoverKey(entry.key);
+								},
+								onPointerLeave: () => {
+									setLegendHoverKey((current) => current === entry.key ? null : current);
+								},
+								onPointerCancel: () => {
+									setLegendHoverKey((current) => current === entry.key ? null : current);
+								},
+								onFocus: () => {
+									setLegendFocusKey(entry.key);
+								},
+								onBlur: () => {
+									setLegendFocusKey((current) => current === entry.key ? null : current);
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: `dsh-ai-usage-chartLegendSwatch ${sourceColorClass(entry.colorSlot)}`,
+									"aria-hidden": "true"
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									className: "dsh-ai-usage-chartLegendLabel",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "dsh-ai-usage-chartLegendModel",
+										title: entry.fullLabel,
+										children: entry.label
+									}), entry.subtitle === void 0 && entry.provider === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "dsh-ai-usage-chartLegendProvider",
+										title: entry.fullSubLabel,
+										children: entry.subtitle ?? entry.provider
+									})]
+								})]
+							})
+						})
+					}, entry.key);
+				})
 			}) : null]
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-barChartContainer",
@@ -3341,8 +3731,9 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 									const end = cursor / groupTotal;
 									const bottomY = baseY - start * height;
 									const topY = baseY - end * height;
+									const legendClass = activeLegendKey === null ? "" : group.key === activeLegendKey ? " dsh-ai-usage-barSegmentHighlight" : " dsh-ai-usage-barSegmentDim";
 									return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-										className: `dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? " dsh-ai-usage-barActive" : ""}`,
+										className: `dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? " dsh-ai-usage-barActive" : ""}${legendClass}`,
 										x: barX(index),
 										y: topY,
 										width: barWidth,
@@ -3488,7 +3879,8 @@ function createInitialFilterValue() {
 		startDate: dates.startDate,
 		endDate: dates.endDate,
 		provider: "",
-		model: ""
+		model: "",
+		workdir: ""
 	};
 }
 function messageOf(cause) {
@@ -3728,6 +4120,7 @@ function UsagePage({ t, connection }) {
 							children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsageBarChart, {
 									series: visible.result.series,
+									breakdown: visible.result.breakdown,
 									granularity: visible.params.granularity ?? filter.granularity,
 									metric,
 									onMetricChange: setMetric,
@@ -3797,6 +4190,9 @@ var en_default = {
 		"providerAll": "All providers",
 		"modelLabel": "Model",
 		"modelAll": "All models",
+		"workdirLabel": "Workdir",
+		"workdirAll": "All Workdirs",
+		"workdirUncategorized": "Uncategorized",
 		"startDate": "Start date",
 		"endDate": "End date",
 		"customRangeMissing": "Select both a start date and an end date.",
@@ -3845,6 +4241,7 @@ var en_default = {
 		"sources": "Sources",
 		"sourceDetails": "Source details",
 		"close": "Close",
+		"legendItems": "{count} items",
 		"moreSources": "Click to see all"
 	},
 	table: {
@@ -3948,6 +4345,9 @@ var zh_default = {
 		"providerAll": "全部 Provider",
 		"modelLabel": "模型",
 		"modelAll": "全部模型",
+		"workdirLabel": "工作目录",
+		"workdirAll": "全部目录",
+		"workdirUncategorized": "未分类",
 		"startDate": "开始日期",
 		"endDate": "结束日期",
 		"customRangeMissing": "请选择开始日期和结束日期。",
@@ -3996,6 +4396,7 @@ var zh_default = {
 		"sources": "来源",
 		"sourceDetails": "来源明细",
 		"close": "关闭",
+		"legendItems": "{count} 项",
 		"moreSources": "点击查看全部"
 	},
 	table: {
@@ -4119,6 +4520,47 @@ const CHART_CSS = `
   max-width: 100%;
 }
 
+.dsh-ai-usage-chartLegendHint {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dsh-ai-usage-chartLegendTrigger {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 4px;
+  outline: none;
+}
+
+.dsh-ai-usage-chartLegendTrigger:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-secondary);
+  outline-offset: 2px;
+}
+
+.dsh-ai-usage-chartLegendHint > .dsh-ai-usage-hintBubble {
+  z-index: 70;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.dsh-ai-usage-chartLegendBubblePrimary {
+  color: var(--dsw-alias-tooltip-label, #ffffff);
+  font-weight: 500;
+}
+
+.dsh-ai-usage-chartLegendBubbleSecondary {
+  opacity: 0.72;
+}
+
 .dsh-ai-usage-chartLegendSwatch {
   flex: none;
   width: 7px;
@@ -4186,6 +4628,18 @@ const CHART_CSS = `
 .dsh-ai-usage-bar.dsh-ai-usage-barSegment.dsh-ai-usage-barActive {
   fill: var(--dsh-ai-usage-source-color);
   filter: brightness(1.08);
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSegment {
+  transition: opacity 0.12s ease;
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSegment.dsh-ai-usage-barSegmentHighlight {
+  filter: brightness(1.08);
+}
+
+.dsh-ai-usage-bar.dsh-ai-usage-barSegment.dsh-ai-usage-barSegmentDim {
+  opacity: 0.25;
 }
 
 .dsh-ai-usage-sourceList {
