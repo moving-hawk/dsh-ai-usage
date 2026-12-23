@@ -120,6 +120,7 @@ export function FilterBar({
       value={value.range}
       options={rangeChoices}
       displayValue={drilldownActive ? drilldownDate : undefined}
+      hideCaret={drilldownActive}
       onChange={(next) => { selectRange(next as QuickRange) }}
       open={openMenu === MENU_RANGE}
       onOpenChange={openOnly(MENU_RANGE)}

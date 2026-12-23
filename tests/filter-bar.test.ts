@@ -272,6 +272,7 @@ test('drilldown capsule shows the date with a clear button that does not open th
   assert.ok(capsule, 'the range control sits in a drilldown capsule')
   const rangeMenu = menus(tree)[0]!
   assert.equal(rangeMenu.props.displayValue, '2026-12-20', 'the capsule shows the drilled date')
+  assert.equal(rangeMenu.props.hideCaret, true, 'the drilled capsule hides the dropdown caret')
   assert.equal((rangeMenu.props.options as Array<{ label: string }>).length, 5,
     'the range menu stays available inside the capsule')
 
@@ -295,12 +296,36 @@ test('drilldown capsule shows the date with a clear button that does not open th
   tree = render()
   assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false, false],
     'clearing never opens the range dropdown')
+
+  // Render the real SelectMenu with the drilldown props: the trigger shows only
+  // the date (no caret) and clicking it still opens the range dropdown.
+  const rangeHooks = createHooks()
+  const rangeLoad = createLoader(rangeHooks.react, createJsxRuntime())
+  const { SelectMenu } = rangeLoad(path.join(projectRoot, 'src/client/components/SelectMenu.tsx')).exports as {
+    SelectMenu: (props: unknown) => unknown
+  }
+  const rangeTree = rangeHooks.render(SelectMenu, rangeMenu.props)
+  const rangeTrigger = findAllElements(rangeTree, element => element.type === 'button'
+    && typeof element.props.className === 'string'
+    && element.props.className.split(/\s+/).includes('dsh-ai-usage-selectTrigger'))[0]
+  assert.ok(rangeTrigger)
+  assert.equal(collectText(rangeTrigger!), '2026-12-20')
+  assert.equal(findAllElements(rangeTrigger!, element => element.props.className === 'dsh-ai-usage-selectCaret').length, 0,
+    'the trigger renders the date only, without the dropdown caret')
+  assert.equal(findAllElements(rangeTree, element => element.props.className === 'dsh-ai-usage-selectCaret').length, 0)
+
+  rangeTrigger!.props.onClick()
+  tree = render()
+  assert.equal(menus(tree)[0]!.props.open, true, 'clicking the date still opens the range dropdown')
+  const openRangeTree = rangeHooks.render(SelectMenu, { ...rangeMenu.props, open: true })
+  assert.equal(findAllElements(openRangeTree, element => element.props.role === 'option').length, 5)
 })
 
 test('without an active drilldown the range control is a plain menu without a clear button', () => {
   const plain = setup(baseValue())
   let tree = plain.render()
   assert.equal(menus(tree)[0]!.props.displayValue, undefined)
+  assert.equal(menus(tree)[0]!.props.hideCaret, false)
   assert.equal(clearButtonOf(tree), undefined)
   assert.equal(findAllElements(tree, element => element.props.className === 'dsh-ai-usage-drilldownRange').length, 0)
 

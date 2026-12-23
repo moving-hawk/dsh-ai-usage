@@ -135,40 +135,102 @@ test('double-clicking a day bar switches to that local day with hourly granulari
 
 type Listener = (event: Record<string, unknown>) => void
 
-interface FakeWindow {
-  listeners: Map<string, Set<Listener>>
+interface ListenerStore {
+  capture: Map<string, Set<Listener>>
+  bubble: Map<string, Set<Listener>>
+}
+
+interface FakeBrowser {
+  windowListeners: ListenerStore
+  documentListeners: ListenerStore
+  openMenus: { value: boolean }
   dispatch(type: string, event: Record<string, unknown>): void
   restore(): void
 }
 
-function installFakeWindow(): FakeWindow {
-  const listeners = new Map<string, Set<Listener>>()
+function createListenerStore(): ListenerStore {
+  return { capture: new Map<string, Set<Listener>>(), bubble: new Map<string, Set<Listener>>() }
+}
+
+function addListener(
+  store: ListenerStore,
+  type: string,
+  listener: Listener,
+  options?: boolean | { capture?: boolean },
+): void {
+  const capture = typeof options === 'boolean' ? options : options?.capture === true
+  const map = capture ? store.capture : store.bubble
+  const set = map.get(type) ?? new Set<Listener>()
+  set.add(listener)
+  map.set(type, set)
+}
+
+function removeListener(
+  store: ListenerStore,
+  type: string,
+  listener: Listener,
+  options?: boolean | { capture?: boolean },
+): void {
+  const capture = typeof options === 'boolean' ? options : options?.capture === true
+  const map = capture ? store.capture : store.bubble
+  map.get(type)?.delete(listener)
+}
+
+function runListeners(listeners: Set<Listener> | undefined, event: Record<string, unknown>): void {
+  for (const listener of [...(listeners ?? [])]) {
+    if (event.propagationStopped === true) break
+    listener(event)
+  }
+}
+
+function installFakeBrowser(openMenus: { value: boolean } = { value: false }): FakeBrowser {
+  const windowListeners = createListenerStore()
+  const documentListeners = createListenerStore()
   const fakeWindow = {
-    addEventListener(type: string, listener: Listener) {
-      const set = listeners.get(type) ?? new Set<Listener>()
-      set.add(listener)
-      listeners.set(type, set)
+    addEventListener: (type: string, listener: Listener, options?: boolean | { capture?: boolean }) => {
+      addListener(windowListeners, type, listener, options)
     },
-    removeEventListener(type: string, listener: Listener) {
-      listeners.get(type)?.delete(listener)
+    removeEventListener: (type: string, listener: Listener, options?: boolean | { capture?: boolean }) => {
+      removeListener(windowListeners, type, listener, options)
     },
   }
+  const fakeDocument = {
+    addEventListener: (type: string, listener: Listener, options?: boolean | { capture?: boolean }) => {
+      addListener(documentListeners, type, listener, options)
+    },
+    removeEventListener: (type: string, listener: Listener, options?: boolean | { capture?: boolean }) => {
+      removeListener(documentListeners, type, listener, options)
+    },
+    querySelector: (selector: string): unknown => (openMenus.value ? { selector } : null),
+  }
   const original = (globalThis as { window?: unknown }).window
+  const originalDocument = (globalThis as { document?: unknown }).document
   ;(globalThis as { window?: unknown }).window = fakeWindow
+  ;(globalThis as { document?: unknown }).document = fakeDocument
   return {
-    listeners,
+    windowListeners,
+    documentListeners,
+    openMenus,
     dispatch(type, event) {
-      for (const listener of [...(listeners.get(type) ?? [])]) listener(event)
+      // Mirror the browser order: window capture -> document capture ->
+      // document bubble -> window bubble (target listeners are not needed).
+      runListeners(windowListeners.capture.get(type), event)
+      runListeners(documentListeners.capture.get(type), event)
+      runListeners(documentListeners.bubble.get(type), event)
+      runListeners(windowListeners.bubble.get(type), event)
     },
     restore() {
       if (original === undefined) delete (globalThis as { window?: unknown }).window
       else (globalThis as { window?: unknown }).window = original
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document
+      else (globalThis as { document?: unknown }).document = originalDocument
     },
   }
 }
 
 function keyEvent(key: string, overrides: Record<string, unknown> = {}) {
   let prevented = 0
+  let stopped = 0
   const event: Record<string, unknown> = {
     key,
     target: { tagName: 'DIV', isContentEditable: false },
@@ -176,10 +238,18 @@ function keyEvent(key: string, overrides: Record<string, unknown> = {}) {
     ctrlKey: false,
     altKey: false,
     defaultPrevented: false,
-    preventDefault: () => { prevented += 1 },
+    propagationStopped: false,
+    preventDefault: () => {
+      prevented += 1
+      event.defaultPrevented = true
+    },
+    stopPropagation: () => {
+      stopped += 1
+      event.propagationStopped = true
+    },
     ...overrides,
   }
-  return { event, prevented: () => prevented }
+  return { event, prevented: () => prevented, stopped: () => stopped }
 }
 
 function setupPage() {
@@ -236,7 +306,7 @@ async function drillDown(
 }
 
 test('drilldown shows the date in FilterBar and clearing restores the previous view', async () => {
-  const fakeWindow = installFakeWindow()
+  const browser = installFakeBrowser()
   try {
     const page = setupPage()
     const dayStartMs = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
@@ -251,7 +321,7 @@ test('drilldown shows the date in FilterBar and clearing restores the previous v
     assert.equal(bar.props.value.granularity, 'hour')
     assert.equal(before.range, '7d')
     assert.equal(before.granularity, 'day')
-    assert.equal(fakeWindow.listeners.get('keydown')?.size, 1,
+    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 1,
       'an active drilldown registers the back shortcut')
 
     const callsBefore = page.calls.length
@@ -267,16 +337,16 @@ test('drilldown shows the date in FilterBar and clearing restores the previous v
     page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
     await page.flush()
     page.render()
-    assert.equal(fakeWindow.listeners.get('keydown')?.size, 0,
+    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 0,
       'the back shortcut is removed once the drilldown is cleared')
     page.hooks.dispose()
   } finally {
-    fakeWindow.restore()
+    browser.restore()
   }
 })
 
 test('Backspace returns unless focus is editable, modifiers are held, or the event was already handled', async () => {
-  const fakeWindow = installFakeWindow()
+  const browser = installFakeBrowser()
   try {
     const page = setupPage()
     const dayStartMs = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
@@ -292,7 +362,7 @@ test('Backspace returns unless focus is editable, modifiers are held, or the eve
       keyEvent('Backspace', { defaultPrevented: true }),
     ]
     for (const { event, prevented } of ignored) {
-      fakeWindow.dispatch('keydown', event)
+      browser.dispatch('keydown', event)
       assert.equal(prevented(), 0)
       const bar = findElement(page.render(), 'FilterBar')!
       assert.equal(bar.props.drilldownDate, '2026-12-20', `${String(event.key)} with ${JSON.stringify(event)} keeps the drilldown`)
@@ -300,33 +370,34 @@ test('Backspace returns unless focus is editable, modifiers are held, or the eve
     }
 
     const back = keyEvent('Backspace')
-    fakeWindow.dispatch('keydown', back.event)
+    browser.dispatch('keydown', back.event)
     assert.equal(back.prevented(), 1, 'Backspace is consumed by the drilldown back action')
     const restoredTree = page.render()
     const restored = findElement(restoredTree, 'FilterBar')!
     assert.equal(restored.props.drilldownDate, null)
     assert.equal(restored.props.value.range, '7d')
     assert.equal(restored.props.value.granularity, 'day')
-    assert.equal(fakeWindow.listeners.get('keydown')?.size, 0)
+    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 0)
     page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
     await page.flush()
     page.render()
     page.hooks.dispose()
   } finally {
-    fakeWindow.restore()
+    browser.restore()
   }
 })
 
 test('Escape also returns from a drilldown', async () => {
-  const fakeWindow = installFakeWindow()
+  const browser = installFakeBrowser()
   try {
     const page = setupPage()
     const dayStartMs = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
     await drillDown(page, dayStartMs)
 
     const escape = keyEvent('Escape')
-    fakeWindow.dispatch('keydown', escape.event)
+    browser.dispatch('keydown', escape.event)
     assert.equal(escape.prevented(), 1)
+    assert.equal(escape.stopped(), 1)
     const restoredTree = page.render()
     const restored = findElement(restoredTree, 'FilterBar')!
     assert.equal(restored.props.drilldownDate, null)
@@ -337,12 +408,89 @@ test('Escape also returns from a drilldown', async () => {
     page.render()
     page.hooks.dispose()
   } finally {
-    fakeWindow.restore()
+    browser.restore()
+  }
+})
+
+test('a capture-phase Escape returns even when a bubble listener would consume the key', async () => {
+  const browser = installFakeBrowser()
+  try {
+    let bubbleCalls = 0
+    const doc = (globalThis as {
+      document: { addEventListener: (type: string, listener: Listener) => void }
+    }).document
+    // Registered before the drilldown so a bubble-phase handler would be
+    // reached first and swallow Escape.
+    doc.addEventListener('keydown', (event) => {
+      bubbleCalls += 1
+      ;(event as { preventDefault: () => void; stopPropagation: () => void }).preventDefault()
+      ;(event as { preventDefault: () => void; stopPropagation: () => void }).stopPropagation()
+    })
+
+    const page = setupPage()
+    const dayStartMs = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
+    await drillDown(page, dayStartMs)
+    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 1,
+      'the back shortcut is registered on the window capture phase')
+    assert.equal(browser.windowListeners.bubble.get('keydown')?.size ?? 0, 0)
+
+    const escape = keyEvent('Escape')
+    browser.dispatch('keydown', escape.event)
+    assert.equal(escape.prevented(), 1)
+    assert.equal(escape.stopped(), 1)
+    assert.equal(bubbleCalls, 0, 'the capture handler runs before the document bubble consumer')
+    const restored = findElement(page.render(), 'FilterBar')!
+    assert.equal(restored.props.drilldownDate, null)
+    assert.equal(restored.props.value.range, '7d')
+    assert.equal(restored.props.value.granularity, 'day')
+    page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
+    await page.flush()
+    page.render()
+    page.hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('Escape closes an open dropdown first and only then returns from the drilldown', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const page = setupPage()
+    const dayStartMs = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
+    await drillDown(page, dayStartMs)
+
+    browser.openMenus.value = true
+    const first = keyEvent('Escape')
+    browser.dispatch('keydown', first.event)
+    assert.equal(first.prevented(), 0, 'the open menu keeps the Escape key')
+    assert.equal(first.stopped(), 0)
+    const openTree = page.render()
+    const still = findElement(openTree, 'FilterBar')!
+    assert.equal(still.props.drilldownDate, '2026-12-20')
+    assert.equal(still.props.value.range, 'custom')
+    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 1)
+
+    browser.openMenus.value = false
+    const second = keyEvent('Escape')
+    browser.dispatch('keydown', second.event)
+    assert.equal(second.prevented(), 1)
+    assert.equal(second.stopped(), 1)
+    const restoredTree = page.render()
+    const restored = findElement(restoredTree, 'FilterBar')!
+    assert.equal(restored.props.drilldownDate, null)
+    assert.equal(restored.props.value.range, '7d')
+    assert.equal(restored.props.value.granularity, 'day')
+    page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
+    await page.flush()
+    page.render()
+    page.hooks.dispose()
+  } finally {
+    browser.restore()
   }
 })
 
 test('manually changing the range or dates clears the drilldown return state', async () => {
-  const fakeWindow = installFakeWindow()
+  const browser = installFakeBrowser()
   try {
     const page = setupPage()
     const dayStartMs = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
@@ -354,9 +502,9 @@ test('manually changing the range or dates clears the drilldown return state', a
     bar = findElement(tree, 'FilterBar')!
     assert.equal(bar.props.drilldownDate, null)
     assert.equal(bar.props.value.range, '7d')
-    assert.equal(fakeWindow.listeners.get('keydown')?.size, 0)
+    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 0)
     const back = keyEvent('Backspace')
-    fakeWindow.dispatch('keydown', back.event)
+    browser.dispatch('keydown', back.event)
     assert.equal(back.prevented(), 0, 'the shortcut is inert after the snapshot is cleared')
     page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
     await page.flush()
@@ -382,6 +530,6 @@ test('manually changing the range or dates clears the drilldown return state', a
     page.render()
     page.hooks.dispose()
   } finally {
-    fakeWindow.restore()
+    browser.restore()
   }
 })

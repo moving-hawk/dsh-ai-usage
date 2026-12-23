@@ -39,6 +39,8 @@ export interface SelectMenuProps {
   className?: string
   /** Optional text shown instead of the selected option label (e.g. drill-down date). */
   displayValue?: string
+  /** Hide the dropdown caret while keeping the trigger and menu keyboard operable. */
+  hideCaret?: boolean
 }
 
 /**
@@ -58,6 +60,7 @@ export function SelectMenu({
   align = 'left',
   className,
   displayValue,
+  hideCaret = false,
 }: SelectMenuProps) {
   const selectedIndex = options.findIndex(option => option.value === value)
   const [activeIndex, setActiveIndex] = useState(() => (selectedIndex >= 0 ? selectedIndex : 0))
@@ -187,19 +190,23 @@ export function SelectMenu({
         onKeyDown={handleTriggerKeyDown}
       >
         <span className="dsh-ai-usage-selectValue">{triggerText}</span>
-        <svg
-          className="dsh-ai-usage-selectCaret"
-          width="12"
-          height="12"
-          viewBox="1 1 14 14"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" />
-        </svg>
+        {hideCaret
+          ? null
+          : (
+              <svg
+                className="dsh-ai-usage-selectCaret"
+                width="12"
+                height="12"
+                viewBox="1 1 14 14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" />
+              </svg>
+            )}
       </button>
       <div
         className="dsh-ai-usage-selectMenu"

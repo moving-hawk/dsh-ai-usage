@@ -1165,7 +1165,7 @@ function HintBubble({ label, children, placement = "top", id, className, bubbleC
 * @param props - id, label, value, options, and controlled open callbacks.
 * @returns select menu wrapper element.
 */
-function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChange, placement = "down", align = "left", className, displayValue }) {
+function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChange, placement = "down", align = "left", className, displayValue, hideCaret = false }) {
 	const selectedIndex = options.findIndex((option) => option.value === value);
 	const [activeIndex, setActiveIndex] = (0, react.useState)(() => selectedIndex >= 0 ? selectedIndex : 0);
 	const rootRef = (0, react.useRef)(null);
@@ -1277,7 +1277,7 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "dsh-ai-usage-selectValue",
 				children: triggerText
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+			}), hideCaret ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
 				className: "dsh-ai-usage-selectCaret",
 				width: "12",
 				height: "12",
@@ -2032,6 +2032,7 @@ function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldow
 		value: value.range,
 		options: rangeChoices,
 		displayValue: drilldownActive ? drilldownDate : void 0,
+		hideCaret: drilldownActive,
 		onChange: (next) => {
 			selectRange(next);
 		},
@@ -4075,6 +4076,7 @@ function UsagePage({ t, connection }) {
 	};
 	(0, react.useEffect)(() => {
 		if (drilldownReturn === null || typeof window === "undefined") return;
+		const openMenuSelector = ".dsh-ai-usage-selectMenu:not([hidden]), [aria-haspopup=\"listbox\"][aria-expanded=\"true\"]";
 		const handleKeyDown = (event) => {
 			if (event.key !== "Backspace" && event.key !== "Escape") return;
 			if (event.defaultPrevented) return;
@@ -4082,12 +4084,14 @@ function UsagePage({ t, connection }) {
 			const target = event.target;
 			const tagName = target?.tagName?.toUpperCase();
 			if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT" || target?.isContentEditable === true) return;
+			if (event.key === "Escape" && typeof document !== "undefined" && document.querySelector(openMenuSelector) !== null) return;
 			event.preventDefault();
+			event.stopPropagation();
 			handleClearDrilldown();
 		};
-		window.addEventListener("keydown", handleKeyDown);
+		window.addEventListener("keydown", handleKeyDown, true);
 		return () => {
-			window.removeEventListener("keydown", handleKeyDown);
+			window.removeEventListener("keydown", handleKeyDown, true);
 		};
 	}, [drilldownReturn]);
 	(0, react.useEffect)(() => {
@@ -5232,7 +5236,8 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger {
   height: 100%;
   max-width: 100%;
-  padding-right: 4px;
+  gap: 0;
+  padding: 0 2px 0 12px;
   border: 0;
   border-radius: var(--dsw-radius-md) 0 0 var(--dsw-radius-md);
   background: transparent;
@@ -5253,7 +5258,7 @@ const USAGE_PAGE_CSS = `
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  width: 24px;
   height: 100%;
   padding: 0;
   border: 0;

@@ -226,6 +226,9 @@ export function UsagePage({ t, connection }: UsagePageProps) {
 
   useEffect(() => {
     if (drilldownReturn === null || typeof window === 'undefined') return
+    // Capture phase so a host shell or page component that stops Escape while
+    // bubbling cannot swallow the drill-down back shortcut.
+    const openMenuSelector = '.dsh-ai-usage-selectMenu:not([hidden]), [aria-haspopup="listbox"][aria-expanded="true"]'
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Backspace' && event.key !== 'Escape') return
       if (event.defaultPrevented) return
@@ -240,11 +243,20 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       ) {
         return
       }
+      // Escape closes an open dropdown first instead of leaving the drilldown.
+      if (
+        event.key === 'Escape'
+        && typeof document !== 'undefined'
+        && document.querySelector(openMenuSelector) !== null
+      ) {
+        return
+      }
       event.preventDefault()
+      event.stopPropagation()
       handleClearDrilldown()
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => { window.removeEventListener('keydown', handleKeyDown) }
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => { window.removeEventListener('keydown', handleKeyDown, true) }
   }, [drilldownReturn])
 
   useEffect(() => {

@@ -194,6 +194,24 @@ test('Enter or Space opens a closed trigger without changing the value', () => {
   }
 })
 
+test('hideCaret keeps the trigger label and menu behavior without rendering the dropdown caret', () => {
+  const menu = setupMenu({ hideCaret: true, displayValue: '2026-12-20' })
+  let tree = menu.render()
+  let trigger = triggerOf(tree)
+  assert.equal(collectText(trigger), '2026-12-20')
+  assert.equal(byClass(trigger, 'dsh-ai-usage-selectCaret').length, 0)
+  assert.equal(findAllElements(tree, element => element.props.className === 'dsh-ai-usage-selectCaret').length, 0,
+    'no caret is rendered when hideCaret is true')
+
+  trigger.props.onClick()
+  tree = menu.render()
+  assert.equal(menu.props.open, true)
+  trigger = triggerOf(tree)
+  assert.equal(trigger.props['aria-expanded'], true)
+  assert.equal(trigger.props['aria-controls'], 'dsh-ai-usage-filter-range-listbox')
+  assert.equal(optionElements(tree).length, 5, 'the menu still opens with all options')
+})
+
 test('the rounded menu shell wraps a separate scrollable listbox that owns the options', () => {
   const { render } = setupMenu({ open: true, placement: 'up', align: 'right' })
   const tree = render()

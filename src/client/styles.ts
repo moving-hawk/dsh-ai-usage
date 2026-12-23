@@ -385,7 +385,8 @@ export const USAGE_PAGE_CSS = `
 .dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger {
   height: 100%;
   max-width: 100%;
-  padding-right: 4px;
+  gap: 0;
+  padding: 0 2px 0 12px;
   border: 0;
   border-radius: var(--dsw-radius-md) 0 0 var(--dsw-radius-md);
   background: transparent;
@@ -406,7 +407,7 @@ export const USAGE_PAGE_CSS = `
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  width: 24px;
   height: 100%;
   padding: 0;
   border: 0;
