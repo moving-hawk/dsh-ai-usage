@@ -183,6 +183,25 @@ function doubleClickChartSlot(chart: JsxElement): void {
   chartHooks.dispose()
 }
 
+function doubleClickChartBarHit(chart: JsxElement, index = 0): void {
+  const chartHooks = createHooks()
+  const chartLoad = createLoader(chartHooks.react, createJsxRuntime())
+  const { UsageBarChart } = chartLoad(path.join(projectRoot, 'src/client/components/UsageBarChart.tsx')).exports as {
+    UsageBarChart: (props: unknown) => unknown
+  }
+  const chartTree = chartHooks.render(UsageBarChart, chart.props)
+  const hits = findAllElements(chartTree, element => (
+    typeof element.props.className === 'string'
+    && element.props.className.split(/\s+/).includes('dsh-ai-usage-barHoverHit')
+  ))
+  const hit = hits[index]
+  assert.ok(hit, `the chart renders bar hover hit ${index}`)
+  let stopped = 0
+  hit!.props.onDoubleClick({ stopPropagation: () => { stopped += 1 } })
+  assert.equal(stopped, 1, 'the bar hit double-click stops the slot back-handler')
+  chartHooks.dispose()
+}
+
 function hourlyBuckets(startMs: number, count: number): number[] {
   return Array.from({ length: count }, (_, index) => startMs + index * HOUR_MS)
 }
@@ -312,6 +331,59 @@ test('double-clicking a temp multi-day daily view with no selection restores the
     assert.equal(backPayload.endMs, DAILY_OUTER_END)
     assert.equal(backPayload.granularity, 'day')
     await resolveLatest(page, resultOf({ totalTokens: 1000, provider: 'daily', bucketMs: dailyBuckets }))
+    page.hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('double-clicking a temp daily bar hit drills into that day 24h instead of restoring the original view', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const { page, tree: dailyTree, dailyBuckets } = await mountDailyOuter()
+    const subset = {
+      startIndex: 1,
+      endIndex: 2,
+      startMs: dailyBuckets[1]!,
+      endMs: new Date(2026, 0, 16, 23, 59, 59, 999).getTime(),
+    }
+    let tree = await applyBrush(page, dailyTree, subset, resultOf({ totalTokens: 300, provider: 'brush' }))
+    chartOf(tree).props.onBrushDoubleClick(subset)
+    tree = page.render()
+    tree = await resolveLatest(page, resultOf({
+      totalTokens: 300,
+      provider: 'subset',
+      bucketMs: dailyBuckets.slice(1),
+    }))
+
+    const chart = chartOf(tree)
+    assert.equal(chart.props.granularity, 'day')
+    assert.equal(chart.props.brushSelection, null)
+    assert.equal(typeof chart.props.onDrilldownBack, 'function')
+
+    // The first daily bar hit opens 2026-01-15's 24 hours.
+    const callsBeforeZoom = page.calls.length
+    doubleClickChartBarHit(chart)
+    tree = page.render()
+    const bar = filterBarOf(tree)
+    assert.equal(bar.props.value.range, 'custom')
+    assert.equal(bar.props.value.startDate, '2026-01-15 00:00')
+    assert.equal(bar.props.value.endDate, '2026-01-15 23:00')
+    assert.equal(bar.props.value.granularity, 'hour')
+    assert.equal(bar.props.drilldownDate, '2026-01-15')
+    assert.equal(page.calls.length, callsBeforeZoom + 1)
+    const zoomCall = page.calls.at(-1)!
+    const zoomPayload = zoomCall.payload as { startMs: number; endMs: number; granularity: string }
+    assert.equal(zoomPayload.startMs, dailyBuckets[1])
+    assert.equal(zoomPayload.endMs, new Date(2026, 0, 15, 23, 59, 59, 999).getTime())
+    assert.equal(zoomPayload.granularity, 'hour')
+    assert.equal(typeof chartOf(tree).props.onDrilldownBack, 'function')
+
+    await resolveLatest(page, resultOf({
+      totalTokens: 300,
+      provider: 'hourly',
+      bucketMs: hourlyBuckets(dailyBuckets[1]!, 24),
+    }))
     page.hooks.dispose()
   } finally {
     browser.restore()

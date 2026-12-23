@@ -984,9 +984,14 @@ export const USAGE_PAGE_CSS = `
   outline: none;
 }
 
-.dsh-ai-usage-barSlot:focus-visible {
+.dsh-ai-usage-barSlot:focus-visible .dsh-ai-usage-barSlotArea {
   stroke: #60a5fa;
   stroke-width: 1;
+}
+
+.dsh-ai-usage-barHoverHit {
+  fill: transparent;
+  pointer-events: all;
 }
 
 .dsh-ai-usage-tooltip {

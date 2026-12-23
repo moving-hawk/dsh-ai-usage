@@ -3,8 +3,8 @@
  * bars growing upward from the zero baseline. When a point carries `sources`
  * the bar is stacked by the raw provider/model combination (top four sources
  * range-wide plus a folded "other" group); without `sources` the legacy single
- * bar is kept. The whole slot is a pointer/touch target and a keyboard-focusable
- * element that shows the detail tooltip.
+ * bar is kept. The whole slot owns brush drag and double-click interaction,
+ * while a tight hover rect around each non-zero bar shows the detail tooltip.
  */
 import {
   useEffect,
@@ -241,7 +241,7 @@ export function UsageBarChart({
   const [legendFocusKey, setLegendFocusKey] = useState<string | null>(null)
   const [rovingIndex, setRovingIndex] = useState(0)
   const frameRef = useRef<HTMLDivElement>(null)
-  const slotRefs = useRef<Array<SVGRectElement | null>>([])
+  const slotRefs = useRef<Array<SVGGElement | null>>([])
   const brushDragCleanupRef = useRef<(() => void) | null>(null)
   const activeDragPointerIdRef = useRef<number | null>(null)
   const handleDraggedRef = useRef(false)
@@ -356,6 +356,9 @@ export function UsageBarChart({
     ? onDayDoubleClick
     : undefined
   const plotDoubleClick = onDrilldownBack
+  const hoverHitDoubleClick = brushSelection !== null
+    || (granularity === 'day' && onDayDoubleClick !== undefined)
+    || plotDoubleClick !== undefined
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
   const frameHeight = actualWidth > 0 && width > 0
@@ -490,8 +493,8 @@ export function UsageBarChart({
       ? t('chart.noPricing')
       : t('chart.empty')
 
-  const pointerToViewBoxX = (event: ReactPointerEvent<SVGRectElement>): ((clientX: number) => number) => {
-    const node = event.currentTarget as SVGRectElement | null | undefined
+  const pointerToViewBoxX = (event: ReactPointerEvent<SVGElement>): ((clientX: number) => number) => {
+    const node = event.currentTarget as SVGElement | null | undefined
     const owner = node?.ownerSVGElement ?? null
     const rect = typeof owner?.getBoundingClientRect === 'function'
       ? owner.getBoundingClientRect()
@@ -541,7 +544,7 @@ export function UsageBarChart({
     if (node !== null && node !== undefined) node.focus()
   }
 
-  const handleSlotKeyDown = (event: ReactKeyboardEvent<SVGRectElement>, index: number): void => {
+  const handleSlotKeyDown = (event: ReactKeyboardEvent<SVGGElement>, index: number): void => {
     let next: number
     switch (event.key) {
       case 'ArrowRight':
@@ -565,7 +568,7 @@ export function UsageBarChart({
     focusSlot(next)
   }
 
-  const handleSlotDoubleClick = (index: number, bucketMs: number): void => {
+  const handleDoubleClick = (index: number, bucketMs: number, fromHoverHit: boolean): void => {
     if (suppressNextDblClickRef.current) {
       suppressNextDblClickRef.current = false
       // Only a dblclick following the clearing click within the normal
@@ -579,6 +582,13 @@ export function UsageBarChart({
       return
     }
     if (previewBrush !== null) return
+    // A day bar drill-down beats the temp-range back gesture, so double-clicking
+    // the bar hit selects that day's 24 hours while slot blank space restores
+    // the pre-drill view. Hourly temp ranges always back out via plotDoubleClick.
+    if (fromHoverHit && granularity === 'day' && onDayDoubleClick !== undefined) {
+      onDayDoubleClick(bucketMs)
+      return
+    }
     if (dayDrillDown !== undefined) {
       dayDrillDown(bucketMs)
       return
@@ -587,7 +597,7 @@ export function UsageBarChart({
   }
 
   const handleSlotPointerDown = (
-    event: ReactPointerEvent<SVGRectElement> | undefined,
+    event: ReactPointerEvent<SVGGElement> | undefined,
     index: number,
   ): void => {
     const incomingPointerId = event !== undefined && typeof event.pointerId === 'number'
@@ -1041,30 +1051,28 @@ export function UsageBarChart({
                     </g>
                     {series.map((point, index) => {
                       const active = activeIndex === index
+                      const height = barHeight(values[index] ?? 0)
+                      const hoverHit = !isZeroUsage(point)
+                      const hitWidth = Math.min(slotWidth, barWidth + 12)
+                      const hitHeight = Math.min(
+                        plotHeight,
+                        Math.max(height + 8, 36),
+                      )
                       return (
-                        <rect
+                        <g
                           key={`slot-${point.bucketMs}`}
                           ref={(node) => { slotRefs.current[index] = node }}
                           className="dsh-ai-usage-barSlot"
-                          x={slotX(index)}
-                          y={PADDING.top}
-                          width={slotWidth}
-                          height={plotHeight}
-                          fill="transparent"
                           tabIndex={index === effectiveRovingIndex ? 0 : -1}
                           role="img"
                           aria-label={t('chart.slotAria', { time: formatPointLabel(point.bucketMs, granularity) })}
                           aria-describedby={active && showTooltip ? TOOLTIP_ID : undefined}
                           onKeyDown={(event) => { handleSlotKeyDown(event, index) }}
-                          onPointerEnter={() => { activate(index) }}
-                          onPointerMove={() => { activate(index) }}
                           onPointerDown={(event) => { handleSlotPointerDown(event, index) }}
-                          onPointerLeave={() => { clearHover(index) }}
-                          onPointerCancel={() => { clearHover(index) }}
                           onDoubleClick={brushSelection !== null
                             || dayDrillDown !== undefined
                             || plotDoubleClick !== undefined
-                            ? () => { handleSlotDoubleClick(index, point.bucketMs) }
+                            ? () => { handleDoubleClick(index, point.bucketMs, false) }
                             : undefined}
                           style={dayDrillDown === undefined ? undefined : { cursor: 'pointer' }}
                           onFocus={() => {
@@ -1073,7 +1081,38 @@ export function UsageBarChart({
                             setRovingIndex(index)
                           }}
                           onBlur={() => { setFocusIndex(previous => previous === index ? null : previous) }}
-                        />
+                        >
+                          <rect
+                            className="dsh-ai-usage-barSlotArea"
+                            x={slotX(index)}
+                            y={PADDING.top}
+                            width={slotWidth}
+                            height={plotHeight}
+                            fill="transparent"
+                          />
+                          {hoverHit
+                            ? (
+                                <rect
+                                  className="dsh-ai-usage-barHoverHit"
+                                  x={barX(index) + (barWidth - hitWidth) / 2}
+                                  y={baseY - hitHeight}
+                                  width={hitWidth}
+                                  height={hitHeight}
+                                  fill="transparent"
+                                  onPointerEnter={() => { activate(index) }}
+                                  onPointerMove={() => { activate(index) }}
+                                  onPointerLeave={() => { clearHover(index) }}
+                                  onPointerCancel={() => { clearHover(index) }}
+                                  onDoubleClick={hoverHitDoubleClick
+                                    ? (event) => {
+                                        event?.stopPropagation?.()
+                                        handleDoubleClick(index, point.bucketMs, true)
+                                      }
+                                    : undefined}
+                                />
+                              )
+                            : null}
+                        </g>
                       )
                     })}
                     {brushSpan === null

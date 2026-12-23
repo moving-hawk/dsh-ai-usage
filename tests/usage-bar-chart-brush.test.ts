@@ -91,6 +91,15 @@ function hasClass(element: JsxElement, className: string): boolean {
   return typeof value === 'string' && value.split(/\s+/).includes(className)
 }
 
+function slotHoverHit(slot: JsxElement): JsxElement {
+  const hit = findAllElements(slot.props.children, (element) => {
+    const value = element.props.className
+    return typeof value === 'string' && value.split(/\s+/).includes('dsh-ai-usage-barHoverHit')
+  })[0]
+  assert.ok(hit, 'the slot renders a hover hit rect')
+  return hit
+}
+
 function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
   const hooks = createHooks()
   const load = createLoader(hooks.react, createJsxRuntime())
@@ -146,7 +155,7 @@ test('dragging past the threshold previews the brush, hides the tooltip, and com
     const startX = centerOf(1)
 
     // Hover a bar past the delay: its tooltip is visible before the drag starts.
-    byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+    slotHoverHit(byClass(tree, 'dsh-ai-usage-barSlot')[1]!).props.onPointerEnter()
     timers.tick(350)
     tree = render()
     assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 1)

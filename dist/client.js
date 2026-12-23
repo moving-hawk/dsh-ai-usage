@@ -3766,8 +3766,8 @@ function chartHasData(metric, seriesLength, coverage) {
 * bars growing upward from the zero baseline. When a point carries `sources`
 * the bar is stacked by the raw provider/model combination (top four sources
 * range-wide plus a folded "other" group); without `sources` the legacy single
-* bar is kept. The whole slot is a pointer/touch target and a keyboard-focusable
-* element that shows the detail tooltip.
+* bar is kept. The whole slot owns brush drag and double-click interaction,
+* while a tight hover rect around each non-zero bar shows the detail tooltip.
 */
 const CHART_HEIGHT = 260;
 const DEFAULT_CHART_WIDTH = 720;
@@ -3990,6 +3990,7 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 	const showTooltip = activeLegendKey === null && activePoint !== void 0 && !isZeroUsage(activePoint) && previewBrush === null;
 	const dayDrillDown = granularity === "day" && onDrilldownBack === void 0 ? onDayDoubleClick : void 0;
 	const plotDoubleClick = onDrilldownBack;
+	const hoverHitDoubleClick = brushSelection !== null || granularity === "day" && onDayDoubleClick !== void 0 || plotDoubleClick !== void 0;
 	const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : void 0;
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
 	const frameHeight = actualWidth > 0 && width > 0 ? svgHeight * (actualWidth / width) : svgHeight;
@@ -4151,7 +4152,7 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 		event.preventDefault();
 		focusSlot(next);
 	};
-	const handleSlotDoubleClick = (index, bucketMs) => {
+	const handleDoubleClick = (index, bucketMs, fromHoverHit) => {
 		if (suppressNextDblClickRef.current) {
 			suppressNextDblClickRef.current = false;
 			if (Date.now() - suppressDblClickAtRef.current <= 600) return;
@@ -4161,6 +4162,10 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 			return;
 		}
 		if (previewBrush !== null) return;
+		if (fromHoverHit && granularity === "day" && onDayDoubleClick !== void 0) {
+			onDayDoubleClick(bucketMs);
+			return;
+		}
 		if (dayDrillDown !== void 0) {
 			dayDrillDown(bucketMs);
 			return;
@@ -4512,16 +4517,15 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 							}),
 							series.map((point, index) => {
 								const active = activeIndex === index;
-								return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+								const height = barHeight(values[index] ?? 0);
+								const hoverHit = !isZeroUsage(point);
+								const hitWidth = Math.min(slotWidth, barWidth + 12);
+								const hitHeight = Math.min(plotHeight, Math.max(height + 8, 36));
+								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("g", {
 									ref: (node) => {
 										slotRefs.current[index] = node;
 									},
 									className: "dsh-ai-usage-barSlot",
-									x: slotX(index),
-									y: PADDING.top,
-									width: slotWidth,
-									height: plotHeight,
-									fill: "transparent",
 									tabIndex: index === effectiveRovingIndex ? 0 : -1,
 									role: "img",
 									"aria-label": t("chart.slotAria", { time: formatPointLabel(point.bucketMs, granularity) }),
@@ -4529,23 +4533,11 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 									onKeyDown: (event) => {
 										handleSlotKeyDown(event, index);
 									},
-									onPointerEnter: () => {
-										activate(index);
-									},
-									onPointerMove: () => {
-										activate(index);
-									},
 									onPointerDown: (event) => {
 										handleSlotPointerDown(event, index);
 									},
-									onPointerLeave: () => {
-										clearHover(index);
-									},
-									onPointerCancel: () => {
-										clearHover(index);
-									},
 									onDoubleClick: brushSelection !== null || dayDrillDown !== void 0 || plotDoubleClick !== void 0 ? () => {
-										handleSlotDoubleClick(index, point.bucketMs);
+										handleDoubleClick(index, point.bucketMs, false);
 									} : void 0,
 									style: dayDrillDown === void 0 ? void 0 : { cursor: "pointer" },
 									onFocus: () => {
@@ -4555,7 +4547,38 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 									},
 									onBlur: () => {
 										setFocusIndex((previous) => previous === index ? null : previous);
-									}
+									},
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+										className: "dsh-ai-usage-barSlotArea",
+										x: slotX(index),
+										y: PADDING.top,
+										width: slotWidth,
+										height: plotHeight,
+										fill: "transparent"
+									}), hoverHit ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+										className: "dsh-ai-usage-barHoverHit",
+										x: barX(index) + (barWidth - hitWidth) / 2,
+										y: baseY - hitHeight,
+										width: hitWidth,
+										height: hitHeight,
+										fill: "transparent",
+										onPointerEnter: () => {
+											activate(index);
+										},
+										onPointerMove: () => {
+											activate(index);
+										},
+										onPointerLeave: () => {
+											clearHover(index);
+										},
+										onPointerCancel: () => {
+											clearHover(index);
+										},
+										onDoubleClick: hoverHitDoubleClick ? (event) => {
+											event?.stopPropagation?.();
+											handleDoubleClick(index, point.bucketMs, true);
+										} : void 0
+									}) : null]
 								}, `slot-${point.bucketMs}`);
 							}),
 							brushSpan === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
@@ -6884,9 +6907,14 @@ const USAGE_PAGE_CSS = `
   outline: none;
 }
 
-.dsh-ai-usage-barSlot:focus-visible {
+.dsh-ai-usage-barSlot:focus-visible .dsh-ai-usage-barSlotArea {
   stroke: #60a5fa;
   stroke-width: 1;
+}
+
+.dsh-ai-usage-barHoverHit {
+  fill: transparent;
+  pointer-events: all;
 }
 
 .dsh-ai-usage-tooltip {

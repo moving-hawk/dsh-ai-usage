@@ -127,10 +127,23 @@ function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
   }
 }
 
+function slotHoverHit(slot: JsxElement): JsxElement {
+  const hit = findAllElements(slot.props.children, (element) => {
+    const value = element.props.className
+    return typeof value === 'string' && value.split(/\s+/).includes('dsh-ai-usage-barHoverHit')
+  })[0]
+  assert.ok(hit, 'the slot renders a hover hit rect')
+  return hit
+}
+
+function hoverHitAt(tree: unknown, index: number): JsxElement {
+  return slotHoverHit(byClass(tree, 'dsh-ai-usage-barSlot')[index]!)
+}
+
 function hoverSlot(slot: JsxElement): void {
   const timers = installFakeTimers()
   try {
-    slot.props.onPointerEnter()
+    slotHoverHit(slot).props.onPointerEnter()
     timers.tick(350)
   } finally {
     timers.restore()
@@ -158,9 +171,11 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
 
   const slots = byClass(tree, 'dsh-ai-usage-barSlot')
   assert.equal(slots.length, 1)
-  assert.equal(slots[0]!.props.x, 64)
-  assert.equal(slots[0]!.props.width, 640)
-  assert.equal(slots[0]!.props.height, 216)
+  const slotAreas = byClass(tree, 'dsh-ai-usage-barSlotArea')
+  assert.equal(slotAreas.length, 1)
+  assert.equal(slotAreas[0]!.props.x, 64)
+  assert.equal(slotAreas[0]!.props.width, 640)
+  assert.equal(slotAreas[0]!.props.height, 216)
   assert.equal(slots[0]!.props.tabIndex, 0)
   assert.equal(slots[0]!.props.role, 'img')
   assert.match(String(slots[0]!.props['aria-label']), /^Usage at /)
@@ -229,6 +244,16 @@ test('dense buckets keep 72% equal-width non-overlapping slots and sparse x labe
   assert.equal(tabbable.length, 1)
   assert.equal(slots[0]!.props.tabIndex, 0)
   assert.equal(slots.filter(slot => slot.props.tabIndex === -1).length, count - 1)
+
+  // Dense slots cap the hover hit at the slot width so neighbours never overlap.
+  const hits = byClass(tree, 'dsh-ai-usage-barHoverHit')
+  assert.equal(hits.length, count)
+  for (let index = 0; index < count; index += 1) {
+    const hit = hits[index]!
+    assert.ok(Math.abs(Number(hit.props.width) - slotWidth) < 1e-9)
+    assert.ok(Math.abs(Number(hit.props.x) - (64 + index * slotWidth)) < 1e-9)
+    assert.ok(Math.abs(Number(hit.props.height) - 216) < 1e-9)
+  }
 
   const xLabels = findAllElements(tree, element => element.type === 'text' && element.props.y === 246)
   assert.ok(xLabels.length > 0)
@@ -320,7 +345,7 @@ test('hover A then keyboard right to B clears stale hover and keeps highlight, t
   // Moving the pointer after keyboard navigation restores hover selection.
   const moveTimers = installFakeTimers()
   try {
-    slots[2]!.props.onPointerMove()
+    hoverHitAt(tree, 2).props.onPointerMove()
     moveTimers.tick(350)
   } finally {
     moveTimers.restore()
@@ -384,6 +409,78 @@ test('tiny non-zero bars get the 1px minimum while zero buckets are not inflated
   assert.equal(bars[0]!.props.height, 216)
   assert.equal(bars[1]!.props.height, 1)
   assert.equal(bars[1]!.props.y, 231)
+})
+
+test('hover hit rects hug each non-zero bar, cap at bar width + 12, floor at 36px, and skip zero buckets', () => {
+  const series = [
+    makePoint(0, 1000, 1),
+    makePoint(1, 500, 1),
+    makePoint(2, 1, 1),
+    makePoint(3, 0, 0),
+  ]
+  const { render } = setup(series, {
+    granularity: 'day',
+    onDayDoubleClick: () => {},
+  })
+  const tree = render()
+
+  const slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(slots.length, 4)
+  for (const slot of slots) {
+    assert.equal(typeof slot.props.onPointerDown, 'function', 'the slot owns brush drag')
+    assert.equal(typeof slot.props.onDoubleClick, 'function', 'the slot owns double-click drilldown')
+    assert.equal(slot.props.onPointerEnter, undefined, 'hover no longer triggers on the wide slot')
+    assert.equal(slot.props.onPointerMove, undefined)
+    assert.equal(slot.props.onPointerLeave, undefined)
+  }
+
+  const bars = byClass(tree, 'dsh-ai-usage-bar')
+  assert.equal(bars.length, 3)
+  const hits = byClass(tree, 'dsh-ai-usage-barHoverHit')
+  assert.equal(hits.length, 3, 'the zero-usage bucket renders no hover hit')
+  assert.deepEqual(
+    hits.map(hit => hit.type),
+    ['rect', 'rect', 'rect'],
+  )
+  const hitInSlot = (slot: JsxElement): JsxElement[] =>
+    findAllElements(slot.props.children, (element) => {
+      const value = element.props.className
+      return typeof value === 'string' && value.split(/\s+/).includes('dsh-ai-usage-barHoverHit')
+    })
+  assert.equal(hitInSlot(slots[3]!).length, 0)
+  for (const hit of hits) {
+    assert.equal(typeof hit.props.onPointerEnter, 'function')
+    assert.equal(typeof hit.props.onPointerMove, 'function')
+    assert.equal(typeof hit.props.onPointerLeave, 'function')
+  }
+
+  // Two buckets leave a 320px slot around a 36px bar: the hit stops at 36 + 12.
+  const slotWidth = 640 / 4
+  assert.equal(slotWidth, 160)
+  const barWidth = 36
+  for (const [index, hit] of hits.entries()) {
+    assert.equal(hit.props.width, barWidth + 12)
+    const bar = bars[index]!
+    assert.equal(
+      Number(hit.props.x) + Number(hit.props.width) / 2,
+      Number(bar.props.x) + Number(bar.props.width) / 2,
+      'the hover hit stays centered on its bar',
+    )
+  }
+
+  // Full-height tall bar clamps to the plot height (216), a mid bar adds 8px,
+  // and the 1px minimum bar gets the 36px comfortable floor.
+  assert.equal(hits[0]!.props.height, 216)
+  assert.equal(hits[0]!.props.y, 16)
+  assert.equal(bars[1]!.props.height, 108)
+  assert.equal(hits[1]!.props.height, 116)
+  assert.equal(hits[1]!.props.y, 232 - 116)
+  assert.equal(bars[2]!.props.height, 1)
+  assert.equal(hits[2]!.props.height, 36)
+  assert.equal(hits[2]!.props.y, 232 - 36)
+  for (const hit of hits) {
+    assert.equal(Number(hit.props.y) + Number(hit.props.height) <= 232, true)
+  }
 })
 
 test('stacked bars color the range-wide top four sources, fold the rest into other, and show a compact short-name legend', () => {
@@ -708,10 +805,17 @@ test('zero-usage buckets hide the tooltip and aria-describedby on hover and focu
     byClass(tree, 'dsh-ai-usage-barSlot')
       .map((slot, index) => slot.props['aria-describedby'] === 'dsh-ai-usage-bar-tooltip' ? index : -1)
       .filter(index => index >= 0)
+  const hoverHitsInSlot = (slot: JsxElement): number =>
+    findAllElements(slot.props.children, (element) => {
+      const value = element.props.className
+      return typeof value === 'string' && value.split(/\s+/).includes('dsh-ai-usage-barHoverHit')
+    }).length
 
   let tree = render()
-  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
-  tree = render()
+  const slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(hoverHitsInSlot(slots[0]!), 0, 'zero-usage buckets render no hover hit')
+  assert.equal(hoverHitsInSlot(slots[1]!), 1)
+  assert.equal(byClass(tree, 'dsh-ai-usage-barHoverHit').length, 3)
   assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
   assert.deepEqual(describedSlots(tree), [])
 
@@ -725,8 +829,8 @@ test('zero-usage buckets hide the tooltip and aria-describedby on hover and focu
   assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /\$2\.00/)
   assert.deepEqual(describedSlots(tree), [2])
 
-  // Hovering back onto the zero-usage bucket clears the tooltip and its description link.
-  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
+  // Moving off the hovered bar clears the tooltip and its description link.
+  slotHoverHit(byClass(tree, 'dsh-ai-usage-barSlot')[2]!).props.onPointerLeave()
   tree = render()
   assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
   assert.deepEqual(describedSlots(tree), [])
@@ -1251,10 +1355,10 @@ test('hovering or focusing a legend item hides a bar tooltip left active by focu
   // Focus the bar, click it, then move the pointer off the chart: focus keeps the tooltip alive.
   let tree = render()
   const slot = () => byClass(tree, 'dsh-ai-usage-barSlot')[0]!
-  slot().props.onPointerEnter()
+  slotHoverHit(slot()).props.onPointerEnter()
   slot().props.onPointerDown()
   slot().props.onFocus()
-  slot().props.onPointerLeave()
+  slotHoverHit(slot()).props.onPointerLeave()
   tree = render()
   assert.equal(barTooltipCount(tree), 1)
   assert.equal(activeBarCount(tree), 1)
@@ -1413,6 +1517,89 @@ test('double-clicking without a brush exits any temp range before falling back t
   tempDayBrushed.hooks.dispose()
 })
 
+test('hover hit double-clicks drill temp-day bars into 24h, back out hourly temp plots, and keep brush zoom priority', () => {
+  const series = [makePoint(0, 100, 1), makePoint(1, 200, 2)]
+  const tempDayDrills: number[] = []
+  const tempDayBacks: string[] = []
+  const tempDay = setup(series, {
+    granularity: 'day',
+    onDayDoubleClick: (bucketStartMs: number) => { tempDayDrills.push(bucketStartMs) },
+    onDrilldownBack: () => { tempDayBacks.push('back') },
+  })
+  let tree = tempDay.render()
+  const tempSlots = byClass(tree, 'dsh-ai-usage-barSlot')
+  let stopped = 0
+  slotHoverHit(tempSlots[1]!).props.onDoubleClick({ stopPropagation: () => { stopped += 1 } })
+  assert.equal(stopped, 1, 'the bar hit stops the slot back-handler from also firing')
+  assert.deepEqual(tempDayDrills, [series[1]!.bucketMs])
+  assert.deepEqual(tempDayBacks, [])
+
+  // Blank slot space in the same temp day view still restores the pre-drill view.
+  tempSlots[1]!.props.onDoubleClick()
+  assert.deepEqual(tempDayBacks, ['back'])
+  assert.deepEqual(tempDayDrills, [series[1]!.bucketMs])
+
+  // Hourly temp range: both the bar hit and blank slot space back out.
+  const hourBacks: string[] = []
+  const tempHour = setup(series, {
+    granularity: 'hour',
+    onDayDoubleClick: () => { assert.fail('hourly temp range must not drill into a day') },
+    onDrilldownBack: () => { hourBacks.push('back') },
+  })
+  tree = tempHour.render()
+  const hourSlots = byClass(tree, 'dsh-ai-usage-barSlot')
+  let hourStopped = 0
+  slotHoverHit(hourSlots[0]!).props.onDoubleClick({ stopPropagation: () => { hourStopped += 1 } })
+  assert.equal(hourStopped, 1)
+  hourSlots[0]!.props.onDoubleClick()
+  assert.deepEqual(hourBacks, ['back', 'back'])
+
+  // Normal day view: the bar hit drills into that day too.
+  const normalDrills: number[] = []
+  const normalDay = setup(series, {
+    granularity: 'day',
+    onDayDoubleClick: (bucketStartMs: number) => { normalDrills.push(bucketStartMs) },
+  })
+  tree = normalDay.render()
+  let normalStopped = 0
+  slotHoverHit(byClass(tree, 'dsh-ai-usage-barSlot')[0]!).props.onDoubleClick({
+    stopPropagation: () => { normalStopped += 1 },
+  })
+  assert.equal(normalStopped, 1)
+  assert.deepEqual(normalDrills, [series[0]!.bucketMs])
+
+  // Active brush: a bar hit inside the selection zooms the brush, while a hit
+  // outside the selection neither drills nor exits.
+  const locked = {
+    startIndex: 0,
+    endIndex: 0,
+    startMs: series[0]!.bucketMs,
+    endMs: series[0]!.bucketMs + 3_600_000 - 1,
+  }
+  const zooms: unknown[] = []
+  const tempDayBrushed = setup(series, {
+    granularity: 'day',
+    brushSelection: locked,
+    onBrushDoubleClick: (selection: unknown) => { zooms.push(selection) },
+    onDayDoubleClick: () => { assert.fail('the active brush wins over day drill-down') },
+    onDrilldownBack: () => { assert.fail('the active brush wins over the back handler') },
+  })
+  tree = tempDayBrushed.render()
+  const brushedSlots = byClass(tree, 'dsh-ai-usage-barSlot')
+  let brushStopped = 0
+  slotHoverHit(brushedSlots[0]!).props.onDoubleClick({ stopPropagation: () => { brushStopped += 1 } })
+  assert.equal(brushStopped, 1)
+  assert.deepEqual(zooms, [locked], 'a bar hit inside the active selection zooms the brush')
+  slotHoverHit(brushedSlots[1]!).props.onDoubleClick({ stopPropagation: () => { brushStopped += 1 } })
+  assert.equal(brushStopped, 2)
+  assert.deepEqual(zooms, [locked])
+
+  tempDay.hooks.dispose()
+  tempHour.hooks.dispose()
+  normalDay.hooks.dispose()
+  tempDayBrushed.hooks.dispose()
+})
+
 test('with a locked brush, clicks inside keep it, clicks outside clear it, and double-clicking inside zooms', () => {
   const browser = installFakeBrowser()
   try {
@@ -1458,7 +1645,9 @@ test('with a locked brush, clicks inside keep it, clicks outside clear it, and d
 
     // The trailing dblclick belongs to that clearing gesture and must not exit
     // the drill-down.
-    byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onDoubleClick()
+    slotHoverHit(byClass(tree, 'dsh-ai-usage-barSlot')[2]!).props.onDoubleClick({
+      stopPropagation() {},
+    })
     assert.deepEqual(backs, [], 'one double-click clears at most the brush, never two layers')
 
     // A separate double-click now exits the drill-down.
@@ -1546,7 +1735,7 @@ test('hover tooltip waits TOOLTIP_HOVER_DELAY_MS (350ms), resets when switching 
 
     let tree = render()
     // Entering bar 0 does not show the tooltip before 350ms.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    hoverHitAt(tree, 0).props.onPointerEnter()
     tree = render()
     assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
     timers.tick(TOOLTIP_HOVER_DELAY_MS - 1)
@@ -1554,14 +1743,14 @@ test('hover tooltip waits TOOLTIP_HOVER_DELAY_MS (350ms), resets when switching 
     assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
 
     // Pointer jitter within the same bar does not reset the pending delay.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerMove()
+    hoverHitAt(tree, 0).props.onPointerMove()
     timers.tick(1)
     tree = render()
     assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 1)
     assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /111/)
 
     // Moving to bar 1 hides bar 0 immediately and restarts a fresh 350ms delay.
-    byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+    hoverHitAt(tree, 1).props.onPointerEnter()
     tree = render()
     assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
     timers.tick(TOOLTIP_HOVER_DELAY_MS - 1)
@@ -1573,30 +1762,30 @@ test('hover tooltip waits TOOLTIP_HOVER_DELAY_MS (350ms), resets when switching 
     assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /222/)
 
     // Leaving before the timer expires cancels it completely.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    hoverHitAt(tree, 0).props.onPointerEnter()
     timers.tick(100)
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerLeave()
+    hoverHitAt(tree, 0).props.onPointerLeave()
     assert.equal(timers.pendingCount(), 0)
     timers.tick(TOOLTIP_HOVER_DELAY_MS)
     tree = render()
     assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
 
     // Leaving the plot SVG, pressing left mouse, or hovering a legend cancels pending hover.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    hoverHitAt(tree, 0).props.onPointerEnter()
     findAllElements(tree, element => element.type === 'svg')[0]!.props.onPointerLeave()
     assert.equal(timers.pendingCount(), 0)
 
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    hoverHitAt(tree, 0).props.onPointerEnter()
     byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerDown({ button: 0 })
     assert.equal(timers.pendingCount(), 0)
 
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    hoverHitAt(tree, 0).props.onPointerEnter()
     byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onPointerEnter()
     assert.equal(timers.pendingCount(), 0)
     byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onPointerLeave()
 
     // Keyboard focus still opens the tooltip immediately and cancels any pending hover.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    hoverHitAt(tree, 0).props.onPointerEnter()
     byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onFocus()
     assert.equal(timers.pendingCount(), 0)
     tree = render()
@@ -1604,7 +1793,7 @@ test('hover tooltip waits TOOLTIP_HOVER_DELAY_MS (350ms), resets when switching 
     assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /222/)
 
     // Unmounting clears any pending timer.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    hoverHitAt(tree, 0).props.onPointerEnter()
     assert.equal(timers.pendingCount(), 1)
     hooks.dispose()
     assert.equal(timers.pendingCount(), 0)
