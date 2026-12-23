@@ -10,6 +10,7 @@ import {
   findAllElements,
   type JsxElement,
 } from './support/tsx-harness.ts'
+import { installFakeBrowser } from './support/fake-browser.ts'
 import { CHART_CSS } from '../src/client/chart-styles.ts'
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -1303,4 +1304,110 @@ test('double-clicking a day bucket drills into that day and never fires for hour
   assert.equal(slots[0]!.props.onDoubleClick, undefined)
   assert.equal(slots[0]!.props.style, undefined)
   assert.deepEqual(calls, [series[1]!.bucketMs])
+})
+
+function pointerDownEvent(clientX: number) {
+  return {
+    button: 0,
+    clientX,
+    currentTarget: {
+      ownerSVGElement: {
+        getBoundingClientRect: () => ({ left: 0, width: 720 }),
+      },
+    },
+    preventDefault() {},
+  }
+}
+
+function pointerEvent(clientX: number) {
+  return { clientX, preventDefault() {} }
+}
+
+test('double-clicking the hourly plot exits a drill-down only when a back handler is provided', () => {
+  const series = [makePoint(0, 100, 1), makePoint(1, 200, 2)]
+  const backs: string[] = []
+  const drills: number[] = []
+
+  const hour = setup(series, {
+    granularity: 'hour',
+    onDrilldownBack: () => { backs.push('back') },
+  })
+  let tree = hour.render()
+  let slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(typeof slots[0]!.props.onDoubleClick, 'function')
+  slots[0]!.props.onDoubleClick()
+  assert.deepEqual(backs, ['back'])
+
+  // Without a drill-down handler (the normal 24h view) the plot ignores double-clicks.
+  const plain = setup(series, { granularity: 'hour' })
+  tree = plain.render()
+  slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(slots[0]!.props.onDoubleClick, undefined)
+
+  // In day granularity a double-click still only drills into that day.
+  const day = setup(series, {
+    granularity: 'day',
+    onDayDoubleClick: (bucketStartMs: number) => { drills.push(bucketStartMs) },
+    onDrilldownBack: () => { backs.push('day-back') },
+  })
+  tree = day.render()
+  slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(typeof slots[1]!.props.onDoubleClick, 'function')
+  slots[1]!.props.onDoubleClick()
+  assert.deepEqual(drills, [series[1]!.bucketMs])
+  assert.deepEqual(backs, ['back'], 'day double-click never also fires the drill-down back')
+  hour.hooks.dispose()
+  plain.hooks.dispose()
+  day.hooks.dispose()
+})
+
+test('double-clicking a drilled plot with an active brush clears only the brush first', () => {
+  const browser = installFakeBrowser()
+  try {
+    const series = [makePoint(0, 100, 1), makePoint(1, 200, 2)]
+    const backs: string[] = []
+    const changes: unknown[] = []
+    const locked = {
+      startIndex: 0,
+      endIndex: 1,
+      startMs: series[0]!.bucketMs,
+      endMs: series[1]!.bucketMs + 3_600_000 - 1,
+    }
+    const overrides = {
+      granularity: 'hour',
+      onDrilldownBack: () => { backs.push('back') },
+      brushSelection: locked,
+      onBrushChange: (selection: unknown) => { changes.push(selection) },
+    }
+    const { render, hooks, UsageBarChart, props } = setup(series, overrides)
+    let tree = render()
+    const slotWidth = 640 / 2
+    const clickX = 64 + 0.5 * slotWidth
+
+    // The first click of the gesture clears the brush.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerDown(pointerDownEvent(clickX))
+    browser.dispatch('pointerup', pointerEvent(clickX))
+    assert.deepEqual(changes, [null])
+    tree = hooks.render(UsageBarChart, { ...props, ...overrides, brushSelection: null })
+    assert.equal(byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick !== undefined, true)
+
+    // The trailing dblclick belongs to that clearing gesture and must not exit the drill-down.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
+    assert.deepEqual(backs, [], 'one double-click clears at most the brush, never two layers')
+
+    // A separate double-click now exits the drill-down.
+    tree = hooks.render(UsageBarChart, { ...props, ...overrides, brushSelection: null })
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
+    assert.deepEqual(backs, ['back'])
+
+    // An active (uncleared) brush blocks the drill-down back.
+    const active = setup(series, { ...overrides, onBrushChange: undefined })
+    tree = active.render()
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
+    assert.deepEqual(backs, ['back'])
+    hooks.dispose()
+    active.hooks.dispose()
+  } finally {
+    browser.restore()
+  }
 })

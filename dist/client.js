@@ -3672,7 +3672,7 @@ function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, met
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, brushSelection = null, onBrushChange, t }) {
+function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, onDrilldownBack, brushSelection = null, onBrushChange, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
@@ -3685,6 +3685,8 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const frameRef = (0, react.useRef)(null);
 	const slotRefs = (0, react.useRef)([]);
 	const brushDragCleanupRef = (0, react.useRef)(null);
+	const suppressNextDblClickRef = (0, react.useRef)(false);
+	const suppressDblClickAtRef = (0, react.useRef)(0);
 	(0, react.useEffect)(() => {
 		const node = frameRef.current;
 		if (node === null) return;
@@ -3716,6 +3718,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		setLegendHoverKey(null);
 		setLegendFocusKey(null);
 		setRovingIndex(0);
+		suppressNextDblClickRef.current = false;
 	}, [
 		series,
 		metric,
@@ -3753,6 +3756,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const activePoint = activeIndex !== null ? series[activeIndex] : void 0;
 	const showTooltip = activeLegendKey === null && activePoint !== void 0 && !isZeroUsage(activePoint) && previewBrush === null;
 	const dayDrillDown = granularity === "day" ? onDayDoubleClick : void 0;
+	const plotDoubleClick = onDrilldownBack !== void 0 && granularity !== "day" ? onDrilldownBack : void 0;
 	const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : void 0;
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
 	const frameHeight = actualWidth > 0 && width > 0 ? CHART_HEIGHT * (actualWidth / width) : CHART_HEIGHT;
@@ -3873,6 +3877,15 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		event.preventDefault();
 		focusSlot(next);
 	};
+	const handlePlotDoubleClick = () => {
+		if (plotDoubleClick === void 0) return;
+		if (suppressNextDblClickRef.current) {
+			suppressNextDblClickRef.current = false;
+			if (Date.now() - suppressDblClickAtRef.current <= 600) return;
+		}
+		if (brushSelection !== null || previewBrush !== null) return;
+		plotDoubleClick();
+	};
 	const handleSlotPointerDown = (event, index) => {
 		activate(index);
 		if (event === void 0) return;
@@ -3916,7 +3929,11 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 				if (selection !== null) onBrushChange(selection);
 				return;
 			}
-			if (!moved && brushSelection !== null) onBrushChange(null);
+			if (!moved && brushSelection !== null) {
+				suppressNextDblClickRef.current = true;
+				suppressDblClickAtRef.current = Date.now();
+				onBrushChange(null);
+			}
 		};
 		const handleUp = (upEvent) => {
 			finish(upEvent, false);
@@ -4220,7 +4237,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 									onPointerCancel: () => {
 										setHoverIndex((previous) => previous === index ? null : previous);
 									},
-									onDoubleClick: dayDrillDown === void 0 ? void 0 : () => {
+									onDoubleClick: dayDrillDown === void 0 ? plotDoubleClick === void 0 ? void 0 : handlePlotDoubleClick : () => {
 										dayDrillDown(point.bucketMs);
 									},
 									style: dayDrillDown === void 0 ? void 0 : { cursor: "pointer" },
@@ -4647,36 +4664,6 @@ function UsagePage({ t, connection }) {
 		setFilter(next);
 	};
 	(0, react.useEffect)(() => {
-		if (drilldownReturn === null && brushSelection === null || typeof window === "undefined") return;
-		const openMenuSelector = [
-			".dsh-ai-usage-selectMenu:not([hidden])",
-			"[aria-haspopup=\"listbox\"][aria-expanded=\"true\"]",
-			".dsh-ai-usage-datePanel:not([hidden])",
-			"[aria-haspopup=\"dialog\"][aria-expanded=\"true\"]",
-			"[role=\"dialog\"]:not([hidden])"
-		].join(", ");
-		const handleKeyDown = (event) => {
-			if (event.key !== "Backspace" && event.key !== "Escape") return;
-			if (event.defaultPrevented) return;
-			if (event.metaKey || event.ctrlKey || event.altKey) return;
-			const target = event.target;
-			const tagName = target?.tagName?.toUpperCase();
-			if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT" || target?.isContentEditable === true) return;
-			if (typeof document !== "undefined" && document.querySelector(openMenuSelector) !== null) return;
-			event.preventDefault();
-			event.stopPropagation();
-			if (brushSelection !== null) {
-				clearBrush();
-				return;
-			}
-			handleClearDrilldown();
-		};
-		window.addEventListener("keydown", handleKeyDown, true);
-		return () => {
-			window.removeEventListener("keydown", handleKeyDown, true);
-		};
-	}, [drilldownReturn, brushSelection]);
-	(0, react.useEffect)(() => {
 		if (feedback !== "refreshed") return;
 		const timer = setTimeout(() => {
 			setFeedback("idle");
@@ -4804,6 +4791,7 @@ function UsagePage({ t, connection }) {
 									groupBy,
 									costCoverage,
 									onDayDoubleClick: handleDayDoubleClick,
+									onDrilldownBack: drilldownReturn === null ? void 0 : handleClearDrilldown,
 									brushSelection,
 									onBrushChange: handleBrushChange,
 									t
@@ -4854,8 +4842,8 @@ var en_default = {
 	},
 	filter: {
 		"rangeLabel": "Time range",
-		"drilldownBack": "Back to previous view (Esc / Backspace)",
-		"brushClear": "Clear brush selection (Esc / Backspace)",
+		"drilldownBack": "Back to previous view (Double-click chart)",
+		"brushClear": "Clear brush selection",
 		"range": {
 			"24h": "24h",
 			"7d": "7d",
@@ -5011,8 +4999,8 @@ var zh_default = {
 	},
 	filter: {
 		"rangeLabel": "时间范围",
-		"drilldownBack": "返回上一次视图 (Esc / Backspace)",
-		"brushClear": "清除局部选中 (Esc / Backspace)",
+		"drilldownBack": "返回上一次视图 (双击图表)",
+		"brushClear": "清除局部选中",
 		"range": {
 			"24h": "24h",
 			"7d": "7d",

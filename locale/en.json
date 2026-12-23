@@ -21,8 +21,8 @@
   },
   "filter": {
     "rangeLabel": "Time range",
-    "drilldownBack": "Back to previous view (Esc / Backspace)",
-    "brushClear": "Clear brush selection (Esc / Backspace)",
+    "drilldownBack": "Back to previous view (Double-click chart)",
+    "brushClear": "Clear brush selection",
     "range": {
       "24h": "24h",
       "7d": "7d",

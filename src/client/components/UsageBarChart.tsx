@@ -75,6 +75,8 @@ export interface UsageBarChartProps {
   costCoverage: CostCoverage
   /** Called when a daily bucket is double-clicked to drill into its 24 hours. */
   onDayDoubleClick?: (bucketStartMs: number) => void
+  /** Called when the plot is double-clicked to exit an active drill-down. */
+  onDrilldownBack?: () => void
   /** Active local interval selection, already committed by the page. */
   brushSelection?: ChartBrushSelection | null
   /** Called with the committed drag selection, or `null` when a click clears it. */
@@ -212,6 +214,7 @@ export function UsageBarChart({
   breakdown,
   costCoverage,
   onDayDoubleClick,
+  onDrilldownBack,
   brushSelection = null,
   onBrushChange,
   t,
@@ -228,6 +231,10 @@ export function UsageBarChart({
   const frameRef = useRef<HTMLDivElement>(null)
   const slotRefs = useRef<Array<SVGRectElement | null>>([])
   const brushDragCleanupRef = useRef<(() => void) | null>(null)
+  // A plain click that clears an active brush must not let the trailing
+  // dblclick of the same gesture also exit the drill-down.
+  const suppressNextDblClickRef = useRef(false)
+  const suppressDblClickAtRef = useRef(0)
 
   useEffect(() => {
     const node = frameRef.current
@@ -257,6 +264,7 @@ export function UsageBarChart({
     setLegendHoverKey(null)
     setLegendFocusKey(null)
     setRovingIndex(0)
+    suppressNextDblClickRef.current = false
   }, [series, metric, groupBy])
 
   useEffect(() => () => {
@@ -309,6 +317,9 @@ export function UsageBarChart({
     && !isZeroUsage(activePoint)
     && previewBrush === null
   const dayDrillDown = granularity === 'day' ? onDayDoubleClick : undefined
+  const plotDoubleClick = onDrilldownBack !== undefined && granularity !== 'day'
+    ? onDrilldownBack
+    : undefined
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
   const frameHeight = actualWidth > 0 && width > 0
@@ -466,6 +477,18 @@ export function UsageBarChart({
     focusSlot(next)
   }
 
+  const handlePlotDoubleClick = (): void => {
+    if (plotDoubleClick === undefined) return
+    if (suppressNextDblClickRef.current) {
+      suppressNextDblClickRef.current = false
+      // Only a dblclick following the clearing click within the normal
+      // double-click window belongs to that same gesture.
+      if (Date.now() - suppressDblClickAtRef.current <= 600) return
+    }
+    if (brushSelection !== null || previewBrush !== null) return
+    plotDoubleClick()
+  }
+
   const handleSlotPointerDown = (
     event: ReactPointerEvent<SVGRectElement> | undefined,
     index: number,
@@ -521,7 +544,11 @@ export function UsageBarChart({
         return
       }
       // A plain click (below the drag threshold) clears an existing brush.
-      if (!moved && brushSelection !== null) onBrushChange(null)
+      if (!moved && brushSelection !== null) {
+        suppressNextDblClickRef.current = true
+        suppressDblClickAtRef.current = Date.now()
+        onBrushChange(null)
+      }
     }
 
     const handleUp = (upEvent: PointerEvent): void => {
@@ -890,7 +917,7 @@ export function UsageBarChart({
                           onPointerLeave={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onPointerCancel={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onDoubleClick={dayDrillDown === undefined
-                            ? undefined
+                            ? (plotDoubleClick === undefined ? undefined : handlePlotDoubleClick)
                             : () => { dayDrillDown(point.bucketMs) }}
                           style={dayDrillDown === undefined ? undefined : { cursor: 'pointer' }}
                           onFocus={() => {

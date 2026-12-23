@@ -356,52 +356,6 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   }
 
   useEffect(() => {
-    if ((drilldownReturn === null && brushSelection === null) || typeof window === 'undefined') return
-    // Capture phase so a host shell or page component that stops Escape while
-    // bubbling cannot swallow the brush / drill-down back shortcut.
-    const openMenuSelector = [
-      '.dsh-ai-usage-selectMenu:not([hidden])',
-      '[aria-haspopup="listbox"][aria-expanded="true"]',
-      '.dsh-ai-usage-datePanel:not([hidden])',
-      '[aria-haspopup="dialog"][aria-expanded="true"]',
-      '[role="dialog"]:not([hidden])',
-    ].join(', ')
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Backspace' && event.key !== 'Escape') return
-      if (event.defaultPrevented) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
-      const target = event.target as { tagName?: string; isContentEditable?: boolean } | null
-      const tagName = target?.tagName?.toUpperCase()
-      if (
-        tagName === 'INPUT'
-        || tagName === 'TEXTAREA'
-        || tagName === 'SELECT'
-        || target?.isContentEditable === true
-      ) {
-        return
-      }
-      // An open dropdown or date panel owns both Escape and Backspace; never
-      // clear the brush or leave a drill-down while one is visible.
-      if (
-        typeof document !== 'undefined'
-        && document.querySelector(openMenuSelector) !== null
-      ) {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      if (brushSelection !== null) {
-        // Clear only the brush first; an enclosing drill-down stays active.
-        clearBrush()
-        return
-      }
-      handleClearDrilldown()
-    }
-    window.addEventListener('keydown', handleKeyDown, true)
-    return () => { window.removeEventListener('keydown', handleKeyDown, true) }
-  }, [drilldownReturn, brushSelection])
-
-  useEffect(() => {
     if (feedback !== 'refreshed') return
     const timer = setTimeout(() => { setFeedback('idle') }, REFRESH_FEEDBACK_MS)
     return () => { clearTimeout(timer) }
@@ -545,6 +499,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       groupBy={groupBy}
                       costCoverage={costCoverage}
                       onDayDoubleClick={handleDayDoubleClick}
+                      onDrilldownBack={drilldownReturn === null ? undefined : handleClearDrilldown}
                       brushSelection={brushSelection}
                       onBrushChange={handleBrushChange}
                       t={t}

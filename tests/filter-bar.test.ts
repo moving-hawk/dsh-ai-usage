@@ -15,7 +15,7 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 
 const MESSAGES: Record<string, string> = {
   'filter.rangeLabel': 'Time range',
-  'filter.drilldownBack': 'Back to previous view (Esc / Backspace)',
+  'filter.drilldownBack': 'Back to previous view (Double-click chart)',
   'filter.range.24h': '24h',
   'filter.range.7d': '7d',
   'filter.range.30d': '30d',
@@ -287,12 +287,12 @@ test('drilldown capsule shows the date with a clear button that does not open th
   assert.ok(clear, 'the capsule carries a clear button')
   assert.equal(clear!.type, 'button')
   assert.equal(collectText(clear!), '×')
-  assert.equal(clear!.props['aria-label'], 'Back to previous view (Esc / Backspace)')
+  assert.equal(clear!.props['aria-label'], 'Back to previous view (Double-click chart)')
   assert.equal(clear!.props.title, undefined, 'the clear button no longer uses a native title')
   assert.equal(clear!.props.disabled, undefined, 'the clear button stays keyboard focusable')
   const tooltip = findAllElements(tree, element => element.props.role === 'tooltip')[0]
   assert.ok(tooltip, 'the clear button is wrapped in a HintBubble')
-  assert.equal(collectText(tooltip!), 'Back to previous view (Esc / Backspace)')
+  assert.equal(collectText(tooltip!), 'Back to previous view (Double-click chart)')
   assert.equal(clear!.props['aria-describedby'], tooltip!.props.id)
   assert.ok(byClass(tree, 'dsh-ai-usage-capsuleClearHint').length === 1)
   assert.ok(byClass(tree, 'dsh-ai-usage-capsuleClearBubble').length === 1)

@@ -342,7 +342,7 @@ test('a failed local usage query rolls back the brush and capsule to the outer v
     assert.deepEqual(summaryPillsOf(tree).props.summary, outer.summary)
     assert.deepEqual(breakdownTableOf(tree).props.rows, outer.breakdown)
     assert.equal(browser.windowListeners.capture.get('keydown')?.size ?? 0, 0,
-      'no brush clear shortcut remains after the rollback')
+      'the page registers no global keydown shortcut')
 
     // A superseded local request failing later must not roll back the newer one.
     const second = brushSelectionOf(series, 1, 1)
@@ -739,7 +739,7 @@ test('an all-range filter change realigns the brush indexes and clears it only w
   }
 })
 
-test('Escape and Backspace clear the brush first, ignore editable targets, and restore the outer summary', async () => {
+test('Escape and Backspace are not bound to clearing the brush', async () => {
   const browser = installFakeBrowser()
   try {
     const page = setupPage()
@@ -748,116 +748,36 @@ test('Escape and Backspace clear the brush first, ignore editable targets, and r
     const selection = brushSelectionOf(series, 0, 1)
     const brush = resultOf({ totalTokens: 55, provider: 'brush' })
     tree = await applyBrush(page, selection, brush)
-    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 1,
-      'an active brush registers the clear shortcut')
+    assert.equal(filterBarOf(tree).props.brushActive, true)
+    assert.equal(browser.windowListeners.capture.get('keydown')?.size ?? 0, 0,
+      'no global keydown listener is registered for brush clearing')
+    assert.equal(browser.windowListeners.bubble.get('keydown')?.size ?? 0, 0)
 
-    const ignored = [
-      keyEvent('Backspace', { target: { tagName: 'INPUT', isContentEditable: false } }),
-      keyEvent('Escape', { target: { tagName: 'TEXTAREA', isContentEditable: false } }),
-      keyEvent('Escape', { target: { tagName: 'DIV', isContentEditable: true } }),
-      keyEvent('Backspace', { metaKey: true }),
-      keyEvent('Escape', { ctrlKey: true }),
-      keyEvent('Backspace', { altKey: true }),
-      keyEvent('Escape', { defaultPrevented: true }),
-    ]
-    for (const { event, prevented } of ignored) {
-      browser.dispatch('keydown', event)
-      assert.equal(prevented(), 0)
-      const current = page.render()
-      assert.equal(filterBarOf(current).props.brushActive, true)
-      assert.deepEqual(summaryPillsOf(current).props.summary, brush.summary)
-    }
-
-    // An open dropdown keeps both Escape and Backspace from clearing the brush.
-    browser.openMenus.value = true
     for (const key of ['Escape', 'Backspace']) {
-      const menuKey = keyEvent(key)
-      browser.dispatch('keydown', menuKey.event)
-      assert.equal(menuKey.prevented(), 0, `${key} with an open menu is not intercepted`)
-      assert.equal(menuKey.stopped(), 0)
+      const press = keyEvent(key)
+      browser.dispatch('keydown', press.event)
+      assert.equal(press.prevented(), 0)
+      assert.equal(press.stopped(), 0)
       const current = page.render()
-      assert.equal(filterBarOf(current).props.brushActive, true)
+      assert.equal(filterBarOf(current).props.brushActive, true, `${key} leaves the brush active`)
       assert.deepEqual(summaryPillsOf(current).props.summary, brush.summary)
     }
-    browser.openMenus.value = false
 
-    // Other keys do not clear.
-    const other = keyEvent('Enter')
-    browser.dispatch('keydown', other.event)
-    assert.equal(other.prevented(), 0)
-    assert.equal(filterBarOf(page.render()).props.brushActive, true)
-
+    // The brush capsule's × clear action remains the way to restore the outer view.
     const callsBeforeClear = page.calls.length
-    const escape = keyEvent('Escape')
-    browser.dispatch('keydown', escape.event)
-    assert.equal(escape.prevented(), 1)
-    assert.equal(escape.stopped(), 1)
+    filterBarOf(page.render()).props.onClearBrush()
     tree = page.render()
-    assert.equal(page.calls.length, callsBeforeClear, 'keyboard clearing issues no new query')
+    assert.equal(page.calls.length, callsBeforeClear, 'clearing issues no new query')
     assert.equal(filterBarOf(tree).props.brushActive, false)
     assert.deepEqual(summaryPillsOf(tree).props.summary, outer.summary)
     assert.deepEqual(breakdownTableOf(tree).props.rows, outer.breakdown)
-    assert.equal(browser.windowListeners.capture.get('keydown')?.size ?? 0, 0,
-      'the shortcut unregisters once neither brush nor drill-down remains')
-
-    // Re-brush and clear with Backspace.
-    tree = await applyBrush(page, selection, brush)
-    const backspace = keyEvent('Backspace')
-    browser.dispatch('keydown', backspace.event)
-    assert.equal(backspace.prevented(), 1)
-    tree = page.render()
-    assert.equal(filterBarOf(tree).props.brushActive, false)
-    assert.deepEqual(summaryPillsOf(tree).props.summary, outer.summary)
     page.dispose()
   } finally {
     browser.restore()
   }
 })
 
-test('an open date panel or dialog keeps Escape and Backspace from clearing the brush', async () => {
-  const browser = installFakeBrowser()
-  try {
-    const page = setupPage()
-    let { tree, outer } = await setupOuterResolved(page, 2)
-    const series = outer.series
-    const selection = brushSelectionOf(series, 0, 1)
-    const brush = resultOf({ totalTokens: 55, provider: 'brush' })
-    tree = await applyBrush(page, selection, brush)
-    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 1)
-
-    const openers = [
-      '.dsh-ai-usage-datePanel:not([hidden])',
-      '[aria-haspopup="dialog"][aria-expanded="true"]',
-      '[role="dialog"]:not([hidden])',
-    ]
-    for (const opener of openers) {
-      browser.openSelectors.clear()
-      browser.openSelectors.add(opener)
-      for (const key of ['Escape', 'Backspace']) {
-        const next = keyEvent(key)
-        browser.dispatch('keydown', next.event)
-        assert.equal(next.prevented(), 0, `${opener} + ${key} is not intercepted`)
-        assert.equal(next.stopped(), 0)
-        const current = page.render()
-        assert.equal(filterBarOf(current).props.brushActive, true, `${opener} keeps the brush`)
-        assert.deepEqual(summaryPillsOf(current).props.summary, brush.summary)
-      }
-    }
-
-    // Once the date panel closes, Escape clears the brush again.
-    browser.openSelectors.clear()
-    const escape = keyEvent('Escape')
-    browser.dispatch('keydown', escape.event)
-    assert.equal(escape.prevented(), 1)
-    tree = page.render()
-    assert.equal(filterBarOf(tree).props.brushActive, false)
-    page.dispose()
-  } finally {
-    browser.restore()
-  }
-})
-
-test('inside a drill-down the first clear (× or Esc) removes only the brush and the next returns to the prior range', async () => {
+test('inside a drill-down clearing the brush only clears that layer and the chart double-click returns to the prior range', async () => {
   const browser = installFakeBrowser()
   try {
     const page = setupPage()
@@ -910,25 +830,20 @@ test('inside a drill-down the first clear (× or Esc) removes only the brush and
     assert.equal(filterBarOf(tree).props.brushActive, false)
     assert.equal(filterBarOf(tree).props.drilldownDate, '2026-12-20')
     assert.deepEqual(summaryPillsOf(tree).props.summary, drillOuter.summary)
-    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 1,
-      'the drill-down back shortcut remains registered')
 
-    // Brush again, then Esc clears only the brush (level one).
+    // Brush again and clear only the brush: the drill-down stays active.
     tree = await applyBrush(page, selection, brush)
-    const firstEscape = keyEvent('Escape')
-    browser.dispatch('keydown', firstEscape.event)
-    assert.equal(firstEscape.prevented(), 1)
+    callsBefore = page.calls.length
+    filterBarOf(tree).props.onClearBrush()
     tree = page.render()
+    assert.equal(page.calls.length, callsBefore)
     assert.equal(filterBarOf(tree).props.brushActive, false)
     assert.equal(filterBarOf(tree).props.drilldownDate, '2026-12-20')
     assert.deepEqual(summaryPillsOf(tree).props.summary, drillOuter.summary)
-    assert.equal(browser.windowListeners.capture.get('keydown')?.size, 1)
 
-    // The next Escape performs the original drill-down return.
+    // Double-clicking the chart now performs the original drill-down return.
     callsBefore = page.calls.length
-    const secondEscape = keyEvent('Escape')
-    browser.dispatch('keydown', secondEscape.event)
-    assert.equal(secondEscape.prevented(), 1)
+    chartOf(tree).props.onDrilldownBack()
     tree = page.render()
     bar = filterBarOf(tree)
     assert.equal(bar.props.drilldownDate, null)
@@ -937,8 +852,7 @@ test('inside a drill-down the first clear (× or Esc) removes only the brush and
     assert.equal(page.calls.length, callsBefore + 1, 'returning re-queries the previous range')
     page.calls.at(-1)!.resolve({ ok: true, value: dayOuter })
     await page.flush()
-    tree = page.render()
-    assert.equal(browser.windowListeners.capture.get('keydown')?.size ?? 0, 0)
+    page.render()
     page.dispose()
   } finally {
     browser.restore()

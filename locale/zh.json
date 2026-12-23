@@ -21,8 +21,8 @@
   },
   "filter": {
     "rangeLabel": "时间范围",
-    "drilldownBack": "返回上一次视图 (Esc / Backspace)",
-    "brushClear": "清除局部选中 (Esc / Backspace)",
+    "drilldownBack": "返回上一次视图 (双击图表)",
+    "brushClear": "清除局部选中",
     "range": {
       "24h": "24h",
       "7d": "7d",

@@ -15,8 +15,8 @@ import {
 const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 
 const MESSAGES: Record<string, string> = {
-  'filter.drilldownBack': 'Back to previous view (Esc / Backspace)',
-  'filter.brushClear': 'Clear brush selection (Esc / Backspace)',
+  'filter.drilldownBack': 'Back to previous view (Double-click chart)',
+  'filter.brushClear': 'Clear brush selection',
   'filter.rangeLabel': 'Time range',
   'filter.range.24h': '24h',
   'filter.range.7d': '7d',
@@ -130,11 +130,11 @@ test('an active brush turns the range control into a prefixed capsule for every 
     const clear = clearButtonOf(tree)
     assert.ok(clear)
     assert.equal(collectText(clear!), '×')
-    assert.equal(clear!.props['aria-label'], 'Clear brush selection (Esc / Backspace)')
+    assert.equal(clear!.props['aria-label'], 'Clear brush selection')
     assert.equal(clear!.props.title, undefined, 'the clear button no longer uses a native title')
     const tooltip = findAllElements(tree, element => element.props.role === 'tooltip')[0]
     assert.ok(tooltip, 'the clear button is wrapped in a HintBubble')
-    assert.equal(collectText(tooltip!), 'Clear brush selection (Esc / Backspace)')
+    assert.equal(collectText(tooltip!), 'Clear brush selection')
     assert.equal(clear!.props['aria-describedby'], tooltip!.props.id)
     assert.ok(byClass(tree, 'dsh-ai-usage-capsuleClearHint').length === 1)
     let stopped = 0
@@ -165,7 +165,7 @@ test('inside a drill-down the brush capsule shows the date prefixed and its × c
   assert.equal(menus(tree)[0]!.props.displayValue, '<2026-12-20')
   assert.equal(menus(tree)[0]!.props.hideCaret, true)
   let clear = clearButtonOf(tree)!
-  assert.equal(clear.props['aria-label'], 'Clear brush selection (Esc / Backspace)')
+  assert.equal(clear.props['aria-label'], 'Clear brush selection')
   clear.props.onClick({ stopPropagation: () => {} })
   assert.deepEqual(cleared, [1])
   assert.equal(drillCleared.length, 0, 'the first × clears the brush, not the drill-down')
@@ -180,7 +180,7 @@ test('inside a drill-down the brush capsule shows the date prefixed and its × c
   tree = drillOnly.render()
   assert.equal(menus(tree)[0]!.props.displayValue, '2026-12-20')
   clear = clearButtonOf(tree)!
-  assert.equal(clear.props['aria-label'], 'Back to previous view (Esc / Backspace)')
+  assert.equal(clear.props['aria-label'], 'Back to previous view (Double-click chart)')
   clear.props.onClick({ stopPropagation: () => {} })
   assert.deepEqual(drillCleared, [1])
   brushed.hooks.dispose()
@@ -209,8 +209,8 @@ test('locale files carry the brush-clear copy in both languages', () => {
   const en = JSON.parse(fs.readFileSync(path.join(projectRoot, 'locale/en.json'), 'utf8')) as {
     filter: { brushClear: string; drilldownBack: string }
   }
-  assert.equal(zh.filter.brushClear, '清除局部选中 (Esc / Backspace)')
-  assert.equal(en.filter.brushClear, 'Clear brush selection (Esc / Backspace)')
-  assert.equal(zh.filter.drilldownBack, '返回上一次视图 (Esc / Backspace)')
-  assert.equal(en.filter.drilldownBack, 'Back to previous view (Esc / Backspace)')
+  assert.equal(zh.filter.brushClear, '清除局部选中')
+  assert.equal(en.filter.brushClear, 'Clear brush selection')
+  assert.equal(zh.filter.drilldownBack, '返回上一次视图 (双击图表)')
+  assert.equal(en.filter.drilldownBack, 'Back to previous view (Double-click chart)')
 })
