@@ -77,7 +77,7 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-start;
   gap: 8px 16px;
   min-width: 0;
@@ -149,6 +149,86 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-dateInput[aria-invalid='true'] {
   border-color: var(--dsw-alias-state-error-primary);
+}
+
+.dsh-ai-usage-dateInputGroup {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-dateInputGroup:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.dsh-ai-usage-dateInputGroup:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-dateInputGroup[data-invalid='true'] {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+
+.dsh-ai-usage-datePartInput {
+  box-sizing: border-box;
+  width: 84px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.dsh-ai-usage-datePartInput::placeholder,
+.dsh-ai-usage-dateHourInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-ai-usage-datePartInput:focus,
+.dsh-ai-usage-datePartInput:focus-visible,
+.dsh-ai-usage-dateHourInput:focus,
+.dsh-ai-usage-dateHourInput:focus-visible {
+  outline: none;
+}
+
+.dsh-ai-usage-dateHourInput {
+  box-sizing: border-box;
+  width: 20px;
+  height: 100%;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.dsh-ai-usage-dateMinuteSuffix {
+  flex: none;
+  color: var(--dsw-text-muted, var(--dsw-alias-label-tertiary));
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+  user-select: none;
 }
 
 .dsh-ai-usage-selectWrap {
@@ -499,6 +579,7 @@ export const USAGE_PAGE_CSS = `
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
+  min-height: 34px;
   gap: 6px;
   min-width: 0;
   margin-left: auto;

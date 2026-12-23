@@ -206,8 +206,8 @@ test('double-clicking a day bar switches to that local day with hourly granulari
   const nextFilter = findElement(tree, 'FilterBar')
   assert.ok(nextFilter)
   assert.equal(nextFilter.props.value.range, 'custom')
-  assert.equal(nextFilter.props.value.startDate, '2025-01-15')
-  assert.equal(nextFilter.props.value.endDate, '2025-01-15')
+  assert.equal(nextFilter.props.value.startDate, '2025-01-15 00:00')
+  assert.equal(nextFilter.props.value.endDate, '2025-01-15 23:00')
   assert.equal(nextFilter.props.value.granularity, 'hour')
   assert.equal(calls.length, 3)
 

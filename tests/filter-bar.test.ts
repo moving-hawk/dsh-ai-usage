@@ -34,6 +34,8 @@ const MESSAGES: Record<string, string> = {
   'filter.workdirUncategorized': 'Uncategorized',
   'filter.startDate': 'Start date',
   'filter.endDate': 'End date',
+  'filter.startHour': 'Start hour',
+  'filter.endHour': 'End hour',
   'filter.customRangeMissing': 'Select both a start date and an end date.',
   'filter.customRangeOrder': 'The start date must not be after the end date.',
   'filter.customRangeInvalid': 'Select valid start and end dates.',
@@ -170,7 +172,7 @@ test('selecting all uses daily granularity and selecting custom reveals custom d
   assert.equal(collectText(hint!), 'Select both a start date and an end date.')
 })
 
-test('numeric date inputs update each side of the custom range and hide during drill-down', () => {
+test('numeric date inputs stay visible during temp ranges and promote edits to formal custom', () => {
   const { render, changes } = setup(baseValue({ range: 'custom' }))
   let tree = render()
   const inputs = dateInputs(tree)
@@ -180,18 +182,41 @@ test('numeric date inputs update each side of the custom range and hide during d
   inputs[1]!.props.onChange('2025-02-09')
   assert.deepEqual(changes.at(-1), baseValue({ range: 'custom', endDate: '2025-02-09' }))
 
-  // Temporary drill-down/zoom views already show the range inside the capsule,
-  // so the custom date input row stays hidden to keep the toolbar single-row.
+  // Temporary drill-down/zoom views keep the date/time input row visible and
+  // promote any manual edit into a formal custom range.
   const zoomed = setup(
-    baseValue({ range: 'custom', startDate: '2026-12-17', endDate: '2026-12-23' }),
+    baseValue({
+      range: '24h',
+      granularity: 'hour',
+      startDate: '2026-12-19 08:00',
+      endDate: '2026-12-19 14:00',
+    }),
     {},
-    { drilldownDate: '12-19~12-21', onClearDrilldown: () => {} },
+    { drilldownDate: '08:00~14:00', onClearDrilldown: () => {} },
   )
   tree = zoomed.render()
-  assert.equal(dateInputs(tree).length, 0)
-  assert.equal(byClass(tree, 'dsh-ai-usage-customRangeRow').length, 0)
+  const zoomedInputs = dateInputs(tree)
+  assert.equal(zoomedInputs.length, 2)
+  assert.equal(byClass(tree, 'dsh-ai-usage-customRangeRow').length, 1)
   assert.equal(byClass(tree, 'dsh-ai-usage-drilldownRange').length, 1)
   assert.equal(menus(tree)[0]!.props.displayValue, 'Temp range')
+  assert.deepEqual(zoomedInputs.map(input => input.props.granularity), ['hour', 'hour'])
+  assert.deepEqual(zoomedInputs.map(input => input.props.value), ['2026-12-19 08:00', '2026-12-19 14:00'])
+  zoomedInputs[0]!.props.onChange('2026-12-19 06:00')
+  assert.equal(zoomed.changes.at(-1)!.range, 'custom')
+  assert.equal(zoomed.changes.at(-1)!.startDate, '2026-12-19 06:00')
+
+  // Switching granularity in custom mode appends/strips hours automatically.
+  menus(tree)[1]!.props.onChange('day')
+  assert.equal(zoomed.changes.at(-1)!.granularity, 'day')
+  assert.equal(zoomed.changes.at(-1)!.startDate, '2026-12-19')
+  assert.equal(zoomed.changes.at(-1)!.endDate, '2026-12-19')
+
+  const customDaily = setup(baseValue({ range: 'custom', granularity: 'day', startDate: '2026-12-17', endDate: '2026-12-23' }))
+  menus(customDaily.render())[1]!.props.onChange('hour')
+  assert.equal(customDaily.changes.at(-1)!.granularity, 'hour')
+  assert.equal(customDaily.changes.at(-1)!.startDate, '2026-12-17 00:00')
+  assert.equal(customDaily.changes.at(-1)!.endDate, '2026-12-23 23:00')
 })
 
 test('provider selection clears a model that is not available for that provider', () => {

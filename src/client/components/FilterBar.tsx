@@ -1,14 +1,19 @@
 /**
  * Compact filter controls: time range, granularity, provider, and model are
  * all custom compact dropdowns (not native selects), and the custom dates use
- * compact numeric input capsules instead of native date inputs or calendar
- * popovers. The date row is only revealed below the toolbar while the custom
- * range is active outside a temporary drill-down or brush zoom.
+ * compact numeric input capsules (with a two-digit hour segment and static
+ * `:00` suffix in hourly mode). The date/time row is shown below the toolbar
+ * for both `custom` ranges and temporary drill-down/zoom views.
  */
 import { useState } from 'react'
 import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts'
 import type { Translate } from '../locales.ts'
-import { customRangeProblem, defaultGranularity, type QuickRange } from '../range.ts'
+import {
+  customRangeProblem,
+  defaultGranularity,
+  normalizeDateInputForGranularity,
+  type QuickRange,
+} from '../range.ts'
 import type { UsageZoomBounds } from '../usage-state.ts'
 import { DateInput } from './DateInput.tsx'
 import { HintBubble } from './HintBubble.tsx'
@@ -112,7 +117,41 @@ export function FilterBar({
   )
 
   const selectRange = (range: QuickRange): void => {
-    onChange({ ...value, range, granularity: defaultGranularity(range) })
+    const granularity = defaultGranularity(range)
+    if (range === 'custom') {
+      onChange({
+        ...value,
+        range,
+        granularity,
+        startDate: normalizeDateInputForGranularity(value.startDate, granularity, 0),
+        endDate: normalizeDateInputForGranularity(value.endDate, granularity, 23),
+      })
+      return
+    }
+    onChange({ ...value, range, granularity })
+  }
+
+  const selectGranularity = (granularity: UsageGranularity): void => {
+    if (granularity === value.granularity) return
+    if (value.range === 'custom' || drilldownActive) {
+      onChange({
+        ...value,
+        granularity,
+        startDate: normalizeDateInputForGranularity(value.startDate, granularity, 0),
+        endDate: normalizeDateInputForGranularity(value.endDate, granularity, 23),
+      })
+      return
+    }
+    onChange({ ...value, granularity })
+  }
+
+  const updateCustomDate = (patch: Partial<Pick<FilterBarValue, 'startDate' | 'endDate'>>): void => {
+    onChange({
+      ...value,
+      // Editing the inputs inside a temporary range promotes it to a formal custom range.
+      ...(drilldownActive ? { range: 'custom' as const } : {}),
+      ...patch,
+    })
   }
 
   const selectProvider = (provider: string): void => {
@@ -187,7 +226,7 @@ export function FilterBar({
           ariaLabel={t('filter.granularityLabel')}
           value={value.granularity}
           options={granularityChoices}
-          onChange={(next) => { onChange({ ...value, granularity: next as UsageGranularity }) }}
+          onChange={(next) => { selectGranularity(next as UsageGranularity) }}
           open={openMenu === MENU_GRANULARITY}
           onOpenChange={openOnly(MENU_GRANULARITY)}
         />
@@ -219,24 +258,30 @@ export function FilterBar({
           onOpenChange={openOnly(MENU_WORKDIR)}
         />
       </div>
-      {value.range === 'custom' && !drilldownActive
+      {value.range === 'custom' || drilldownActive
         ? (
             <div className="dsh-ai-usage-customRangeRow">
               <div className="dsh-ai-usage-customRange">
                 <DateInput
                   id={INPUT_START_DATE}
                   ariaLabel={t('filter.startDate')}
+                  hourAriaLabel={t('filter.startHour')}
                   value={value.startDate}
+                  granularity={value.granularity}
+                  defaultHour={0}
                   invalid={rangeProblem !== null}
-                  onChange={(startDate) => { onChange({ ...value, startDate }) }}
+                  onChange={(startDate) => { updateCustomDate({ startDate }) }}
                 />
                 <span className="dsh-ai-usage-rangeDash" aria-hidden="true">–</span>
                 <DateInput
                   id={INPUT_END_DATE}
                   ariaLabel={t('filter.endDate')}
+                  hourAriaLabel={t('filter.endHour')}
                   value={value.endDate}
+                  granularity={value.granularity}
+                  defaultHour={23}
                   invalid={rangeProblem !== null}
-                  onChange={(endDate) => { onChange({ ...value, endDate }) }}
+                  onChange={(endDate) => { updateCustomDate({ endDate }) }}
                 />
               </div>
               {rangeProblem === null

@@ -36,6 +36,8 @@ const MESSAGES: Record<string, string> = {
   'filter.workdirUncategorized': 'Uncategorized',
   'filter.startDate': 'Start date',
   'filter.endDate': 'End date',
+  'filter.startHour': 'Start hour',
+  'filter.endHour': 'End hour',
   'filter.customRangeMissing': 'Select both a start date and an end date.',
   'filter.customRangeOrder': 'The start date must not be after the end date.',
   'filter.customRangeInvalid': 'Select valid start and end dates.',

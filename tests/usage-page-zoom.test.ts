@@ -223,8 +223,8 @@ test('double-clicking a single-day daily brush zooms into its 24 hours and chart
 
     let bar = filterBarOf(tree)
     assert.equal(bar.props.value.range, 'custom')
-    assert.equal(bar.props.value.startDate, '2026-01-15')
-    assert.equal(bar.props.value.endDate, '2026-01-15')
+    assert.equal(bar.props.value.startDate, '2026-01-15 00:00')
+    assert.equal(bar.props.value.endDate, '2026-01-15 23:00')
     assert.equal(bar.props.value.granularity, 'hour')
     assert.equal(bar.props.value.zoomBounds ?? null, null)
     assert.equal(bar.props.drilldownDate, '2026-01-15', 'capsule shows YYYY-MM-DD')
@@ -416,8 +416,8 @@ test('double-clicking an hourly brush uses exact zoom bounds and compact same-da
     tree = page.render()
     let bar = filterBarOf(tree)
     assert.equal(bar.props.value.range, 'custom')
-    assert.equal(bar.props.value.startDate, '2026-01-15')
-    assert.equal(bar.props.value.endDate, '2026-01-16')
+    assert.equal(bar.props.value.startDate, '2026-01-15 09:00')
+    assert.equal(bar.props.value.endDate, '2026-01-15 12:00')
     assert.equal(bar.props.value.granularity, 'hour')
     assert.deepEqual(bar.props.value.zoomBounds, { startMs: sameDay.startMs, endMs: sameDay.endMs })
     assert.equal(bar.props.drilldownDate, '09:00~12:00')
@@ -474,6 +474,27 @@ test('double-clicking an hourly brush uses exact zoom bounds and compact same-da
     })
     crossCall.resolve({ ok: true, value: resultOf({ totalTokens: 240, provider: 'cross', bucketMs: hours.slice(13, 18) }) })
     await page.flush()
+    tree = page.render()
+    assert.equal(filterBarOf(tree).props.value.startDate, '2026-01-15 21:00')
+    assert.equal(filterBarOf(tree).props.value.endDate, '2026-01-16 01:00')
+
+    // Editing the hourly input directly inside a temp range exits temp mode and queries the exact new hours.
+    filterBarOf(tree).props.onChange({
+      ...filterBarOf(tree).props.value,
+      range: 'custom',
+      startDate: '2026-01-15 20:00',
+    })
+    tree = page.render()
+    assert.equal(filterBarOf(tree).props.drilldownDate, null)
+    assert.equal(filterBarOf(tree).props.value.zoomBounds ?? null, null)
+    assert.deepEqual(page.calls.at(-1)!.payload, {
+      startMs: new Date(2026, 0, 15, 20, 0, 0, 0).getTime(),
+      endMs: new Date(2026, 0, 16, 1, 59, 59, 999).getTime(),
+      granularity: 'hour',
+      tzOffsetMinutes: -new Date().getTimezoneOffset(),
+    })
+    page.calls.at(-1)!.resolve({ ok: true, value: resultOf({ totalTokens: 260, provider: 'edited', bucketMs: hours.slice(12, 18) }) })
+    await page.flush()
     page.render()
     page.hooks.dispose()
   } finally {
@@ -523,8 +544,8 @@ test('manual range, date, or granularity changes clear an active zoom', async ()
       const payload = pending.payload as Record<string, unknown>
       assert.equal(payload.granularity, patch.granularity ?? 'hour')
       if (patch.granularity === undefined) {
-        assert.notEqual(payload.startMs, selection.startMs, 'the zoom window is no longer used')
-        assert.notEqual(payload.endMs, selection.endMs, 'the zoom window is no longer used')
+        assert.equal(payload.startMs, new Date(2026, 0, 14, 0, 0, 0, 0).getTime())
+        assert.equal(payload.endMs, selection.endMs, 'editing only startDate keeps the displayed end hour')
       }
       pending.resolve({ ok: true, value: resultOf({ totalTokens: 1000, provider: 'next', bucketMs: hours }) })
       await page.flush()

@@ -4,7 +4,10 @@ import {
   customRangeProblem,
   defaultGranularity,
   initialRangeDates,
+  normalizeDateInputForGranularity,
   parseFlexibleDateInput,
+  parseFlexibleDateTimeInput,
+  parseFlexibleHourInput,
   parseLocalDate,
   resolveQueryRange,
 } from '../src/client/range.ts'
@@ -125,4 +128,68 @@ test('parseFlexibleDateInput rejects out-of-range years, invalid months, zero da
     assert.equal(parseFlexibleDateInput(raw, 2026), null, `${JSON.stringify(raw)} is rejected`)
   }
   assert.equal(parseFlexibleDateInput('12-17', 1969), null)
+})
+
+test('parseFlexibleHourInput normalizes 0..23, clamps >23 to 23, and rejects non-digits', () => {
+  assert.equal(parseFlexibleHourInput('0'), '00')
+  assert.equal(parseFlexibleHourInput('8'), '08')
+  assert.equal(parseFlexibleHourInput('23'), '23')
+  assert.equal(parseFlexibleHourInput('25'), '23')
+  assert.equal(parseFlexibleHourInput('99'), '23')
+  assert.equal(parseFlexibleHourInput(''), null)
+  assert.equal(parseFlexibleHourInput('ab'), null)
+  assert.equal(parseFlexibleHourInput('-1'), null)
+})
+
+test('parseFlexibleDateTimeInput parses hourly formats, clamps month-end and hour, and fills defaults', () => {
+  assert.equal(parseFlexibleDateTimeInput('2026-12-17 8', 2026, 0), '2026-12-17 08:00')
+  assert.equal(parseFlexibleDateTimeInput('2026-12-17 08:30', 2026, 0), '2026-12-17 08:00')
+  assert.equal(parseFlexibleDateTimeInput('12-17 08:00', 2026, 0), '2026-12-17 08:00')
+  assert.equal(parseFlexibleDateTimeInput('12-17 8', 2026, 0), '2026-12-17 08:00')
+  assert.equal(parseFlexibleDateTimeInput('20261217 9', 2026, 0), '2026-12-17 09:00')
+  assert.equal(parseFlexibleDateTimeInput('2026-04-31 25', 2026, 0), '2026-04-30 23:00')
+  assert.equal(parseFlexibleDateTimeInput('04-31 08', 2026, 0), '2026-04-30 08:00')
+  assert.equal(parseFlexibleDateTimeInput('2026-12-17', 2026, 0), '2026-12-17 00:00')
+  assert.equal(parseFlexibleDateTimeInput('2026-12-17', 2026, 23), '2026-12-17 23:00')
+
+  for (const raw of ['', 'abc', '13-01 08', '2026-12-17 08:99', '2026-12-17 ab', '2026-12-17 08 00']) {
+    assert.equal(parseFlexibleDateTimeInput(raw, 2026, 0), null, `${JSON.stringify(raw)} is rejected`)
+  }
+})
+
+test('parseLocalDate and custom range support inclusive hourly boundaries and order checks', () => {
+  assert.equal(
+    parseLocalDate('2026-12-17 08:00', false),
+    new Date(2026, 11, 17, 8, 0, 0, 0).getTime(),
+  )
+  assert.equal(
+    parseLocalDate('2026-12-17 23:00', true),
+    new Date(2026, 11, 17, 23, 59, 59, 999).getTime(),
+  )
+  assert.equal(parseLocalDate('2026-12-17 24:00', false), undefined)
+  assert.equal(parseLocalDate('2026-02-31 08:00', false), undefined)
+
+  const singleHour = resolveQueryRange({
+    range: 'custom',
+    startDate: '2026-12-17 10:00',
+    endDate: '2026-12-17 10:00',
+  }, 0)
+  assert.deepEqual(singleHour, {
+    ok: true,
+    startMs: new Date(2026, 11, 17, 10, 0, 0, 0).getTime(),
+    endMs: new Date(2026, 11, 17, 10, 59, 59, 999).getTime(),
+  })
+  assert.equal(customRangeProblem({
+    range: 'custom',
+    startDate: '2026-12-17 11:00',
+    endDate: '2026-12-17 10:00',
+  }), 'order')
+})
+
+test('normalizeDateInputForGranularity converts cleanly between day and hour formats', () => {
+  assert.equal(normalizeDateInputForGranularity('2026-12-17', 'hour', 0), '2026-12-17 00:00')
+  assert.equal(normalizeDateInputForGranularity('2026-12-17', 'hour', 23), '2026-12-17 23:00')
+  assert.equal(normalizeDateInputForGranularity('2026-12-17 08:00', 'hour', 0), '2026-12-17 08:00')
+  assert.equal(normalizeDateInputForGranularity('2026-12-17 08:00', 'day', 0), '2026-12-17')
+  assert.equal(normalizeDateInputForGranularity('', 'hour', 0), '')
 })

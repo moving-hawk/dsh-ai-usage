@@ -36,6 +36,57 @@ export function formatDateInput(date: Date): string {
 }
 
 /**
+ * Format a local instant as the `YYYY-MM-DD HH:00` value consumed by hourly inputs.
+ * @param date - local date/time.
+ * @returns normalized date-hour string.
+ */
+export function formatDateTimeHourInput(date: Date): string {
+  return `${formatDateInput(date)} ${pad2(date.getHours())}:00`
+}
+
+/**
+ * Split a stored `YYYY-MM-DD` or `YYYY-MM-DD HH:00` value into editable date
+ * and two-digit hour segments.
+ * @param value - current committed filter value.
+ * @param defaultHour - fallback hour (`0` for start, `23` for end).
+ * @returns date string and zero-padded hour string.
+ */
+export function splitDateTimeInput(value: string, defaultHour: number): { date: string; hour: string } {
+  const fallbackHour = pad2(Math.min(23, Math.max(0, Math.trunc(defaultHour))))
+  const text = value.trim()
+  const match = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2})(?::\d{2})?)?$/.exec(text)
+  if (match === null) return { date: '', hour: fallbackHour }
+  const hour = match[2] === undefined
+    ? fallbackHour
+    : pad2(Math.min(23, Math.max(0, Number(match[2]))))
+  return { date: match[1]!, hour }
+}
+
+/**
+ * Convert a custom range value when switching between daily and hourly granularity.
+ * @param value - current `startDate` or `endDate` string.
+ * @param granularity - target granularity.
+ * @param defaultHour - hour to append when switching to hourly (`0` or `23`).
+ * @returns converted string, preserving empty or unparseable values as-is.
+ */
+export function normalizeDateInputForGranularity(
+  value: string,
+  granularity: UsageGranularity,
+  defaultHour: number,
+): string {
+  const text = value.trim()
+  if (text === '') return ''
+  const match = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2})(?::\d{2})?)?$/.exec(text)
+  if (match === null) return value
+  const date = match[1]!
+  if (granularity === 'day') return date
+  const hour = match[2] === undefined
+    ? pad2(Math.min(23, Math.max(0, Math.trunc(defaultHour))))
+    : pad2(Math.min(23, Math.max(0, Number(match[2]))))
+  return `${date} ${hour}:00`
+}
+
+/**
  * Default date inputs for the custom range (the last seven days, inclusive).
  * @param now - reference instant.
  * @returns start and end `YYYY-MM-DD` strings.
@@ -56,24 +107,35 @@ export function defaultGranularity(range: QuickRange): UsageGranularity {
 }
 
 /**
- * Parse a `YYYY-MM-DD` local date into an epoch millisecond boundary.
- * @param value - date input string.
- * @param endOfDay - pick the last millisecond of the day instead of its start.
- * @returns epoch milliseconds, or `undefined` for a malformed date.
+ * Parse a `YYYY-MM-DD` or `YYYY-MM-DD HH:00` local boundary into epoch milliseconds.
+ * For `YYYY-MM-DD`, start is `00:00:00.000` and end is `23:59:59.999`.
+ * For `YYYY-MM-DD HH:00`, start is `HH:00:00.000` and end is `HH:59:59.999`.
+ * @param value - date or date-hour input string.
+ * @param endOfPeriod - pick the last millisecond of the day/hour instead of its start.
+ * @returns epoch milliseconds, or `undefined` for a malformed value.
  */
-export function parseLocalDate(value: string, endOfDay: boolean): number | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+export function parseLocalDate(value: string, endOfPeriod: boolean): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):00)?$/.exec(value)
   if (match === null) return undefined
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
-  const date = endOfDay
-    ? new Date(year, month - 1, day, 23, 59, 59, 999)
-    : new Date(year, month - 1, day, 0, 0, 0, 0)
+  const hourText = match[4]
+  let hour: number
+  if (hourText !== undefined) {
+    hour = Number(hourText)
+    if (hour < 0 || hour > 23) return undefined
+  } else {
+    hour = endOfPeriod ? 23 : 0
+  }
+  const date = endOfPeriod
+    ? new Date(year, month - 1, day, hour, 59, 59, 999)
+    : new Date(year, month - 1, day, hour, 0, 0, 0)
   if (
     date.getFullYear() !== year
     || date.getMonth() !== month - 1
     || date.getDate() !== day
+    || date.getHours() !== hour
   ) {
     return undefined
   }
@@ -128,6 +190,62 @@ export function parseFlexibleDateInput(raw: string, fallbackYear: number): strin
   const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
   const clampedDay = Math.min(day, maxDay)
   return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(clampedDay)}`
+}
+
+/**
+ * Parse a two-digit (or shorter) hour entry, clamping values above `23` to `'23'`.
+ * Non-numeric or empty strings return `null`.
+ * @param raw - user-entered hour text.
+ * @returns zero-padded `'00'..'23'`, or `null` when invalid.
+ */
+export function parseFlexibleHourInput(raw: string): string | null {
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) return null
+  const hour = Number(text)
+  if (!Number.isInteger(hour) || hour < 0) return null
+  return pad2(Math.min(hour, 23))
+}
+
+/**
+ * Parse a flexibly typed date or date-hour string and normalize to `YYYY-MM-DD HH:00`.
+ *
+ * Accepts `YYYY-MM-DD HH:mm`, `YYYY-MM-DD HH`, `YYYY-MM-DD H`, `MM-DD HH`,
+ * `YYYYMMDD HH`, and date-only inputs (filling `defaultHour`). Month-end
+ * overflow is clamped via `parseFlexibleDateInput`; hours above `23` clamp to `23`.
+ * Invalid dates, minutes outside `0..59`, or unrecognized text return `null`.
+ * @param raw - user-entered text.
+ * @param fallbackYear - 4-digit year used when the input omits the year.
+ * @param defaultHour - hour used when the input omits the hour (`0` or `23`).
+ * @returns normalized `YYYY-MM-DD HH:00` string, or `null` when unparseable.
+ */
+export function parseFlexibleDateTimeInput(
+  raw: string,
+  fallbackYear: number,
+  defaultHour: number,
+): string | null {
+  const text = raw.trim()
+  if (text === '') return null
+  if (!Number.isInteger(defaultHour) || defaultHour < 0 || defaultHour > 23) return null
+
+  const parts = text.split(/\s+/)
+  if (parts.length > 2) return null
+  const date = parseFlexibleDateInput(parts[0]!, fallbackYear)
+  if (date === null) return null
+
+  if (parts.length === 1) {
+    return `${date} ${pad2(defaultHour)}:00`
+  }
+
+  const timePart = parts[1]!
+  const timeMatch = /^(\d+)(?::(\d{1,2}))?$/.exec(timePart)
+  if (timeMatch === null) return null
+  if (timeMatch[2] !== undefined) {
+    const minute = Number(timeMatch[2])
+    if (!Number.isInteger(minute) || minute < 0 || minute > 59) return null
+  }
+  const hour = parseFlexibleHourInput(timeMatch[1]!)
+  if (hour === null) return null
+  return `${date} ${hour}:00`
 }
 
 /**

@@ -45,6 +45,8 @@
     "workdirUncategorized": "未分类",
     "startDate": "开始日期",
     "endDate": "结束日期",
+    "startHour": "开始小时",
+    "endHour": "结束小时",
     "customRangeMissing": "请选择开始日期和结束日期。",
     "customRangeInvalid": "请选择有效的开始日期和结束日期。",
     "customRangeOrder": "开始日期不能晚于结束日期。"

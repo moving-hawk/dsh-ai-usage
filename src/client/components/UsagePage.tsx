@@ -14,7 +14,13 @@ import type { RpcConnection } from '../rpc.ts'
 import { queryUsage, refreshPricing } from '../rpc.ts'
 import type { Translate } from '../locales.ts'
 import { loadUiPrefs, saveUiPrefs } from '../persisted-state.ts'
-import { customRangeProblem, defaultGranularity, formatDateInput, initialRangeDates } from '../range.ts'
+import {
+  customRangeProblem,
+  defaultGranularity,
+  formatDateInput,
+  formatDateTimeHourInput,
+  initialRangeDates,
+} from '../range.ts'
 import {
   buildBrushQueryParams,
   buildUsageQueryParams,
@@ -353,8 +359,8 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     const dayStr = formatDateInput(new Date(bucketStartMs))
     startZoom(dayStr, {
       range: 'custom',
-      startDate: dayStr,
-      endDate: dayStr,
+      startDate: `${dayStr} 00:00`,
+      endDate: `${dayStr} 23:00`,
       granularity: 'hour',
       zoomBounds: null,
     })
@@ -367,8 +373,8 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       if (selection.startIndex === selection.endIndex) {
         startZoom(startDate, {
           range: 'custom',
-          startDate,
-          endDate: startDate,
+          startDate: `${startDate} 00:00`,
+          endDate: `${startDate} 23:00`,
           granularity: 'hour',
           zoomBounds: null,
         })
@@ -384,6 +390,8 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       return
     }
     startZoom(formatHourZoomLabel(selection), {
+      startDate: formatDateTimeHourInput(new Date(selection.startMs)),
+      endDate: formatDateTimeHourInput(new Date(selection.endMs)),
       granularity: 'hour',
       zoomBounds: { startMs: selection.startMs, endMs: selection.endMs },
     })

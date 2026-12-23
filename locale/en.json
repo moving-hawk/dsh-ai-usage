@@ -45,6 +45,8 @@
     "workdirUncategorized": "Uncategorized",
     "startDate": "Start date",
     "endDate": "End date",
+    "startHour": "Start hour",
+    "endHour": "End hour",
     "customRangeMissing": "Select both a start date and an end date.",
     "customRangeInvalid": "Select valid start and end dates.",
     "customRangeOrder": "The start date must not be after the end date."

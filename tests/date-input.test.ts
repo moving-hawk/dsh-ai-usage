@@ -207,3 +207,87 @@ test('locale bundles stay aligned after removing unused datePicker keys', () => 
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort())
   assert.equal(Object.keys(en).some(key => key.startsWith('datePicker.')), false)
 })
+
+test('hourly mode renders a two-segment capsule with editable date, two-digit hour, and muted :00 suffix', () => {
+  const input = setupInput({
+    value: '2026-12-17 08:00',
+    granularity: 'hour',
+    defaultHour: 0,
+    hourAriaLabel: 'Start hour',
+    invalid: true,
+  })
+  let group = input.render()
+  assert.equal(group.type, 'span')
+  assert.equal(group.props.className, 'dsh-ai-usage-dateInputGroup')
+  assert.equal(group.props['data-invalid'], 'true')
+
+  const inputs = findAllElements(group, element => element.type === 'input')
+  assert.equal(inputs.length, 2)
+  const [dateInput, hourInput] = inputs
+  assert.equal(dateInput!.props.value, '2026-12-17')
+  assert.equal(dateInput!.props['aria-label'], 'Start date')
+  assert.equal(hourInput!.props.value, '08')
+  assert.equal(hourInput!.props.maxLength, 2)
+  assert.equal(hourInput!.props['aria-label'], 'Start hour')
+
+  const suffix = findAllElements(group, element => element.props.className === 'dsh-ai-usage-dateMinuteSuffix')[0]!
+  assert.equal(suffix.props['aria-hidden'], 'true')
+  let mouseDownPrevented = false
+  suffix.props.onMouseDown({ preventDefault: () => { mouseDownPrevented = true } })
+  assert.equal(mouseDownPrevented, true)
+
+  // Editing hour independently pads single digits and clamps > 23 to 23.
+  hourInput!.props.onChange({ target: { value: '6' } })
+  group = input.render()
+  findAllElements(group, element => element.type === 'input')[1]!.props.onKeyDown(keyEvent('Enter'))
+  group = input.render()
+  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '06')
+  assert.equal(input.changes.at(-1), '2026-12-17 06:00')
+
+  findAllElements(group, element => element.type === 'input')[1]!.props.onChange({ target: { value: '25' } })
+  group = input.render()
+  findAllElements(group, element => element.type === 'input')[1]!.props.onBlur()
+  group = input.render()
+  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '23')
+  assert.equal(input.changes.at(-1), '2026-12-17 23:00')
+
+  // Non-numeric hour reverts without emitting onChange; Escape skips sync blur.
+  const countBeforeInvalid = input.changes.length
+  findAllElements(group, element => element.type === 'input')[1]!.props.onChange({ target: { value: 'ab' } })
+  group = input.render()
+  findAllElements(group, element => element.type === 'input')[1]!.props.onBlur()
+  group = input.render()
+  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '23')
+  assert.equal(input.changes.length, countBeforeInvalid)
+
+  findAllElements(group, element => element.type === 'input')[1]!.props.onChange({ target: { value: '05' } })
+  group = input.render()
+  const hourNode = findAllElements(group, element => element.type === 'input')[1]!
+  hourNode.props.onKeyDown(keyEvent('Escape', () => { hourNode.props.onBlur() }))
+  group = input.render()
+  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '23')
+  assert.equal(input.changes.length, countBeforeInvalid)
+
+  // Editing date keeps the committed hour; pasting date+hour updates both with clamping.
+  findAllElements(group, element => element.type === 'input')[0]!.props.onChange({ target: { value: '04-31' } })
+  group = input.render()
+  findAllElements(group, element => element.type === 'input')[0]!.props.onKeyDown(keyEvent('Enter'))
+  group = input.render()
+  assert.equal(input.changes.at(-1), '2026-04-30 23:00')
+
+  findAllElements(group, element => element.type === 'input')[0]!.props.onChange({ target: { value: '2026-04-31 8' } })
+  group = input.render()
+  findAllElements(group, element => element.type === 'input')[0]!.props.onBlur()
+  group = input.render()
+  assert.equal(input.changes.at(-1), '2026-04-30 08:00')
+  input.hooks.dispose()
+})
+
+test('hourly mode fills default hours 00 and 23 when the committed value is date-only', () => {
+  const start = setupInput({ value: '2026-12-17', granularity: 'hour', defaultHour: 0 })
+  const end = setupInput({ value: '2026-12-23', granularity: 'hour', defaultHour: 23 })
+  assert.equal(findAllElements(start.render(), element => element.type === 'input')[1]!.props.value, '00')
+  assert.equal(findAllElements(end.render(), element => element.type === 'input')[1]!.props.value, '23')
+  start.hooks.dispose()
+  end.hooks.dispose()
+})
