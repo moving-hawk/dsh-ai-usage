@@ -441,3 +441,389 @@ test('brush preview and selection render no floating capsule inside the chart', 
     browser.restore()
   }
 })
+
+function pressHandle(handle: JsxElement, clientX: number): number {
+  let stopped = 0
+  handle.props.onPointerDown(pointerDownEvent(clientX, {
+    stopPropagation: () => { stopped += 1 },
+  }))
+  return stopped
+}
+
+test('brush boundary labels sit above the selection edges and collapse for a single bucket', () => {
+  const browser = installFakeBrowser()
+  try {
+    const hours = [8, 9, 10, 11].map((hour, index) => ({
+      ...makePoint(index),
+      bucketMs: new Date(2025, 0, 15, hour, 0, 0, 0).getTime(),
+    }))
+    const locked = {
+      startIndex: 1,
+      endIndex: 3,
+      startMs: hours[1]!.bucketMs,
+      endMs: hours[3]!.bucketMs + HOUR_MS - 1,
+    }
+    const setupLocked = setup(hours, { granularity: 'hour', brushSelection: locked })
+    let tree = setupLocked.render()
+    let labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.equal(labels.length, 2)
+    assert.deepEqual(labels.map(label => collectText(label)), ['09:00', '11:00'])
+    assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelStart'))
+    assert.ok(hasClass(labels[1]!, 'dsh-ai-usage-brushLabelEnd'))
+    const container = byClass(tree, 'dsh-ai-usage-brushLabels')[0]!
+    assert.equal(container.props.style.width, `${3 * (640 / 4)}px`)
+    assert.equal(container.props.style.height, '216px')
+    setupLocked.hooks.dispose()
+
+    // A single-bucket selection renders exactly one centered label, never a duplicate.
+    const single = {
+      startIndex: 2,
+      endIndex: 2,
+      startMs: hours[2]!.bucketMs,
+      endMs: hours[2]!.bucketMs + HOUR_MS - 1,
+    }
+    const setupSingle = setup(hours, { granularity: 'hour', brushSelection: single })
+    tree = setupSingle.render()
+    labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.equal(labels.length, 1)
+    assert.equal(collectText(labels[0]!), '10:00')
+    assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelSingle'))
+    setupSingle.hooks.dispose()
+
+    // Daily buckets use MM-DD for both edges.
+    const days = [15, 16, 17].map((day, index) => ({
+      ...makePoint(index),
+      bucketMs: new Date(2025, 0, day, 0, 0, 0, 0).getTime(),
+    }))
+    const dayLocked = {
+      startIndex: 0,
+      endIndex: 2,
+      startMs: days[0]!.bucketMs,
+      endMs: new Date(2025, 0, 17, 23, 59, 59, 999).getTime(),
+    }
+    const setupDays = setup(days, { granularity: 'day', brushSelection: dayLocked })
+    tree = setupDays.render()
+    labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.deepEqual(labels.map(label => collectText(label)), ['01-15', '01-17'])
+    setupDays.hooks.dispose()
+
+    // Hourly selections spanning local days include the date on both labels.
+    const crossing = [23, 24, 25].map((hour, index) => ({
+      ...makePoint(index),
+      bucketMs: new Date(2025, 0, 15, hour, 0, 0, 0).getTime(),
+    }))
+    const crossLocked = {
+      startIndex: 0,
+      endIndex: 1,
+      startMs: crossing[0]!.bucketMs,
+      endMs: crossing[1]!.bucketMs + HOUR_MS - 1,
+    }
+    const setupCross = setup(crossing, { granularity: 'hour', brushSelection: crossLocked })
+    tree = setupCross.render()
+    labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.deepEqual(labels.map(label => collectText(label)), ['01-15 23:00', '01-16 00:00'])
+    setupCross.hooks.dispose()
+
+    // A selection too narrow for both texts keeps only one label.
+    const narrowSeries = Array.from({ length: 100 }, (_, index) => ({
+      ...makePoint(index),
+      bucketMs: new Date(2025, 0, 15, index, 0, 0, 0).getTime(),
+    }))
+    const narrowLocked = {
+      startIndex: 10,
+      endIndex: 11,
+      startMs: narrowSeries[10]!.bucketMs,
+      endMs: narrowSeries[11]!.bucketMs + HOUR_MS - 1,
+    }
+    const setupNarrow = setup(narrowSeries, { granularity: 'hour', brushSelection: narrowLocked })
+    tree = setupNarrow.render()
+    labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.equal(labels.length, 1)
+    assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelSingle'))
+    setupNarrow.hooks.dispose()
+
+    // Dragging a new selection previews labels as well.
+    const setupPreview = setup(hours, { granularity: 'hour', onBrushChange: () => {} })
+    tree = setupPreview.render()
+    const slotWidth = 640 / 4
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerDown(
+      pointerDownEvent(64 + 0.5 * slotWidth),
+    )
+    browser.dispatch('pointermove', pointerEvent(64 + 2.5 * slotWidth))
+    tree = setupPreview.render()
+    labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.deepEqual(labels.map(label => collectText(label)), ['08:00', '10:00'])
+    setupPreview.hooks.dispose()
+
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*font-size:\s*10px/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*line-height:\s*1\.2/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*font-variant-numeric:\s*tabular-nums/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*bottom:\s*calc\(100% \+ 2px\)/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*pointer-events:\s*none/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*user-select:\s*none/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabelStart\s*\{[^}]*left:\s*2px/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabelEnd\s*\{[^}]*right:\s*2px/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabels\s*\{[^}]*overflow:\s*visible/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushHandle\s*\{[^}]*cursor:\s*ew-resize/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLineActive[^{]*\{[^}]*stroke-width:\s*2\.5/)
+  } finally {
+    browser.restore()
+  }
+})
+
+test('dragging the left brush handle adjusts only the left boundary and flips past the right edge', () => {
+  const browser = installFakeBrowser()
+  try {
+    const series = Array.from({ length: 8 }, (_, index) => makePoint(index))
+    const changes: Array<Record<string, number>> = []
+    let locked: Record<string, number> = {
+      startIndex: 2,
+      endIndex: 4,
+      startMs: series[2]!.bucketMs,
+      endMs: series[4]!.bucketMs + HOUR_MS - 1,
+    }
+    const { render, rerender, hooks } = setup(series, {
+      brushSelection: locked,
+      onBrushChange: (selection: Record<string, number> | null) => {
+        if (selection !== null) changes.push(selection)
+      },
+    })
+    let tree = render()
+    const slotWidth = 640 / 8
+    const centerOf = (index: number): number => 64 + (index + 0.5) * slotWidth
+
+    // Drag the left edge left: the right edge stays on bucket 4.
+    let handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    assert.equal(handles.length, 2)
+    assert.equal(pressHandle(handles[0]!, 64 + 2 * slotWidth), 1,
+      'handle press stops propagation before the slot handler')
+    browser.dispatch('pointermove', pointerEvent(centerOf(1)))
+    tree = render()
+    let lines = byClass(tree, 'dsh-ai-usage-brushLine')
+    assert.equal(Number(lines[0]!.props.x1), 64 + 1 * slotWidth)
+    assert.equal(Number(lines[1]!.props.x1), 64 + 5 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(centerOf(1)))
+    tree = render()
+    assert.deepEqual(changes.at(-1), {
+      startIndex: 1,
+      endIndex: 4,
+      startMs: series[1]!.bucketMs,
+      endMs: series[4]!.bucketMs + HOUR_MS - 1,
+    })
+
+    // Drag the left edge right (still inside the range): only the left edge moves.
+    locked = changes.at(-1)!
+    tree = rerender({ brushSelection: locked })
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[0]!, 64 + 1 * slotWidth)
+    browser.dispatch('pointermove', pointerEvent(centerOf(3)))
+    tree = render()
+    lines = byClass(tree, 'dsh-ai-usage-brushLine')
+    assert.equal(Number(lines[0]!.props.x1), 64 + 3 * slotWidth)
+    assert.equal(Number(lines[1]!.props.x1), 64 + 5 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(centerOf(3)))
+    tree = render()
+    assert.deepEqual(changes.at(-1), {
+      startIndex: 3,
+      endIndex: 4,
+      startMs: series[3]!.bucketMs,
+      endMs: series[4]!.bucketMs + HOUR_MS - 1,
+    })
+
+    // Drag the left edge past the right edge: the selection flips naturally.
+    locked = changes.at(-1)!
+    tree = rerender({ brushSelection: locked })
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[0]!, 64 + 3 * slotWidth)
+    browser.dispatch('pointermove', pointerEvent(centerOf(6)))
+    tree = render()
+    lines = byClass(tree, 'dsh-ai-usage-brushLine')
+    assert.equal(Number(lines[0]!.props.x1), 64 + 4 * slotWidth)
+    assert.equal(Number(lines[1]!.props.x1), 64 + 7 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(centerOf(6)))
+    tree = render()
+    assert.deepEqual(changes.at(-1), {
+      startIndex: 4,
+      endIndex: 6,
+      startMs: series[4]!.bucketMs,
+      endMs: series[6]!.bucketMs + HOUR_MS - 1,
+    })
+    hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('dragging the right brush handle adjusts only the right boundary and flips past the left edge', () => {
+  const browser = installFakeBrowser()
+  try {
+    const series = Array.from({ length: 8 }, (_, index) => makePoint(index))
+    const changes: Array<Record<string, number>> = []
+    let locked: Record<string, number> = {
+      startIndex: 1,
+      endIndex: 4,
+      startMs: series[1]!.bucketMs,
+      endMs: series[4]!.bucketMs + HOUR_MS - 1,
+    }
+    const { render, rerender, hooks } = setup(series, {
+      brushSelection: locked,
+      onBrushChange: (selection: Record<string, number> | null) => {
+        if (selection !== null) changes.push(selection)
+      },
+    })
+    let tree = render()
+    const slotWidth = 640 / 8
+    const centerOf = (index: number): number => 64 + (index + 0.5) * slotWidth
+
+    // Drag the right edge left: the left edge stays on bucket 1.
+    let handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    assert.equal(pressHandle(handles[1]!, 64 + 5 * slotWidth), 1)
+    browser.dispatch('pointermove', pointerEvent(centerOf(2)))
+    tree = render()
+    let lines = byClass(tree, 'dsh-ai-usage-brushLine')
+    assert.equal(Number(lines[0]!.props.x1), 64 + 1 * slotWidth)
+    assert.equal(Number(lines[1]!.props.x1), 64 + 3 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(centerOf(2)))
+    tree = render()
+    assert.deepEqual(changes.at(-1), {
+      startIndex: 1,
+      endIndex: 2,
+      startMs: series[1]!.bucketMs,
+      endMs: series[2]!.bucketMs + HOUR_MS - 1,
+    })
+
+    // Drag the right edge right: only the right edge grows.
+    locked = changes.at(-1)!
+    tree = rerender({ brushSelection: locked })
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[1]!, 64 + 3 * slotWidth)
+    browser.dispatch('pointermove', pointerEvent(centerOf(5)))
+    tree = render()
+    lines = byClass(tree, 'dsh-ai-usage-brushLine')
+    assert.equal(Number(lines[0]!.props.x1), 64 + 1 * slotWidth)
+    assert.equal(Number(lines[1]!.props.x1), 64 + 6 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(centerOf(5)))
+    tree = render()
+    assert.deepEqual(changes.at(-1), {
+      startIndex: 1,
+      endIndex: 5,
+      startMs: series[1]!.bucketMs,
+      endMs: series[5]!.bucketMs + HOUR_MS - 1,
+    })
+
+    // Drag the right edge past the left edge: the selection flips naturally.
+    locked = changes.at(-1)!
+    tree = rerender({ brushSelection: locked })
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[1]!, 64 + 6 * slotWidth)
+    browser.dispatch('pointermove', pointerEvent(centerOf(0)))
+    tree = render()
+    lines = byClass(tree, 'dsh-ai-usage-brushLine')
+    assert.equal(Number(lines[0]!.props.x1), 64)
+    assert.equal(Number(lines[1]!.props.x1), 64 + 2 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(centerOf(0)))
+    tree = render()
+    assert.deepEqual(changes.at(-1), {
+      startIndex: 0,
+      endIndex: 1,
+      startMs: series[0]!.bucketMs,
+      endMs: series[1]!.bucketMs + HOUR_MS - 1,
+    })
+    hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('handle presses refine without the 6px threshold while clicks and cancels keep the selection', () => {
+  const browser = installFakeBrowser()
+  try {
+    const series = Array.from({ length: 8 }, (_, index) => makePoint(index))
+    const changes: Array<unknown> = []
+    const locked = {
+      startIndex: 2,
+      endIndex: 4,
+      startMs: series[2]!.bucketMs,
+      endMs: series[4]!.bucketMs + HOUR_MS - 1,
+    }
+    const { render, hooks } = setup(series, {
+      brushSelection: locked,
+      onBrushChange: (selection: unknown) => { changes.push(selection) },
+    })
+    let tree = render()
+    const slotWidth = 640 / 8
+    let handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+
+    // Hovering a handle highlights only its edge line.
+    handles[0]!.props.onPointerEnter()
+    tree = render()
+    assert.ok(hasClass(byClass(tree, 'dsh-ai-usage-brushLine')[0]!, 'dsh-ai-usage-brushLineActive'))
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    handles[0]!.props.onPointerLeave()
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-brushLineActive').length, 0)
+
+    // Pressing and releasing a handle without moving keeps the selection intact.
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[0]!, 64 + 2 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(64 + 2 * slotWidth))
+    tree = render()
+    assert.deepEqual(changes, [])
+    assert.equal(byClass(tree, 'dsh-ai-usage-brushLine').length, 2)
+    assert.equal(Number(byClass(tree, 'dsh-ai-usage-brushLine')[0]!.props.x1), 64 + 2 * slotWidth)
+
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[1]!, 64 + 5 * slotWidth)
+    browser.dispatch('pointerup', pointerEvent(64 + 5 * slotWidth))
+    tree = render()
+    assert.deepEqual(changes, [])
+    assert.equal(byClass(tree, 'dsh-ai-usage-brushLine').length, 2)
+
+    // Cancelling a handle drag discards the preview without committing or clearing.
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[0]!, 64 + 2 * slotWidth)
+    browser.dispatch('pointermove', pointerEvent(64 + 0.5 * slotWidth))
+    tree = render()
+    assert.equal(Number(byClass(tree, 'dsh-ai-usage-brushLine')[0]!.props.x1), 64)
+    browser.dispatch('pointercancel', pointerEvent(64 + 0.5 * slotWidth))
+    tree = render()
+    assert.deepEqual(changes, [])
+    assert.equal(Number(byClass(tree, 'dsh-ai-usage-brushLine')[0]!.props.x1), 64 + 2 * slotWidth)
+    hooks.dispose()
+
+    // Narrow slots: a 4px pointer move (< 6px threshold) already refines.
+    const denseSeries = Array.from({ length: 200 }, (_, index) => makePoint(index))
+    const denseChanges: Array<Record<string, number>> = []
+    const denseSetup = setup(denseSeries, {
+      brushSelection: {
+        startIndex: 100,
+        endIndex: 150,
+        startMs: denseSeries[100]!.bucketMs,
+        endMs: denseSeries[150]!.bucketMs + HOUR_MS - 1,
+      },
+      onBrushChange: (selection: Record<string, number> | null) => {
+        if (selection !== null) denseChanges.push(selection)
+      },
+    })
+    tree = denseSetup.render()
+    const denseSlotWidth = 640 / 200
+    const denseLeftLineX = 64 + 100 * denseSlotWidth
+    handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    pressHandle(handles[0]!, denseLeftLineX)
+    browser.dispatch('pointermove', pointerEvent(denseLeftLineX + 4))
+    tree = denseSetup.render()
+    assert.equal(Number(byClass(tree, 'dsh-ai-usage-brushLine')[0]!.props.x1), 64 + 101 * denseSlotWidth,
+      'a move below the 6px threshold immediately previews the refined edge')
+    browser.dispatch('pointerup', pointerEvent(denseLeftLineX + 4))
+    tree = denseSetup.render()
+    assert.deepEqual(denseChanges.at(-1), {
+      startIndex: 101,
+      endIndex: 150,
+      startMs: denseSeries[101]!.bucketMs,
+      endMs: denseSeries[150]!.bucketMs + HOUR_MS - 1,
+    })
+    denseSetup.hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})

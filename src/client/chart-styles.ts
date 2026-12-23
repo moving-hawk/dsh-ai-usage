@@ -167,6 +167,49 @@ export const CHART_CSS = `
   stroke: var(--dsw-alias-state-business-primary, #60a5fa);
   stroke-width: 1.5;
   pointer-events: none;
+  transition: stroke-width 0.12s ease, filter 0.12s ease;
+}
+
+.dsh-ai-usage-brushLine.dsh-ai-usage-brushLineActive {
+  stroke-width: 2.5;
+  filter: brightness(1.15);
+}
+
+.dsh-ai-usage-brushHandle {
+  fill: transparent;
+  stroke: none;
+  cursor: ew-resize;
+}
+
+.dsh-ai-usage-brushLabels {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dsh-ai-usage-brushLabel {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  font-size: 10px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--dsw-alias-state-business-primary, #60a5fa);
+  pointer-events: none;
+  user-select: none;
+}
+
+.dsh-ai-usage-brushLabelStart {
+  left: 2px;
+}
+
+.dsh-ai-usage-brushLabelEnd {
+  right: 2px;
+}
+
+.dsh-ai-usage-brushLabelSingle {
+  transform: translateX(-50%);
 }
 
 .dsh-ai-usage-bar.dsh-ai-usage-barSlotDimmed {

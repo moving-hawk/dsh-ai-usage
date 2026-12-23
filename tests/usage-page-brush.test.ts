@@ -430,15 +430,86 @@ test('the local brush query is clamped to the bounds actually requested by the o
   }
 })
 
-test('changing any filter dimension clears the brush and its local result', async () => {
+test('switching provider, model, or workdir keeps the brush and re-queries the local range with the new filters', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const page = setupPage()
+    let { tree, outer } = await setupOuterResolved(page, 3)
+    const series = outer.series
+    const selection = brushSelectionOf(series, 0, 1)
+    const brush = resultOf({ totalTokens: 55, costUsd: 5, provider: 'brush' })
+    tree = await applyBrush(page, selection, brush)
+    assert.equal(filterBarOf(tree).props.brushActive, true)
+    assert.deepEqual(summaryPillsOf(tree).props.summary, brush.summary)
+
+    const patches: Array<Record<string, unknown>> = [
+      { provider: 'openai' },
+      { model: 'gpt-4o' },
+      { workdir: '/repo/app' },
+    ]
+    for (const patch of patches) {
+      const callsBefore = page.calls.length
+      const bar = filterBarOf(tree)
+      const nextValue = { ...bar.props.value, ...patch }
+      bar.props.onChange(nextValue)
+      tree = page.render()
+
+      // The outer range and the local brush both re-query with the new filter,
+      // while the selection and its range capsule stay locked.
+      assert.equal(page.calls.length, callsBefore + 2, `two queries after ${JSON.stringify(patch)}`)
+      const outerCall = page.calls[callsBefore]!
+      const localCall = page.calls[callsBefore + 1]!
+      assert.equal(outerCall.method, 'usage.query')
+      assert.equal(localCall.method, 'usage.query')
+      const localPayload = localCall.payload as Record<string, unknown>
+      const expectedLocal: Record<string, unknown> = {
+        startMs: selection.startMs,
+        endMs: selection.endMs,
+        granularity: nextValue.granularity,
+        tzOffsetMinutes: -new Date().getTimezoneOffset(),
+      }
+      if (nextValue.provider !== '') expectedLocal.provider = nextValue.provider
+      if (nextValue.model !== '') expectedLocal.model = nextValue.model
+      if (nextValue.workdir !== '') expectedLocal.workdir = nextValue.workdir
+      assert.deepEqual(localPayload, expectedLocal)
+      assert.deepEqual(chartOf(tree).props.brushSelection, selection)
+      assert.equal(filterBarOf(tree).props.brushActive, true)
+
+      const nextOuter = resultOf({
+        totalTokens: 1000,
+        costUsd: 10,
+        provider: 'outer-provider',
+        bucketMs: series.map(point => point.bucketMs),
+      })
+      const nextBrush = resultOf({
+        totalTokens: 60 + callsBefore,
+        costUsd: 6,
+        provider: 'brush-provider',
+      })
+      outerCall.resolve({ ok: true, value: nextOuter })
+      localCall.resolve({ ok: true, value: nextBrush })
+      await page.flush()
+      tree = page.render()
+      assert.deepEqual(summaryPillsOf(tree).props.summary, nextBrush.summary)
+      assert.deepEqual(breakdownTableOf(tree).props.rows, nextBrush.breakdown)
+      assert.deepEqual(chartOf(tree).props.brushSelection, selection)
+      assert.equal(filterBarOf(tree).props.brushActive, true)
+      outer = nextOuter
+    }
+    void outer
+    page.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('changing range, granularity, or custom dates clears the brush and its local result', async () => {
   const browser = installFakeBrowser()
   try {
     const patches: Array<Record<string, unknown>> = [
       { granularity: 'day' },
-      { provider: 'openai' },
-      { model: 'gpt-4o' },
-      { workdir: '/repo/app' },
       { range: '7d', granularity: 'day' },
+      { range: 'custom', granularity: 'day', startDate: '2026-01-01', endDate: '2026-01-07' },
     ]
     const page = setupPage()
     let { tree, outer } = await setupOuterResolved(page, 2)
@@ -472,13 +543,24 @@ test('changing any filter dimension clears the brush and its local result', asyn
       await page.flush()
       tree = page.render()
     }
+
+    // A date-input change inside the already-selected custom range also clears.
+    tree = await applyBrush(page, selection, resultOf({ totalTokens: 55, provider: 'brush' }))
+    const bar = filterBarOf(tree)
+    assert.equal(bar.props.value.range, 'custom')
+    bar.props.onChange({ ...bar.props.value, startDate: '2026-01-02' })
+    tree = page.render()
+    assert.equal(chartOf(tree).props.brushSelection, null)
+    assert.equal(filterBarOf(tree).props.brushActive, false)
+    page.calls.at(-1)!.resolve({ ok: true, value: outer })
+    await page.flush()
     page.dispose()
   } finally {
     browser.restore()
   }
 })
 
-test('refresh and day drill-down both clear the brush immediately', async () => {
+test('refresh keeps the brush and re-queries the local range; day drill-down still clears it', async () => {
   const browser = installFakeBrowser()
   try {
     const page = setupPage()
@@ -489,12 +571,13 @@ test('refresh and day drill-down both clear the brush immediately', async () => 
     tree = await applyBrush(page, selection, brush)
     assert.deepEqual(summaryPillsOf(tree).props.summary, brush.summary)
 
-    // Refresh: the brush clears before the pricing request resolves.
+    const callsBeforeRefresh = page.calls.length
     refreshButtonOf(tree).props.onClick()
     tree = page.render()
-    assert.equal(chartOf(tree).props.brushSelection, null)
-    assert.equal(filterBarOf(tree).props.brushActive, false)
-    assert.deepEqual(summaryPillsOf(tree).props.summary, outer.summary)
+    assert.deepEqual(chartOf(tree).props.brushSelection, selection,
+      'refresh keeps the locked brush selection')
+    assert.equal(filterBarOf(tree).props.brushActive, true)
+    assert.deepEqual(summaryPillsOf(tree).props.summary, brush.summary)
     assert.equal(page.calls.at(-1)!.method, 'pricing.refresh')
     page.calls.at(-1)!.resolve({
       ok: true,
@@ -502,12 +585,31 @@ test('refresh and day drill-down both clear the brush immediately', async () => 
     })
     await page.flush()
     tree = page.render()
-    if (page.calls.at(-1)!.method === 'usage.query') {
-      outer = resultOf({ totalTokens: 1000, provider: 'outer', bucketMs: series.map(point => point.bucketMs) })
-      page.calls.at(-1)!.resolve({ ok: true, value: outer })
-      await page.flush()
-      tree = page.render()
-    }
+    assert.equal(page.calls.length, callsBeforeRefresh + 3,
+      'pricing refresh is followed by the outer and local usage queries')
+    const refreshCallIndex = callsBeforeRefresh
+    const outerCall = page.calls[refreshCallIndex + 1]!
+    const localCall = page.calls[refreshCallIndex + 2]!
+    assert.equal(outerCall.method, 'usage.query')
+    assert.equal(localCall.method, 'usage.query')
+    const localPayload = localCall.payload as Record<string, unknown>
+    assert.equal(localPayload.startMs, selection.startMs)
+    assert.equal(localPayload.endMs, selection.endMs)
+    const refreshedOuter = resultOf({
+      totalTokens: 1000,
+      provider: 'outer',
+      bucketMs: series.map(point => point.bucketMs),
+    })
+    const refreshedBrush = resultOf({ totalTokens: 88, provider: 'brush' })
+    outerCall.resolve({ ok: true, value: refreshedOuter })
+    localCall.resolve({ ok: true, value: refreshedBrush })
+    await page.flush()
+    tree = page.render()
+    assert.deepEqual(summaryPillsOf(tree).props.summary, refreshedBrush.summary)
+    assert.deepEqual(breakdownTableOf(tree).props.rows, refreshedBrush.breakdown)
+    assert.deepEqual(chartOf(tree).props.brushSelection, selection)
+    assert.equal(filterBarOf(tree).props.brushActive, true)
+    outer = refreshedOuter
 
     // Drill-down: brush again on a daily chart, then double-click a day.
     const bar = filterBarOf(tree)
@@ -538,6 +640,99 @@ test('refresh and day drill-down both clear the brush immediately', async () => 
     drillCall.resolve({ ok: true, value: resultOf({ totalTokens: 1, provider: 'drill' }) })
     await page.flush()
     page.render()
+    void outer
+    page.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('an all-range filter change realigns the brush indexes and clears it only when the buckets vanish', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const page = setupPage()
+    await setupOuterResolved(page)
+    const bar = filterBarOf(page.render())
+    bar.props.onChange({ ...bar.props.value, range: 'all', granularity: 'hour' })
+    let tree = page.render()
+    const allCall = page.calls.at(-1)!
+    assert.equal(allCall.method, 'usage.query')
+    const bucketA = new Date(2026, 0, 1, 0, 0, 0, 0).getTime()
+    const bucketB = bucketA + HOUR_MS
+    const bucketC = bucketA + 2 * HOUR_MS
+    const bucketD = bucketA + 3 * HOUR_MS
+    const allOuter = resultOf({
+      totalTokens: 1000,
+      provider: 'outer',
+      bucketMs: [bucketA, bucketB, bucketC, bucketD],
+    })
+    allCall.resolve({ ok: true, value: allOuter })
+    await page.flush()
+    tree = page.render()
+
+    const selection = {
+      startIndex: 1,
+      endIndex: 2,
+      startMs: bucketB,
+      endMs: bucketC + HOUR_MS - 1,
+    }
+    const brush = resultOf({ totalTokens: 77, provider: 'brush' })
+    tree = await applyBrush(page, selection, brush)
+    assert.deepEqual(summaryPillsOf(tree).props.summary, brush.summary)
+
+    // The new series drops bucketA, shifting the locked bucket range left.
+    const callsBefore = page.calls.length
+    filterBarOf(tree).props.onChange({ ...filterBarOf(tree).props.value, provider: 'openai' })
+    tree = page.render()
+    assert.equal(page.calls.length, callsBefore + 2)
+    const outerCall = page.calls[callsBefore]!
+    const localCall = page.calls[callsBefore + 1]!
+    assert.equal(outerCall.method, 'usage.query')
+    assert.equal(localCall.method, 'usage.query')
+    const alignedOuter = resultOf({
+      totalTokens: 1000,
+      provider: 'outer',
+      bucketMs: [bucketB, bucketC, bucketD],
+    })
+    outerCall.resolve({ ok: true, value: alignedOuter })
+    await page.flush()
+    tree = page.render()
+    const aligned = { startIndex: 0, endIndex: 1, startMs: bucketB, endMs: selection.endMs }
+    assert.deepEqual(chartOf(tree).props.brushSelection, aligned)
+    assert.equal(filterBarOf(tree).props.brushActive, true)
+    const alignedBrush = resultOf({ totalTokens: 88, provider: 'brush' })
+    localCall.resolve({ ok: true, value: alignedBrush })
+    await page.flush()
+    tree = page.render()
+    assert.deepEqual(summaryPillsOf(tree).props.summary, alignedBrush.summary)
+    assert.deepEqual(breakdownTableOf(tree).props.rows, alignedBrush.breakdown)
+
+    // A series that no longer contains the selected buckets clears the brush.
+    const callsBeforeClear = page.calls.length
+    filterBarOf(tree).props.onChange({ ...filterBarOf(tree).props.value, provider: 'other' })
+    tree = page.render()
+    assert.equal(page.calls.length, callsBeforeClear + 2)
+    const vanishedOuterCall = page.calls[callsBeforeClear]!
+    const staleLocalCall = page.calls[callsBeforeClear + 1]!
+    const vanishedOuter = resultOf({
+      totalTokens: 1000,
+      provider: 'outer',
+      bucketMs: [bucketD, bucketD + HOUR_MS],
+    })
+    vanishedOuterCall.resolve({ ok: true, value: vanishedOuter })
+    await page.flush()
+    tree = page.render()
+    assert.equal(chartOf(tree).props.brushSelection, null)
+    assert.equal(filterBarOf(tree).props.brushActive, false)
+    assert.deepEqual(summaryPillsOf(tree).props.summary, vanishedOuter.summary)
+    assert.deepEqual(breakdownTableOf(tree).props.rows, vanishedOuter.breakdown)
+    // The superseded local response must not resurrect the cleared brush.
+    staleLocalCall.resolve({ ok: true, value: resultOf({ totalTokens: 99, provider: 'stale' }) })
+    await page.flush()
+    tree = page.render()
+    assert.equal(chartOf(tree).props.brushSelection, null)
+    assert.equal(filterBarOf(tree).props.brushActive, false)
+    assert.deepEqual(summaryPillsOf(tree).props.summary, vanishedOuter.summary)
     page.dispose()
   } finally {
     browser.restore()

@@ -85,3 +85,54 @@ export function buildBrushSelection(
     endMs: brushBucketEndMs(endPoint.bucketMs, granularity),
   }
 }
+
+/**
+ * Re-anchor a locked selection after the outer series changes (notably the
+ * `all` preset, whose bucket range can shrink after a provider/model/workdir
+ * filter). The selection keeps its original timestamps and merely refreshes
+ * its bucket indexes; when the start bucket no longer exists, the selection
+ * can no longer be represented and is cleared safely.
+ * @param series - new outer series.
+ * @param selection - previously locked selection.
+ * @param granularity - chart bucket granularity.
+ * @returns the realigned selection (possibly with a clamped end bucket), or `null` when the start bucket is gone.
+ */
+export function realignBrushSelection(
+  series: readonly { bucketMs: number }[],
+  selection: ChartBrushSelection,
+  granularity: UsageGranularity,
+): ChartBrushSelection | null {
+  if (series.length === 0) return null
+  const startIndex = series.findIndex(point => point.bucketMs === selection.startMs)
+  if (startIndex < 0) return null
+  const exactEndIndex = series.findIndex(
+    point => brushBucketEndMs(point.bucketMs, granularity) === selection.endMs,
+  )
+  if (exactEndIndex >= startIndex) {
+    return {
+      startIndex,
+      endIndex: exactEndIndex,
+      startMs: selection.startMs,
+      endMs: selection.endMs,
+    }
+  }
+  // The trailing bucket disappeared while the leading bucket remains: keep
+  // the buckets that are still inside the old interval rather than dropping
+  // the whole selection.
+  let lastInside = -1
+  for (let index = startIndex; index < series.length; index += 1) {
+    const point = series[index]
+    if (point === undefined) break
+    if (brushBucketEndMs(point.bucketMs, granularity) <= selection.endMs) lastInside = index
+    else break
+  }
+  if (lastInside < startIndex) return null
+  const endPoint = series[lastInside]
+  if (endPoint === undefined) return null
+  return {
+    startIndex,
+    endIndex: lastInside,
+    startMs: selection.startMs,
+    endMs: brushBucketEndMs(endPoint.bucketMs, granularity),
+  }
+}

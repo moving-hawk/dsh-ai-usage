@@ -30,6 +30,215 @@ function SidebarIcon({ size, active }) {
 	});
 }
 
+// src/client/range.ts
+function pad2$3(value) {
+	return String(value).padStart(2, "0");
+}
+/**
+* Format a local date as the `YYYY-MM-DD` value consumed by the date picker.
+* @param date - local date.
+* @returns date picker value.
+*/
+function formatDateInput(date) {
+	return `${date.getFullYear()}-${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())}`;
+}
+/**
+* Default date inputs for the custom range (the last seven days, inclusive).
+* @param now - reference instant.
+* @returns start and end `YYYY-MM-DD` strings.
+*/
+function initialRangeDates(now = /* @__PURE__ */ new Date()) {
+	const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+	return {
+		startDate: formatDateInput(new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6)),
+		endDate: formatDateInput(end)
+	};
+}
+/**
+* Default granularity for a quick range: hourly for the last day, daily otherwise.
+* @param range - selected quick range.
+* @returns granularity to apply when the range is selected.
+*/
+function defaultGranularity(range) {
+	return range === "24h" ? "hour" : "day";
+}
+/**
+* Parse a `YYYY-MM-DD` local date into an epoch millisecond boundary.
+* @param value - date input string.
+* @param endOfDay - pick the last millisecond of the day instead of its start.
+* @returns epoch milliseconds, or `undefined` for a malformed date.
+*/
+function parseLocalDate(value, endOfDay) {
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	if (match === null) return void 0;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	const date = endOfDay ? new Date(year, month - 1, day, 23, 59, 59, 999) : new Date(year, month - 1, day, 0, 0, 0, 0);
+	if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return;
+	return date.getTime();
+}
+/**
+* Validate the custom range inputs. Missing or reversed dates must not issue
+* a query: the controls would otherwise disagree with the displayed data.
+* @param input - selected range and custom date strings.
+* @returns the problem to show, or `null` when the range is usable.
+*/
+function customRangeProblem(input) {
+	if (input.range !== "custom") return null;
+	const startDate = input.startDate.trim();
+	const endDate = input.endDate.trim();
+	if (startDate === "" || endDate === "") return "missing";
+	const startMs = parseLocalDate(startDate, false);
+	const endMs = parseLocalDate(endDate, true);
+	if (startMs === void 0 || endMs === void 0) return "invalid";
+	return startMs > endMs ? "order" : null;
+}
+/**
+* Resolve the active filter into an inclusive query range. Quick ranges end at
+* `now` and cover whole local periods so the series has 24 hourly points or
+* 7/30 daily points. The 24h start is the current UTC hour boundary minus
+* exactly 23 absolute hours: the Host also floors the range to UTC hours before
+* grouping by the client's UTC offset, so this yields 24 hourly buckets even
+* for fractional-hour offsets (Asia/Kolkata) and DST transitions
+* (America/New_York). Custom dates cover their local days and are rejected when
+* missing, malformed, or reversed.
+* @param input - selected range and custom date inputs.
+* @param now - reference instant in epoch milliseconds.
+* @returns inclusive bounds, or the validation problem that blocks the query.
+*/
+function resolveQueryRange(input, now = Date.now()) {
+	if (input.range === "all") return {
+		ok: true,
+		startMs: 0,
+		endMs: now
+	};
+	if (input.range === "custom") {
+		const problem = customRangeProblem(input);
+		if (problem !== null) return {
+			ok: false,
+			problem
+		};
+		return {
+			ok: true,
+			startMs: parseLocalDate(input.startDate.trim(), false),
+			endMs: parseLocalDate(input.endDate.trim(), true)
+		};
+	}
+	if (input.range === "24h") {
+		const hourMs = 36e5;
+		return {
+			ok: true,
+			startMs: Math.floor(now / hourMs) * hourMs - 23 * hourMs,
+			endMs: now
+		};
+	}
+	const days = input.range === "7d" ? 7 : 30;
+	const start = new Date(now);
+	start.setHours(0, 0, 0, 0);
+	start.setDate(start.getDate() - (days - 1));
+	return {
+		ok: true,
+		startMs: start.getTime(),
+		endMs: now
+	};
+}
+
+// src/client/chart-brush.ts
+const HOUR_MS = 36e5;
+const DAY_MS = 24 * HOUR_MS;
+/**
+* Inclusive end of one chart bucket. Hourly buckets last exactly one hour;
+* daily buckets end at the last millisecond of the local calendar day so DST
+* transitions and half-hour offsets resolve through the same local-date math
+* as the custom range picker.
+* @param bucketMs - start of the bucket in epoch milliseconds.
+* @param granularity - chart bucket granularity.
+* @returns inclusive end timestamp in epoch milliseconds.
+*/
+function brushBucketEndMs(bucketMs, granularity) {
+	if (granularity === "hour") return bucketMs + HOUR_MS - 1;
+	return parseLocalDate(formatDateInput(new Date(bucketMs)), true) ?? bucketMs + DAY_MS - 1;
+}
+/**
+* Map a plot x coordinate (in SVG viewBox units) to the bucket slot under it,
+* clamped to the first/last slot when the pointer leaves the plot.
+* @param x - pointer x in viewBox units.
+* @param plotLeft - left edge of the first slot.
+* @param slotWidth - width of one bucket slot.
+* @param count - number of buckets.
+* @returns bucket index in `[0, count - 1]`.
+*/
+function brushSlotIndexAt(x, plotLeft, slotWidth, count) {
+	if (count <= 0) return 0;
+	if (!(slotWidth > 0)) return 0;
+	const index = Math.floor((x - plotLeft) / slotWidth);
+	return Math.max(0, Math.min(count - 1, index));
+}
+/**
+* Build an ordered selection between the pressed and current bucket indexes.
+* @param series - chart series providing each bucket's start timestamp.
+* @param anchorIndex - bucket where the drag started.
+* @param targetIndex - bucket currently under the pointer.
+* @param granularity - chart bucket granularity.
+* @returns normalized selection, or `null` for an empty series.
+*/
+function buildBrushSelection(series, anchorIndex, targetIndex, granularity) {
+	if (series.length === 0) return null;
+	const lastIndex = series.length - 1;
+	const clamp = (index) => Math.max(0, Math.min(lastIndex, index));
+	const startIndex = clamp(Math.min(anchorIndex, targetIndex));
+	const endIndex = clamp(Math.max(anchorIndex, targetIndex));
+	const startPoint = series[startIndex];
+	const endPoint = series[endIndex];
+	if (startPoint === void 0 || endPoint === void 0) return null;
+	return {
+		startIndex,
+		endIndex,
+		startMs: startPoint.bucketMs,
+		endMs: brushBucketEndMs(endPoint.bucketMs, granularity)
+	};
+}
+/**
+* Re-anchor a locked selection after the outer series changes (notably the
+* `all` preset, whose bucket range can shrink after a provider/model/workdir
+* filter). The selection keeps its original timestamps and merely refreshes
+* its bucket indexes; when the start bucket no longer exists, the selection
+* can no longer be represented and is cleared safely.
+* @param series - new outer series.
+* @param selection - previously locked selection.
+* @param granularity - chart bucket granularity.
+* @returns the realigned selection (possibly with a clamped end bucket), or `null` when the start bucket is gone.
+*/
+function realignBrushSelection(series, selection, granularity) {
+	if (series.length === 0) return null;
+	const startIndex = series.findIndex((point) => point.bucketMs === selection.startMs);
+	if (startIndex < 0) return null;
+	const exactEndIndex = series.findIndex((point) => brushBucketEndMs(point.bucketMs, granularity) === selection.endMs);
+	if (exactEndIndex >= startIndex) return {
+		startIndex,
+		endIndex: exactEndIndex,
+		startMs: selection.startMs,
+		endMs: selection.endMs
+	};
+	let lastInside = -1;
+	for (let index = startIndex; index < series.length; index += 1) {
+		const point = series[index];
+		if (point === void 0) break;
+		if (brushBucketEndMs(point.bucketMs, granularity) <= selection.endMs) lastInside = index;
+		else break;
+	}
+	if (lastInside < startIndex) return null;
+	const endPoint = series[lastInside];
+	if (endPoint === void 0) return null;
+	return {
+		startIndex,
+		endIndex: lastInside,
+		startMs: selection.startMs,
+		endMs: brushBucketEndMs(endPoint.bucketMs, granularity)
+	};
+}
+
 // src/client/format.ts
 /**
 * Pure display formatters shared by the AI usage dashboard. Kept free of React
@@ -131,7 +340,7 @@ function formatUnitPricing(pricing) {
 	if (pricing.cacheWrite !== void 0 && pricing.cacheWrite !== pricing.input) parts.push(formatUnitPrice(pricing.cacheWrite));
 	return parts.join(" / ");
 }
-function pad2$3(value) {
+function pad2$2(value) {
 	return String(value).padStart(2, "0");
 }
 /**
@@ -144,7 +353,7 @@ function formatDateTimeLocal(ms) {
 	if (!Number.isFinite(ms)) return "—";
 	const date = new Date(ms);
 	if (Number.isNaN(date.getTime())) return "—";
-	return `${date.getFullYear()}-${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())} ${pad2$3(date.getHours())}:${pad2$3(date.getMinutes())}`;
+	return `${date.getFullYear()}-${pad2$2(date.getMonth() + 1)}-${pad2$2(date.getDate())} ${pad2$2(date.getHours())}:${pad2$2(date.getMinutes())}`;
 }
 /**
 * Format an epoch millisecond value in the browser's local timezone as
@@ -156,7 +365,7 @@ function formatShortDateTimeLocal(ms) {
 	if (!Number.isFinite(ms)) return "—";
 	const date = new Date(ms);
 	if (Number.isNaN(date.getTime())) return "—";
-	return `${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())} ${pad2$3(date.getHours())}:${pad2$3(date.getMinutes())}`;
+	return `${pad2$2(date.getMonth() + 1)}-${pad2$2(date.getDate())} ${pad2$2(date.getHours())}:${pad2$2(date.getMinutes())}`;
 }
 
 // src/client/cost-coverage.ts
@@ -466,120 +675,6 @@ function saveUiPrefs(patch, store = void 0) {
 	try {
 		target.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
 	} catch {}
-}
-
-// src/client/range.ts
-function pad2$2(value) {
-	return String(value).padStart(2, "0");
-}
-/**
-* Format a local date as the `YYYY-MM-DD` value consumed by the date picker.
-* @param date - local date.
-* @returns date picker value.
-*/
-function formatDateInput(date) {
-	return `${date.getFullYear()}-${pad2$2(date.getMonth() + 1)}-${pad2$2(date.getDate())}`;
-}
-/**
-* Default date inputs for the custom range (the last seven days, inclusive).
-* @param now - reference instant.
-* @returns start and end `YYYY-MM-DD` strings.
-*/
-function initialRangeDates(now = /* @__PURE__ */ new Date()) {
-	const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-	return {
-		startDate: formatDateInput(new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6)),
-		endDate: formatDateInput(end)
-	};
-}
-/**
-* Default granularity for a quick range: hourly for the last day, daily otherwise.
-* @param range - selected quick range.
-* @returns granularity to apply when the range is selected.
-*/
-function defaultGranularity(range) {
-	return range === "24h" ? "hour" : "day";
-}
-/**
-* Parse a `YYYY-MM-DD` local date into an epoch millisecond boundary.
-* @param value - date input string.
-* @param endOfDay - pick the last millisecond of the day instead of its start.
-* @returns epoch milliseconds, or `undefined` for a malformed date.
-*/
-function parseLocalDate(value, endOfDay) {
-	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-	if (match === null) return void 0;
-	const year = Number(match[1]);
-	const month = Number(match[2]);
-	const day = Number(match[3]);
-	const date = endOfDay ? new Date(year, month - 1, day, 23, 59, 59, 999) : new Date(year, month - 1, day, 0, 0, 0, 0);
-	if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return;
-	return date.getTime();
-}
-/**
-* Validate the custom range inputs. Missing or reversed dates must not issue
-* a query: the controls would otherwise disagree with the displayed data.
-* @param input - selected range and custom date strings.
-* @returns the problem to show, or `null` when the range is usable.
-*/
-function customRangeProblem(input) {
-	if (input.range !== "custom") return null;
-	const startDate = input.startDate.trim();
-	const endDate = input.endDate.trim();
-	if (startDate === "" || endDate === "") return "missing";
-	const startMs = parseLocalDate(startDate, false);
-	const endMs = parseLocalDate(endDate, true);
-	if (startMs === void 0 || endMs === void 0) return "invalid";
-	return startMs > endMs ? "order" : null;
-}
-/**
-* Resolve the active filter into an inclusive query range. Quick ranges end at
-* `now` and cover whole local periods so the series has 24 hourly points or
-* 7/30 daily points. The 24h start is the current UTC hour boundary minus
-* exactly 23 absolute hours: the Host also floors the range to UTC hours before
-* grouping by the client's UTC offset, so this yields 24 hourly buckets even
-* for fractional-hour offsets (Asia/Kolkata) and DST transitions
-* (America/New_York). Custom dates cover their local days and are rejected when
-* missing, malformed, or reversed.
-* @param input - selected range and custom date inputs.
-* @param now - reference instant in epoch milliseconds.
-* @returns inclusive bounds, or the validation problem that blocks the query.
-*/
-function resolveQueryRange(input, now = Date.now()) {
-	if (input.range === "all") return {
-		ok: true,
-		startMs: 0,
-		endMs: now
-	};
-	if (input.range === "custom") {
-		const problem = customRangeProblem(input);
-		if (problem !== null) return {
-			ok: false,
-			problem
-		};
-		return {
-			ok: true,
-			startMs: parseLocalDate(input.startDate.trim(), false),
-			endMs: parseLocalDate(input.endDate.trim(), true)
-		};
-	}
-	if (input.range === "24h") {
-		const hourMs = 36e5;
-		return {
-			ok: true,
-			startMs: Math.floor(now / hourMs) * hourMs - 23 * hourMs,
-			endMs: now
-		};
-	}
-	const days = input.range === "7d" ? 7 : 30;
-	const start = new Date(now);
-	start.setHours(0, 0, 0, 0);
-	start.setDate(start.getDate() - (days - 1));
-	return {
-		ok: true,
-		startMs: start.getTime(),
-		endMs: now
-	};
 }
 
 // src/shared/workdir.ts
@@ -2645,62 +2740,6 @@ function SummaryPills({ summary, costCoverage, t }) {
 	});
 }
 
-// src/client/chart-brush.ts
-const HOUR_MS = 36e5;
-const DAY_MS = 24 * HOUR_MS;
-/**
-* Inclusive end of one chart bucket. Hourly buckets last exactly one hour;
-* daily buckets end at the last millisecond of the local calendar day so DST
-* transitions and half-hour offsets resolve through the same local-date math
-* as the custom range picker.
-* @param bucketMs - start of the bucket in epoch milliseconds.
-* @param granularity - chart bucket granularity.
-* @returns inclusive end timestamp in epoch milliseconds.
-*/
-function brushBucketEndMs(bucketMs, granularity) {
-	if (granularity === "hour") return bucketMs + HOUR_MS - 1;
-	return parseLocalDate(formatDateInput(new Date(bucketMs)), true) ?? bucketMs + DAY_MS - 1;
-}
-/**
-* Map a plot x coordinate (in SVG viewBox units) to the bucket slot under it,
-* clamped to the first/last slot when the pointer leaves the plot.
-* @param x - pointer x in viewBox units.
-* @param plotLeft - left edge of the first slot.
-* @param slotWidth - width of one bucket slot.
-* @param count - number of buckets.
-* @returns bucket index in `[0, count - 1]`.
-*/
-function brushSlotIndexAt(x, plotLeft, slotWidth, count) {
-	if (count <= 0) return 0;
-	if (!(slotWidth > 0)) return 0;
-	const index = Math.floor((x - plotLeft) / slotWidth);
-	return Math.max(0, Math.min(count - 1, index));
-}
-/**
-* Build an ordered selection between the pressed and current bucket indexes.
-* @param series - chart series providing each bucket's start timestamp.
-* @param anchorIndex - bucket where the drag started.
-* @param targetIndex - bucket currently under the pointer.
-* @param granularity - chart bucket granularity.
-* @returns normalized selection, or `null` for an empty series.
-*/
-function buildBrushSelection(series, anchorIndex, targetIndex, granularity) {
-	if (series.length === 0) return null;
-	const lastIndex = series.length - 1;
-	const clamp = (index) => Math.max(0, Math.min(lastIndex, index));
-	const startIndex = clamp(Math.min(anchorIndex, targetIndex));
-	const endIndex = clamp(Math.max(anchorIndex, targetIndex));
-	const startPoint = series[startIndex];
-	const endPoint = series[endIndex];
-	if (startPoint === void 0 || endPoint === void 0) return null;
-	return {
-		startIndex,
-		endIndex,
-		startMs: startPoint.bucketMs,
-		endMs: brushBucketEndMs(endPoint.bucketMs, granularity)
-	};
-}
-
 // src/client/chart-sources.ts
 /** Number of sources given their own color/legend entry. */
 const TOP_SOURCE_LIMIT = 4;
@@ -3459,6 +3498,9 @@ const BAR_WIDTH_RATIO = .72;
 const BAR_MAX_WIDTH = 36;
 const BAR_MIN_HEIGHT = 1;
 const TOOLTIP_ID = "dsh-ai-usage-bar-tooltip";
+const BRUSH_HANDLE_HIT_WIDTH = 12;
+const BRUSH_LABEL_CHAR_WIDTH = 6;
+const BRUSH_LABEL_GAP = 8;
 function pad2(value) {
 	return String(value).padStart(2, "0");
 }
@@ -3470,6 +3512,27 @@ function formatAxisTime(ms, granularity, spanMs) {
 }
 function formatPointLabel(ms, granularity) {
 	return granularity === "day" ? formatDateTimeLocal(ms).slice(0, 10) : formatDateTimeLocal(ms);
+}
+function dayKeyOf(ms) {
+	const date = new Date(ms);
+	return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+function formatBrushDayLabel(ms) {
+	const date = new Date(ms);
+	return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+function formatBrushHourLabel(ms, withDate) {
+	const time = `${pad2(new Date(ms).getHours())}:00`;
+	return withDate ? `${formatBrushDayLabel(ms)} ${time}` : time;
+}
+function sameBrushSelection(left, right) {
+	return left.startIndex === right.startIndex && left.endIndex === right.endIndex && left.startMs === right.startMs && left.endMs === right.endMs;
+}
+function brushEdgeTargetIndex(viewBoxX, plotLeft, slotWidth, count, edge) {
+	if (count <= 0 || !(slotWidth > 0)) return 0;
+	const raw = (viewBoxX - plotLeft) / slotWidth;
+	const index = edge === "start" ? Math.floor(raw) : Math.ceil(raw) - 1;
+	return Math.max(0, Math.min(count - 1, index));
 }
 function isZeroUsage(point) {
 	return point.totalTokens === 0 && point.costUsd === 0;
@@ -3532,6 +3595,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
 	const [focusIndex, setFocusIndex] = (0, react.useState)(null);
 	const [previewBrush, setPreviewBrush] = (0, react.useState)(null);
+	const [activeBrushHandle, setActiveBrushHandle] = (0, react.useState)(null);
 	const [legendHoverKey, setLegendHoverKey] = (0, react.useState)(null);
 	const [legendFocusKey, setLegendFocusKey] = (0, react.useState)(null);
 	const [rovingIndex, setRovingIndex] = (0, react.useState)(0);
@@ -3565,6 +3629,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		setHoverIndex(null);
 		setFocusIndex(null);
 		setPreviewBrush(null);
+		setActiveBrushHandle(null);
 		setLegendHoverKey(null);
 		setLegendFocusKey(null);
 		setRovingIndex(0);
@@ -3645,7 +3710,50 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	};
 	const brushLeft = brushSpan === null ? 0 : PADDING.left + brushSpan.start * slotWidth;
 	const brushRight = brushSpan === null ? 0 : PADDING.left + (brushSpan.end + 1) * slotWidth;
+	const brushLabels = (() => {
+		if (brushSpan === null) return null;
+		const startPoint = series[brushSpan.start];
+		const endPoint = series[brushSpan.end];
+		if (startPoint === void 0 || endPoint === void 0) return null;
+		if (brushSpan.start === brushSpan.end) return [{
+			key: "single",
+			text: granularity === "day" ? formatBrushDayLabel(startPoint.bucketMs) : formatBrushHourLabel(startPoint.bucketMs, false),
+			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle"
+		}];
+		const sameDay = dayKeyOf(startPoint.bucketMs) === dayKeyOf(endPoint.bucketMs);
+		const withDate = granularity === "hour" && !sameDay;
+		const leftText = granularity === "day" ? formatBrushDayLabel(startPoint.bucketMs) : formatBrushHourLabel(startPoint.bucketMs, withDate);
+		const rightText = granularity === "day" ? formatBrushDayLabel(endPoint.bucketMs) : formatBrushHourLabel(endPoint.bucketMs, withDate);
+		if (Math.max(0, (brushRight - brushLeft) * scale - 12) >= (leftText.length + rightText.length) * BRUSH_LABEL_CHAR_WIDTH + BRUSH_LABEL_GAP) return [{
+			key: "start",
+			text: leftText,
+			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelStart"
+		}, {
+			key: "end",
+			text: rightText,
+			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelEnd"
+		}];
+		return [{
+			key: "single",
+			text: leftText,
+			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle"
+		}];
+	})();
+	const brushLabelContainerStyle = brushSpan === null ? void 0 : {
+		left: `${brushLeft * scale}px`,
+		top: `${PADDING.top * scale}px`,
+		width: `${Math.max(0, (brushRight - brushLeft) * scale)}px`,
+		height: `${plotHeight * scale}px`
+	};
 	const emptyMessage = metric === "tokens" ? t("chart.empty") : costCoverage === "none" ? t("chart.noPricing") : t("chart.empty");
+	const pointerToViewBoxX = (event) => {
+		const owner = event.currentTarget?.ownerSVGElement ?? null;
+		const rect = typeof owner?.getBoundingClientRect === "function" ? owner.getBoundingClientRect() : null;
+		const renderedWidth = rect !== null && rect.width > 0 ? rect.width : width;
+		const viewBoxPerCssPixel = renderedWidth > 0 ? width / renderedWidth : 1;
+		const svgLeft = rect?.left ?? 0;
+		return (clientX) => (clientX - svgLeft) * viewBoxPerCssPixel;
+	};
 	const activate = (index) => {
 		setHoverIndex((previous) => previous === index ? previous : index);
 	};
@@ -3688,16 +3796,12 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		if (event.button !== 0) return;
 		if (onBrushChange === void 0 || typeof window === "undefined" || series.length === 0) return;
 		brushDragCleanupRef.current?.();
-		const owner = event.currentTarget?.ownerSVGElement ?? null;
-		const rect = typeof owner?.getBoundingClientRect === "function" ? owner.getBoundingClientRect() : null;
-		const renderedWidth = rect !== null && rect.width > 0 ? rect.width : width;
-		const viewBoxPerCssPixel = renderedWidth > 0 ? width / renderedWidth : 1;
-		const svgLeft = rect?.left ?? 0;
+		const toViewBoxX = pointerToViewBoxX(event);
 		const startClientX = typeof event.clientX === "number" ? event.clientX : 0;
 		const anchorIndex = index;
 		let moved = false;
 		const computeSelection = (clientX) => {
-			const viewBoxX = (clientX - svgLeft) * viewBoxPerCssPixel;
+			const viewBoxX = toViewBoxX(clientX);
 			const targetIndex = brushSlotIndexAt(viewBoxX, PADDING.left, slotWidth, series.length);
 			return buildBrushSelection(series, anchorIndex, targetIndex, granularity);
 		};
@@ -3712,7 +3816,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			}
 			const selection = computeSelection(clientX);
 			if (selection === null) return;
-			setPreviewBrush((previous) => previous !== null && previous.startIndex === selection.startIndex && previous.endIndex === selection.endIndex && previous.startMs === selection.startMs && previous.endMs === selection.endMs ? previous : selection);
+			setPreviewBrush((previous) => previous !== null && sameBrushSelection(previous, selection) ? previous : selection);
 		};
 		const detach = () => {
 			window.removeEventListener("pointermove", handleMove);
@@ -3730,6 +3834,64 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 				return;
 			}
 			if (!moved && brushSelection !== null) onBrushChange(null);
+		};
+		const handleUp = (upEvent) => {
+			finish(upEvent, false);
+		};
+		const handleCancel = () => {
+			finish(null, true);
+		};
+		window.addEventListener("pointermove", handleMove);
+		window.addEventListener("pointerup", handleUp);
+		window.addEventListener("pointercancel", handleCancel);
+		brushDragCleanupRef.current = detach;
+	};
+	const handleBrushHandlePointerDown = (event, edge) => {
+		event.stopPropagation();
+		if (event.button !== 0) return;
+		if (onBrushChange === void 0 || typeof window === "undefined" || series.length === 0) return;
+		if (brushSelection === null) return;
+		if (typeof event.preventDefault === "function") event.preventDefault();
+		brushDragCleanupRef.current?.();
+		const lockedSelection = brushSelection;
+		const anchorIndex = edge === "start" ? lockedSelection.endIndex : lockedSelection.startIndex;
+		const toViewBoxX = pointerToViewBoxX(event);
+		const startClientX = typeof event.clientX === "number" ? event.clientX : 0;
+		let moved = false;
+		setPreviewBrush(null);
+		setHoverIndex(null);
+		setFocusIndex(null);
+		setActiveBrushHandle(edge);
+		const computeSelection = (clientX) => {
+			const targetIndex = brushEdgeTargetIndex(toViewBoxX(clientX), PADDING.left, slotWidth, series.length, edge);
+			return buildBrushSelection(series, anchorIndex, targetIndex, granularity);
+		};
+		const handleMove = (moveEvent) => {
+			moved = true;
+			setActiveBrushHandle(edge);
+			if (typeof moveEvent.preventDefault === "function") moveEvent.preventDefault();
+			const clientX = typeof moveEvent.clientX === "number" ? moveEvent.clientX : startClientX;
+			const selection = computeSelection(clientX);
+			if (selection === null) return;
+			setPreviewBrush((previous) => previous !== null && sameBrushSelection(previous, selection) ? previous : selection);
+		};
+		const detach = () => {
+			window.removeEventListener("pointermove", handleMove);
+			window.removeEventListener("pointerup", handleUp);
+			window.removeEventListener("pointercancel", handleCancel);
+			if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null;
+		};
+		const finish = (upEvent, cancelled) => {
+			detach();
+			setPreviewBrush(null);
+			setActiveBrushHandle(null);
+			if (cancelled || upEvent === null) return;
+			const upClientX = typeof upEvent.clientX === "number" ? upEvent.clientX : startClientX;
+			if (!moved && upClientX === startClientX) return;
+			const selection = computeSelection(upClientX);
+			if (selection === null) return;
+			if (sameBrushSelection(selection, lockedSelection)) return;
+			onBrushChange(selection);
 		};
 		const handleUp = (upEvent) => {
 			finish(upEvent, false);
@@ -3846,227 +4008,286 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 				children: !hasData ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 					className: "dsh-ai-usage-barChartEmpty",
 					children: emptyMessage
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
-					className: "dsh-ai-usage-barChartSvg",
-					role: "group",
-					"aria-label": t("chart.ariaLabel"),
-					width,
-					height: CHART_HEIGHT,
-					viewBox: `0 0 ${width} ${CHART_HEIGHT}`,
-					onPointerLeave: () => {
-						setHoverIndex(null);
-					},
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("g", {
-						"aria-hidden": "true",
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+						className: "dsh-ai-usage-barChartSvg",
+						role: "group",
+						"aria-label": t("chart.ariaLabel"),
+						width,
+						height: CHART_HEIGHT,
+						viewBox: `0 0 ${width} ${CHART_HEIGHT}`,
+						onPointerLeave: () => {
+							setHoverIndex(null);
+						},
 						children: [
-							ticks.map((tick) => {
-								const y = PADDING.top + (1 - (yMax > 0 ? tick / yMax : 0)) * plotHeight;
-								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("g", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
-									className: "dsh-ai-usage-gridLine",
-									x1: PADDING.left,
-									x2: PADDING.left + plotWidth,
-									y1: y,
-									y2: y
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("text", {
-									className: "dsh-ai-usage-axisText",
-									x: PADDING.left - 8,
-									y,
-									textAnchor: "end",
-									dominantBaseline: "middle",
-									children: formatChartAxisValue(tick, metric, yStep)
-								})] }, tick);
-							}),
-							xTicks.map((index) => {
-								const point = series[index];
-								if (point === void 0) return null;
-								const x = PADDING.left + (index + .5) * slotWidth;
-								const anchor = index === 0 ? "start" : index === series.length - 1 ? "end" : "middle";
-								return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("text", {
-									className: "dsh-ai-usage-axisText",
-									x,
-									y: 252,
-									textAnchor: anchor,
-									children: formatAxisTime(point.bucketMs, granularity, spanMs)
-								}, point.bucketMs);
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
-								className: "dsh-ai-usage-barBaseline",
-								x1: PADDING.left,
-								x2: PADDING.left + plotWidth,
-								y1: baseY,
-								y2: baseY
-							}),
-							brushSpan === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-								className: "dsh-ai-usage-brushOverlay",
-								x: brushLeft,
-								y: PADDING.top,
-								width: Math.max(0, brushRight - brushLeft),
-								height: plotHeight
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("g", {
+								"aria-hidden": "true",
+								children: [
+									ticks.map((tick) => {
+										const y = PADDING.top + (1 - (yMax > 0 ? tick / yMax : 0)) * plotHeight;
+										return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("g", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
+											className: "dsh-ai-usage-gridLine",
+											x1: PADDING.left,
+											x2: PADDING.left + plotWidth,
+											y1: y,
+											y2: y
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("text", {
+											className: "dsh-ai-usage-axisText",
+											x: PADDING.left - 8,
+											y,
+											textAnchor: "end",
+											dominantBaseline: "middle",
+											children: formatChartAxisValue(tick, metric, yStep)
+										})] }, tick);
+									}),
+									xTicks.map((index) => {
+										const point = series[index];
+										if (point === void 0) return null;
+										const x = PADDING.left + (index + .5) * slotWidth;
+										const anchor = index === 0 ? "start" : index === series.length - 1 ? "end" : "middle";
+										return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("text", {
+											className: "dsh-ai-usage-axisText",
+											x,
+											y: 252,
+											textAnchor: anchor,
+											children: formatAxisTime(point.bucketMs, granularity, spanMs)
+										}, point.bucketMs);
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
+										className: "dsh-ai-usage-barBaseline",
+										x1: PADDING.left,
+										x2: PADDING.left + plotWidth,
+										y1: baseY,
+										y2: baseY
+									}),
+									brushSpan === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+										className: "dsh-ai-usage-brushOverlay",
+										x: brushLeft,
+										y: PADDING.top,
+										width: Math.max(0, brushRight - brushLeft),
+										height: plotHeight
+									}),
+									series.map((point, index) => {
+										const value = values[index] ?? 0;
+										const height = barHeight(value);
+										if (height <= 0) return null;
+										const active = activeIndex === index;
+										const dimmed = brushSpan !== null && (index < brushSpan.start || index > brushSpan.end);
+										const bucket = sourcePlan.buckets[index];
+										const groups = bucket?.hasSources === true ? bucket.groups.filter((group) => group.value > 0) : [];
+										const groupTotal = groups.reduce((sum, group) => sum + group.value, 0);
+										if (groups.length === 0 || groupTotal <= 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+											className: `dsh-ai-usage-bar${active ? " dsh-ai-usage-barActive" : ""}${dimmed ? " dsh-ai-usage-barSlotDimmed" : ""}`,
+											x: barX(index),
+											y: baseY - height,
+											width: barWidth,
+											height
+										}, point.bucketMs);
+										let cursor = 0;
+										return groups.map((group) => {
+											const start = cursor / groupTotal;
+											cursor += group.value;
+											const end = cursor / groupTotal;
+											const bottomY = baseY - start * height;
+											const topY = baseY - end * height;
+											const legendClass = activeLegendKey === null ? "" : group.key === activeLegendKey ? " dsh-ai-usage-barSegmentHighlight" : " dsh-ai-usage-barSegmentDim";
+											return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+												className: `dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? " dsh-ai-usage-barActive" : ""}${legendClass}${dimmed ? " dsh-ai-usage-barSlotDimmed" : ""}`,
+												x: barX(index),
+												y: topY,
+												width: barWidth,
+												height: Math.max(0, bottomY - topY),
+												"data-source-kind": group.kind
+											}, `${point.bucketMs}-${group.key}`);
+										});
+									})
+								]
 							}),
 							series.map((point, index) => {
-								const value = values[index] ?? 0;
-								const height = barHeight(value);
-								if (height <= 0) return null;
 								const active = activeIndex === index;
-								const dimmed = brushSpan !== null && (index < brushSpan.start || index > brushSpan.end);
-								const bucket = sourcePlan.buckets[index];
-								const groups = bucket?.hasSources === true ? bucket.groups.filter((group) => group.value > 0) : [];
-								const groupTotal = groups.reduce((sum, group) => sum + group.value, 0);
-								if (groups.length === 0 || groupTotal <= 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-									className: `dsh-ai-usage-bar${active ? " dsh-ai-usage-barActive" : ""}${dimmed ? " dsh-ai-usage-barSlotDimmed" : ""}`,
-									x: barX(index),
-									y: baseY - height,
-									width: barWidth,
-									height
-								}, point.bucketMs);
-								let cursor = 0;
-								return groups.map((group) => {
-									const start = cursor / groupTotal;
-									cursor += group.value;
-									const end = cursor / groupTotal;
-									const bottomY = baseY - start * height;
-									const topY = baseY - end * height;
-									const legendClass = activeLegendKey === null ? "" : group.key === activeLegendKey ? " dsh-ai-usage-barSegmentHighlight" : " dsh-ai-usage-barSegmentDim";
-									return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-										className: `dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? " dsh-ai-usage-barActive" : ""}${legendClass}${dimmed ? " dsh-ai-usage-barSlotDimmed" : ""}`,
-										x: barX(index),
-										y: topY,
-										width: barWidth,
-										height: Math.max(0, bottomY - topY),
-										"data-source-kind": group.kind
-									}, `${point.bucketMs}-${group.key}`);
-								});
+								return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+									ref: (node) => {
+										slotRefs.current[index] = node;
+									},
+									className: "dsh-ai-usage-barSlot",
+									x: slotX(index),
+									y: PADDING.top,
+									width: slotWidth,
+									height: plotHeight,
+									fill: "transparent",
+									tabIndex: index === effectiveRovingIndex ? 0 : -1,
+									role: "img",
+									"aria-label": t("chart.slotAria", { time: formatPointLabel(point.bucketMs, granularity) }),
+									"aria-describedby": active && showTooltip ? TOOLTIP_ID : void 0,
+									onKeyDown: (event) => {
+										handleSlotKeyDown(event, index);
+									},
+									onPointerEnter: () => {
+										activate(index);
+									},
+									onPointerMove: () => {
+										activate(index);
+									},
+									onPointerDown: (event) => {
+										handleSlotPointerDown(event, index);
+									},
+									onPointerLeave: () => {
+										setHoverIndex((previous) => previous === index ? null : previous);
+									},
+									onPointerCancel: () => {
+										setHoverIndex((previous) => previous === index ? null : previous);
+									},
+									onDoubleClick: dayDrillDown === void 0 ? void 0 : () => {
+										dayDrillDown(point.bucketMs);
+									},
+									style: dayDrillDown === void 0 ? void 0 : { cursor: "pointer" },
+									onFocus: () => {
+										setHoverIndex(null);
+										setFocusIndex((previous) => previous === index ? previous : index);
+										setRovingIndex(index);
+									},
+									onBlur: () => {
+										setFocusIndex((previous) => previous === index ? null : previous);
+									}
+								}, `slot-${point.bucketMs}`);
 							}),
-							brushSpan === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
-								className: "dsh-ai-usage-brushLine",
-								x1: brushLeft,
-								x2: brushLeft,
-								y1: PADDING.top,
-								y2: baseY
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
-								className: "dsh-ai-usage-brushLine",
-								x1: brushRight,
-								x2: brushRight,
-								y1: PADDING.top,
-								y2: baseY
-							})] })
+							brushSpan === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
+									className: `dsh-ai-usage-brushLine${activeBrushHandle === "start" ? " dsh-ai-usage-brushLineActive" : ""}`,
+									x1: brushLeft,
+									x2: brushLeft,
+									y1: PADDING.top,
+									y2: baseY
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("line", {
+									className: `dsh-ai-usage-brushLine${activeBrushHandle === "end" ? " dsh-ai-usage-brushLineActive" : ""}`,
+									x1: brushRight,
+									x2: brushRight,
+									y1: PADDING.top,
+									y2: baseY
+								}),
+								brushSelection === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("g", {
+									className: "dsh-ai-usage-brushHandles",
+									children: [{
+										edge: "start",
+										x: brushLeft
+									}, {
+										edge: "end",
+										x: brushRight
+									}].map(({ edge, x }) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+										className: `dsh-ai-usage-brushHandle${activeBrushHandle === edge ? " dsh-ai-usage-brushHandleActive" : ""}`,
+										x: x - BRUSH_HANDLE_HIT_WIDTH / 2,
+										y: PADDING.top,
+										width: BRUSH_HANDLE_HIT_WIDTH,
+										height: plotHeight,
+										fill: "transparent",
+										onPointerDown: (event) => {
+											handleBrushHandlePointerDown(event, edge);
+										},
+										onPointerEnter: () => {
+											setActiveBrushHandle(edge);
+										},
+										onPointerLeave: () => {
+											setActiveBrushHandle((current) => current === edge ? null : current);
+										},
+										onPointerCancel: () => {
+											setActiveBrushHandle((current) => current === edge ? null : current);
+										}
+									}, edge))
+								})
+							] })
 						]
-					}), series.map((point, index) => {
-						const active = activeIndex === index;
-						return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-							ref: (node) => {
-								slotRefs.current[index] = node;
-							},
-							className: "dsh-ai-usage-barSlot",
-							x: slotX(index),
-							y: PADDING.top,
-							width: slotWidth,
-							height: plotHeight,
-							fill: "transparent",
-							tabIndex: index === effectiveRovingIndex ? 0 : -1,
-							role: "img",
-							"aria-label": t("chart.slotAria", { time: formatPointLabel(point.bucketMs, granularity) }),
-							"aria-describedby": active && showTooltip ? TOOLTIP_ID : void 0,
-							onKeyDown: (event) => {
-								handleSlotKeyDown(event, index);
-							},
-							onPointerEnter: () => {
-								activate(index);
-							},
-							onPointerMove: () => {
-								activate(index);
-							},
-							onPointerDown: (event) => {
-								handleSlotPointerDown(event, index);
-							},
-							onPointerLeave: () => {
-								setHoverIndex((previous) => previous === index ? null : previous);
-							},
-							onPointerCancel: () => {
-								setHoverIndex((previous) => previous === index ? null : previous);
-							},
-							onDoubleClick: dayDrillDown === void 0 ? void 0 : () => {
-								dayDrillDown(point.bucketMs);
-							},
-							style: dayDrillDown === void 0 ? void 0 : { cursor: "pointer" },
-							onFocus: () => {
-								setHoverIndex(null);
-								setFocusIndex((previous) => previous === index ? previous : index);
-								setRovingIndex(index);
-							},
-							onBlur: () => {
-								setFocusIndex((previous) => previous === index ? null : previous);
+					}),
+					brushLabels === null || brushLabelContainerStyle === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "dsh-ai-usage-brushLabels",
+						style: brushLabelContainerStyle,
+						"aria-hidden": "true",
+						children: brushLabels.map((label) => {
+							const selectionLeftPx = brushLeft * scale;
+							const selectionRightPx = brushRight * scale;
+							let style;
+							if (label.key === "single") {
+								const half = label.text.length * BRUSH_LABEL_CHAR_WIDTH / 2;
+								const maxCenter = Math.max(half + 2, actualWidth - half - 2);
+								const targetCenterPx = (selectionLeftPx + selectionRightPx) / 2;
+								style = { left: `${Math.min(maxCenter, Math.max(half + 2, targetCenterPx)) - selectionLeftPx}px` };
 							}
-						}, `slot-${point.bucketMs}`);
-					})]
-				}), showTooltip ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					id: TOOLTIP_ID,
-					className: "dsh-ai-usage-tooltip",
-					style: {
-						left: `${sideTooltip.left}px`,
-						top: `${tooltipTop}px`,
-						width: `${sideTooltip.width}px`,
-						maxWidth: `${sideTooltip.width}px`,
-						maxHeight: `${Math.max(0, frameHeight - 36 - tooltipTop)}px`,
-						minWidth: 0,
-						boxSizing: "border-box"
-					},
-					role: "tooltip",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "dsh-ai-usage-tooltipHeader",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipHeaderMeta",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipHeaderMain",
-								children: formatPointLabel(activePoint.bucketMs, granularity)
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipHeaderSub",
-								children: t("table.short.total")
-							})]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipHeaderValues",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipHeaderMain",
-								children: tooltipPrimary
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipHeaderSub",
-								children: tooltipSecondary
-							})]
-						})]
-					}), activeBucket?.hasSources === true ? activeBucket.groups.length > 0 && tooltipSourceBudget.visibleCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-						className: "dsh-ai-usage-sourceList",
-						children: activeBucket.groups.slice(0, tooltipSourceBudget.visibleCount).map(renderGroupRow)
-					}) : null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.input") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatTokens(activePoint.inputTokens)
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.output") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatTokens(activePoint.outputTokens)
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.cacheRead") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatTokens(activePoint.cacheReadTokens)
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.cacheWrite") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatTokens(activePoint.cacheWriteTokens)
-							})]
+							return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: label.className,
+								style,
+								children: label.text
+							}, label.key);
 						})
-					] })]
-				}) : null] })
+					}),
+					showTooltip ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						id: TOOLTIP_ID,
+						className: "dsh-ai-usage-tooltip",
+						style: {
+							left: `${sideTooltip.left}px`,
+							top: `${tooltipTop}px`,
+							width: `${sideTooltip.width}px`,
+							maxWidth: `${sideTooltip.width}px`,
+							maxHeight: `${Math.max(0, frameHeight - 36 - tooltipTop)}px`,
+							minWidth: 0,
+							boxSizing: "border-box"
+						},
+						role: "tooltip",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "dsh-ai-usage-tooltipHeader",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "dsh-ai-usage-tooltipHeaderMeta",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipHeaderMain",
+									children: formatPointLabel(activePoint.bucketMs, granularity)
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipHeaderSub",
+									children: t("table.short.total")
+								})]
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "dsh-ai-usage-tooltipHeaderValues",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipHeaderMain",
+									children: tooltipPrimary
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipHeaderSub",
+									children: tooltipSecondary
+								})]
+							})]
+						}), activeBucket?.hasSources === true ? activeBucket.groups.length > 0 && tooltipSourceBudget.visibleCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: "dsh-ai-usage-sourceList",
+							children: activeBucket.groups.slice(0, tooltipSourceBudget.visibleCount).map(renderGroupRow)
+						}) : null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "dsh-ai-usage-tooltipRow",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.input") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipValue",
+									children: formatTokens(activePoint.inputTokens)
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "dsh-ai-usage-tooltipRow",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.output") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipValue",
+									children: formatTokens(activePoint.outputTokens)
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "dsh-ai-usage-tooltipRow",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.cacheRead") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipValue",
+									children: formatTokens(activePoint.cacheReadTokens)
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "dsh-ai-usage-tooltipRow",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.cacheWrite") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "dsh-ai-usage-tooltipValue",
+									children: formatTokens(activePoint.cacheWriteTokens)
+								})]
+							})
+						] })]
+					}) : null
+				] })
 			})
 		})]
 	});
@@ -4134,6 +4355,7 @@ function UsagePage({ t, connection }) {
 	const [pricingRefreshTick, setPricingRefreshTick] = (0, react.useState)(0);
 	const requestSeq = (0, react.useRef)(0);
 	const brushRequestSeq = (0, react.useRef)(0);
+	const brushSelectionRef = (0, react.useRef)(null);
 	/** Inclusive bounds of the latest outer query; undefined for `all`. */
 	const outerBoundsRef = (0, react.useRef)(void 0);
 	const refreshInFlight = (0, react.useRef)(false);
@@ -4150,6 +4372,9 @@ function UsagePage({ t, connection }) {
 	(0, react.useEffect)(() => {
 		saveUiPrefs({ groupBy });
 	}, [groupBy]);
+	(0, react.useEffect)(() => {
+		brushSelectionRef.current = brushSelection;
+	}, [brushSelection]);
 	(0, react.useEffect)(() => {
 		if (customRangeProblem(filter) !== null) return;
 		const params = buildUsageQueryParams(filter, Date.now(), tzOffsetMinutes);
@@ -4176,6 +4401,25 @@ function UsagePage({ t, connection }) {
 				params,
 				result
 			});
+			if (filter.range === "all") {
+				const current = brushSelectionRef.current;
+				if (current !== null) {
+					const aligned = realignBrushSelection(result.series, current, params.granularity ?? filter.granularity);
+					if (aligned === null) {
+						brushRequestSeq.current += 1;
+						brushSelectionRef.current = null;
+						setBrushSelection(null);
+						setBrushResult(null);
+					} else if (aligned.startIndex !== current.startIndex || aligned.endIndex !== current.endIndex || aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
+						brushSelectionRef.current = aligned;
+						setBrushSelection(aligned);
+						if (aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
+							brushRequestSeq.current += 1;
+							setBrushResult(null);
+						}
+					}
+				}
+			}
 		}).catch((cause) => {
 			if (controller.signal.aborted) return;
 			dispatch({
@@ -4196,14 +4440,27 @@ function UsagePage({ t, connection }) {
 	]);
 	const clearBrush = () => {
 		brushRequestSeq.current += 1;
+		brushSelectionRef.current = null;
 		setBrushSelection(null);
 		setBrushResult(null);
 	};
 	const handleBrushChange = (selection) => {
+		if (selection !== null && brushSelection !== null) {
+			if (selection.startMs === brushSelection.startMs && selection.endMs === brushSelection.endMs) {
+				if (selection.startIndex !== brushSelection.startIndex || selection.endIndex !== brushSelection.endIndex) {
+					brushSelectionRef.current = selection;
+					setBrushSelection(selection);
+				}
+				return;
+			}
+		}
 		brushRequestSeq.current += 1;
+		brushSelectionRef.current = selection;
 		setBrushSelection(selection);
 		setBrushResult(null);
 	};
+	const brushStartMs = brushSelection === null ? null : brushSelection.startMs;
+	const brushEndMs = brushSelection === null ? null : brushSelection.endMs;
 	(0, react.useEffect)(() => {
 		if (brushSelection === null) return;
 		const outerBounds = outerBoundsRef.current;
@@ -4231,13 +4488,13 @@ function UsagePage({ t, connection }) {
 	}, [
 		connection,
 		filter,
-		brushSelection,
+		brushStartMs,
+		brushEndMs,
 		reloadTick,
 		tzOffsetMinutes
 	]);
 	const handleRefresh = async () => {
 		if (refreshInFlight.current) return;
-		clearBrush();
 		refreshInFlight.current = true;
 		setRefreshing(true);
 		setFeedback("idle");
@@ -4290,6 +4547,7 @@ function UsagePage({ t, connection }) {
 	};
 	const handleClearDrilldown = () => {
 		if (drilldownReturn === null) return;
+		clearBrush();
 		const snapshot = drilldownReturn;
 		setFilter((current) => ({
 			...current,
@@ -4301,7 +4559,7 @@ function UsagePage({ t, connection }) {
 		setDrilldownReturn(null);
 	};
 	const handleFilterChange = (next) => {
-		if (next.range !== filter.range || next.granularity !== filter.granularity || next.startDate !== filter.startDate || next.endDate !== filter.endDate || next.provider !== filter.provider || next.model !== filter.model || (next.workdir ?? "") !== (filter.workdir ?? "")) clearBrush();
+		if (next.range !== filter.range || next.granularity !== filter.granularity || next.startDate !== filter.startDate || next.endDate !== filter.endDate) clearBrush();
 		if (next.range !== filter.range || next.startDate !== filter.startDate || next.endDate !== filter.endDate) setDrilldownReturn(null);
 		setFilter(next);
 	};
@@ -4995,6 +5253,49 @@ const CHART_CSS = `
   stroke: var(--dsw-alias-state-business-primary, #60a5fa);
   stroke-width: 1.5;
   pointer-events: none;
+  transition: stroke-width 0.12s ease, filter 0.12s ease;
+}
+
+.dsh-ai-usage-brushLine.dsh-ai-usage-brushLineActive {
+  stroke-width: 2.5;
+  filter: brightness(1.15);
+}
+
+.dsh-ai-usage-brushHandle {
+  fill: transparent;
+  stroke: none;
+  cursor: ew-resize;
+}
+
+.dsh-ai-usage-brushLabels {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dsh-ai-usage-brushLabel {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  font-size: 10px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--dsw-alias-state-business-primary, #60a5fa);
+  pointer-events: none;
+  user-select: none;
+}
+
+.dsh-ai-usage-brushLabelStart {
+  left: 2px;
+}
+
+.dsh-ai-usage-brushLabelEnd {
+  right: 2px;
+}
+
+.dsh-ai-usage-brushLabelSingle {
+  transform: translateX(-50%);
 }
 
 .dsh-ai-usage-bar.dsh-ai-usage-barSlotDimmed {

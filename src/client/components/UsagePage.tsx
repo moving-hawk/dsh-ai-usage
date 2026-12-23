@@ -6,7 +6,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { UsageBreakdownRow, UsageSummary } from '../../shared/types.ts'
 import type { BreakdownGroupBy } from '../breakdown-group.ts'
-import type { ChartBrushSelection } from '../chart-brush.ts'
+import { realignBrushSelection, type ChartBrushSelection } from '../chart-brush.ts'
 import type { ChartMetric } from '../chart-scale.ts'
 import { computeCostCoverage } from '../cost-coverage.ts'
 import { formatCompactCount, formatShortDateTimeLocal } from '../format.ts'
@@ -119,6 +119,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const [pricingRefreshTick, setPricingRefreshTick] = useState(0)
   const requestSeq = useRef(0)
   const brushRequestSeq = useRef(0)
+  const brushSelectionRef = useRef<ChartBrushSelection | null>(null)
   /** Inclusive bounds of the latest outer query; undefined for `all`. */
   const outerBoundsRef = useRef<{ startMs?: number; endMs?: number } | undefined>(undefined)
   const refreshInFlight = useRef(false)
@@ -135,6 +136,10 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   useEffect(() => {
     saveUiPrefs({ groupBy })
   }, [groupBy])
+
+  useEffect(() => {
+    brushSelectionRef.current = brushSelection
+  }, [brushSelection])
 
   useEffect(() => {
     // Missing or reversed custom dates never issue a request; the filter bar
@@ -154,6 +159,37 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       .then((result) => {
         if (controller.signal.aborted) return
         dispatch({ type: 'query/success', key, seq, params, result })
+        if (filter.range === 'all') {
+          // The `all` preset derives its series bounds from the ledger, so a
+          // provider/model/workdir filter can change the bucket list under a
+          // locked brush. Re-anchor its indexes by timestamp.
+          const current = brushSelectionRef.current
+          if (current !== null) {
+            const aligned = realignBrushSelection(
+              result.series,
+              current,
+              params.granularity ?? filter.granularity,
+            )
+            if (aligned === null) {
+              brushRequestSeq.current += 1
+              brushSelectionRef.current = null
+              setBrushSelection(null)
+              setBrushResult(null)
+            } else if (
+              aligned.startIndex !== current.startIndex
+              || aligned.endIndex !== current.endIndex
+              || aligned.startMs !== current.startMs
+              || aligned.endMs !== current.endMs
+            ) {
+              brushSelectionRef.current = aligned
+              setBrushSelection(aligned)
+              if (aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
+                brushRequestSeq.current += 1
+                setBrushResult(null)
+              }
+            }
+          }
+        }
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return
@@ -166,15 +202,37 @@ export function UsagePage({ t, connection }: UsagePageProps) {
 
   const clearBrush = (): void => {
     brushRequestSeq.current += 1
+    brushSelectionRef.current = null
     setBrushSelection(null)
     setBrushResult(null)
   }
 
   const handleBrushChange = (selection: ChartBrushSelection | null): void => {
+    if (selection !== null && brushSelection !== null) {
+      if (
+        selection.startMs === brushSelection.startMs
+        && selection.endMs === brushSelection.endMs
+      ) {
+        // The same interval is already locked: keep its local result and skip
+        // a redundant query, but refresh the bucket indexes after a realign.
+        if (
+          selection.startIndex !== brushSelection.startIndex
+          || selection.endIndex !== brushSelection.endIndex
+        ) {
+          brushSelectionRef.current = selection
+          setBrushSelection(selection)
+        }
+        return
+      }
+    }
     brushRequestSeq.current += 1
+    brushSelectionRef.current = selection
     setBrushSelection(selection)
     setBrushResult(null)
   }
+
+  const brushStartMs = brushSelection === null ? null : brushSelection.startMs
+  const brushEndMs = brushSelection === null ? null : brushSelection.endMs
 
   useEffect(() => {
     if (brushSelection === null) return
@@ -211,11 +269,10 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     return () => {
       controller.abort()
     }
-  }, [connection, filter, brushSelection, reloadTick, tzOffsetMinutes])
+  }, [connection, filter, brushStartMs, brushEndMs, reloadTick, tzOffsetMinutes])
 
   const handleRefresh = async (): Promise<void> => {
     if (refreshInFlight.current) return
-    clearBrush()
     refreshInFlight.current = true
     setRefreshing(true)
     setFeedback('idle')
@@ -267,6 +324,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
 
   const handleClearDrilldown = (): void => {
     if (drilldownReturn === null) return
+    clearBrush()
     const snapshot = drilldownReturn
     setFilter(current => ({
       ...current,
@@ -284,9 +342,6 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       || next.granularity !== filter.granularity
       || next.startDate !== filter.startDate
       || next.endDate !== filter.endDate
-      || next.provider !== filter.provider
-      || next.model !== filter.model
-      || (next.workdir ?? '') !== (filter.workdir ?? '')
     ) {
       clearBrush()
     }

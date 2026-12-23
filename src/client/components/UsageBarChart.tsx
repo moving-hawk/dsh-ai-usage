@@ -55,6 +55,10 @@ const BAR_WIDTH_RATIO = 0.72
 const BAR_MAX_WIDTH = 36
 const BAR_MIN_HEIGHT = 1
 const TOOLTIP_ID = 'dsh-ai-usage-bar-tooltip'
+const BRUSH_HANDLE_HIT_WIDTH = 12
+const BRUSH_LABEL_CHAR_WIDTH = 6
+const BRUSH_LABEL_GAP = 8
+const BRUSH_LABEL_EDGE_PADDING = 6
 
 export interface UsageBarChartProps {
   series: readonly UsageSeriesPoint[]
@@ -91,6 +95,42 @@ function formatAxisTime(ms: number, granularity: UsageGranularity, spanMs: numbe
 
 function formatPointLabel(ms: number, granularity: UsageGranularity): string {
   return granularity === 'day' ? formatDateTimeLocal(ms).slice(0, 10) : formatDateTimeLocal(ms)
+}
+
+function dayKeyOf(ms: number): string {
+  const date = new Date(ms)
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function formatBrushDayLabel(ms: number): string {
+  const date = new Date(ms)
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function formatBrushHourLabel(ms: number, withDate: boolean): string {
+  const date = new Date(ms)
+  const time = `${pad2(date.getHours())}:00`
+  return withDate ? `${formatBrushDayLabel(ms)} ${time}` : time
+}
+
+function sameBrushSelection(left: ChartBrushSelection, right: ChartBrushSelection): boolean {
+  return left.startIndex === right.startIndex
+    && left.endIndex === right.endIndex
+    && left.startMs === right.startMs
+    && left.endMs === right.endMs
+}
+
+function brushEdgeTargetIndex(
+  viewBoxX: number,
+  plotLeft: number,
+  slotWidth: number,
+  count: number,
+  edge: 'start' | 'end',
+): number {
+  if (count <= 0 || !(slotWidth > 0)) return 0
+  const raw = (viewBoxX - plotLeft) / slotWidth
+  const index = edge === 'start' ? Math.floor(raw) : Math.ceil(raw) - 1
+  return Math.max(0, Math.min(count - 1, index))
 }
 
 function isZeroUsage(point: UsageSeriesPoint): boolean {
@@ -181,6 +221,7 @@ export function UsageBarChart({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
   const [previewBrush, setPreviewBrush] = useState<ChartBrushSelection | null>(null)
+  const [activeBrushHandle, setActiveBrushHandle] = useState<'start' | 'end' | null>(null)
   const [legendHoverKey, setLegendHoverKey] = useState<string | null>(null)
   const [legendFocusKey, setLegendFocusKey] = useState<string | null>(null)
   const [rovingIndex, setRovingIndex] = useState(0)
@@ -212,6 +253,7 @@ export function UsageBarChart({
     setHoverIndex(null)
     setFocusIndex(null)
     setPreviewBrush(null)
+    setActiveBrushHandle(null)
     setLegendHoverKey(null)
     setLegendFocusKey(null)
     setRovingIndex(0)
@@ -325,11 +367,61 @@ export function UsageBarChart({
       }
   const brushLeft = brushSpan === null ? 0 : PADDING.left + brushSpan.start * slotWidth
   const brushRight = brushSpan === null ? 0 : PADDING.left + (brushSpan.end + 1) * slotWidth
+  const brushLabels = (() => {
+    if (brushSpan === null) return null
+    const startPoint = series[brushSpan.start]
+    const endPoint = series[brushSpan.end]
+    if (startPoint === undefined || endPoint === undefined) return null
+    if (brushSpan.start === brushSpan.end) {
+      const text = granularity === 'day'
+        ? formatBrushDayLabel(startPoint.bucketMs)
+        : formatBrushHourLabel(startPoint.bucketMs, false)
+      return [{ key: 'single', text, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle' }]
+    }
+    const sameDay = dayKeyOf(startPoint.bucketMs) === dayKeyOf(endPoint.bucketMs)
+    const withDate = granularity === 'hour' && !sameDay
+    const leftText = granularity === 'day'
+      ? formatBrushDayLabel(startPoint.bucketMs)
+      : formatBrushHourLabel(startPoint.bucketMs, withDate)
+    const rightText = granularity === 'day'
+      ? formatBrushDayLabel(endPoint.bucketMs)
+      : formatBrushHourLabel(endPoint.bucketMs, withDate)
+    const available = Math.max(0, (brushRight - brushLeft) * scale - BRUSH_LABEL_EDGE_PADDING * 2)
+    const needed = (leftText.length + rightText.length) * BRUSH_LABEL_CHAR_WIDTH + BRUSH_LABEL_GAP
+    if (available >= needed) {
+      return [
+        { key: 'start', text: leftText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelStart' },
+        { key: 'end', text: rightText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelEnd' },
+      ]
+    }
+    // Too narrow for both labels: keep a single boundary label so they never overlap.
+    return [{ key: 'single', text: leftText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle' }]
+  })()
+  const brushLabelContainerStyle = brushSpan === null
+    ? undefined
+    : {
+        left: `${brushLeft * scale}px`,
+        top: `${PADDING.top * scale}px`,
+        width: `${Math.max(0, (brushRight - brushLeft) * scale)}px`,
+        height: `${plotHeight * scale}px`,
+      }
   const emptyMessage = metric === 'tokens'
     ? t('chart.empty')
     : costCoverage === 'none'
       ? t('chart.noPricing')
       : t('chart.empty')
+
+  const pointerToViewBoxX = (event: ReactPointerEvent<SVGRectElement>): ((clientX: number) => number) => {
+    const node = event.currentTarget as SVGRectElement | null | undefined
+    const owner = node?.ownerSVGElement ?? null
+    const rect = typeof owner?.getBoundingClientRect === 'function'
+      ? owner.getBoundingClientRect()
+      : null
+    const renderedWidth = rect !== null && rect.width > 0 ? rect.width : width
+    const viewBoxPerCssPixel = renderedWidth > 0 ? width / renderedWidth : 1
+    const svgLeft = rect?.left ?? 0
+    return (clientX: number): number => (clientX - svgLeft) * viewBoxPerCssPixel
+  }
 
   const activate = (index: number): void => {
     setHoverIndex(previous => previous === index ? previous : index)
@@ -384,20 +476,13 @@ export function UsageBarChart({
     if (onBrushChange === undefined || typeof window === 'undefined' || series.length === 0) return
     brushDragCleanupRef.current?.()
 
-    const node = event.currentTarget as SVGRectElement | null | undefined
-    const owner = node?.ownerSVGElement ?? null
-    const rect = typeof owner?.getBoundingClientRect === 'function'
-      ? owner.getBoundingClientRect()
-      : null
-    const renderedWidth = rect !== null && rect.width > 0 ? rect.width : width
-    const viewBoxPerCssPixel = renderedWidth > 0 ? width / renderedWidth : 1
-    const svgLeft = rect?.left ?? 0
+    const toViewBoxX = pointerToViewBoxX(event)
     const startClientX = typeof event.clientX === 'number' ? event.clientX : 0
     const anchorIndex = index
     let moved = false
 
     const computeSelection = (clientX: number): ChartBrushSelection | null => {
-      const viewBoxX = (clientX - svgLeft) * viewBoxPerCssPixel
+      const viewBoxX = toViewBoxX(clientX)
       const targetIndex = brushSlotIndexAt(viewBoxX, PADDING.left, slotWidth, series.length)
       return buildBrushSelection(series, anchorIndex, targetIndex, granularity)
     }
@@ -414,11 +499,7 @@ export function UsageBarChart({
       }
       const selection = computeSelection(clientX)
       if (selection === null) return
-      setPreviewBrush(previous => previous !== null
-        && previous.startIndex === selection.startIndex
-        && previous.endIndex === selection.endIndex
-        && previous.startMs === selection.startMs
-        && previous.endMs === selection.endMs
+      setPreviewBrush(previous => previous !== null && sameBrushSelection(previous, selection)
         ? previous
         : selection)
     }
@@ -441,6 +522,86 @@ export function UsageBarChart({
       }
       // A plain click (below the drag threshold) clears an existing brush.
       if (!moved && brushSelection !== null) onBrushChange(null)
+    }
+
+    const handleUp = (upEvent: PointerEvent): void => {
+      finish(upEvent, false)
+    }
+    const handleCancel = (): void => {
+      finish(null, true)
+    }
+
+    window.addEventListener('pointermove', handleMove)
+    window.addEventListener('pointerup', handleUp)
+    window.addEventListener('pointercancel', handleCancel)
+    brushDragCleanupRef.current = detach
+  }
+
+  const handleBrushHandlePointerDown = (
+    event: ReactPointerEvent<SVGRectElement>,
+    edge: 'start' | 'end',
+  ): void => {
+    // Handles sit on top of the plot slots; stop propagation so a press never
+    // starts a brand-new brush selection on the underlying slot.
+    event.stopPropagation()
+    if (event.button !== 0) return
+    if (onBrushChange === undefined || typeof window === 'undefined' || series.length === 0) return
+    if (brushSelection === null) return
+    if (typeof event.preventDefault === 'function') event.preventDefault()
+    brushDragCleanupRef.current?.()
+    const lockedSelection = brushSelection
+    const anchorIndex = edge === 'start' ? lockedSelection.endIndex : lockedSelection.startIndex
+    const toViewBoxX = pointerToViewBoxX(event)
+    const startClientX = typeof event.clientX === 'number' ? event.clientX : 0
+    let moved = false
+    setPreviewBrush(null)
+    setHoverIndex(null)
+    setFocusIndex(null)
+    setActiveBrushHandle(edge)
+
+    const computeSelection = (clientX: number): ChartBrushSelection | null => {
+      const targetIndex = brushEdgeTargetIndex(
+        toViewBoxX(clientX),
+        PADDING.left,
+        slotWidth,
+        series.length,
+        edge,
+      )
+      return buildBrushSelection(series, anchorIndex, targetIndex, granularity)
+    }
+
+    const handleMove = (moveEvent: PointerEvent): void => {
+      moved = true
+      setActiveBrushHandle(edge)
+      if (typeof moveEvent.preventDefault === 'function') moveEvent.preventDefault()
+      const clientX = typeof moveEvent.clientX === 'number' ? moveEvent.clientX : startClientX
+      const selection = computeSelection(clientX)
+      if (selection === null) return
+      setPreviewBrush(previous => previous !== null && sameBrushSelection(previous, selection)
+        ? previous
+        : selection)
+    }
+
+    const detach = (): void => {
+      window.removeEventListener('pointermove', handleMove)
+      window.removeEventListener('pointerup', handleUp)
+      window.removeEventListener('pointercancel', handleCancel)
+      if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null
+    }
+
+    const finish = (upEvent: PointerEvent | null, cancelled: boolean): void => {
+      detach()
+      setPreviewBrush(null)
+      setActiveBrushHandle(null)
+      if (cancelled || upEvent === null) return
+      const upClientX = typeof upEvent.clientX === 'number' ? upEvent.clientX : startClientX
+      // A press/release without any horizontal movement is a plain click on the
+      // handle: keep the locked selection untouched.
+      if (!moved && upClientX === startClientX) return
+      const selection = computeSelection(upClientX)
+      if (selection === null) return
+      if (sameBrushSelection(selection, lockedSelection)) return
+      onBrushChange(selection)
     }
 
     const handleUp = (upEvent: PointerEvent): void => {
@@ -705,26 +866,6 @@ export function UsageBarChart({
                           )
                         })
                       })}
-                      {brushSpan === null
-                        ? null
-                        : (
-                            <>
-                              <line
-                                className="dsh-ai-usage-brushLine"
-                                x1={brushLeft}
-                                x2={brushLeft}
-                                y1={PADDING.top}
-                                y2={baseY}
-                              />
-                              <line
-                                className="dsh-ai-usage-brushLine"
-                                x1={brushRight}
-                                x2={brushRight}
-                                y1={PADDING.top}
-                                y2={baseY}
-                              />
-                            </>
-                          )}
                     </g>
                     {series.map((point, index) => {
                       const active = activeIndex === index
@@ -761,7 +902,89 @@ export function UsageBarChart({
                         />
                       )
                     })}
+                    {brushSpan === null
+                      ? null
+                      : (
+                          <>
+                            <line
+                              className={`dsh-ai-usage-brushLine${activeBrushHandle === 'start' ? ' dsh-ai-usage-brushLineActive' : ''}`}
+                              x1={brushLeft}
+                              x2={brushLeft}
+                              y1={PADDING.top}
+                              y2={baseY}
+                            />
+                            <line
+                              className={`dsh-ai-usage-brushLine${activeBrushHandle === 'end' ? ' dsh-ai-usage-brushLineActive' : ''}`}
+                              x1={brushRight}
+                              x2={brushRight}
+                              y1={PADDING.top}
+                              y2={baseY}
+                            />
+                            {brushSelection === null
+                              ? null
+                              : (
+                                  <g className="dsh-ai-usage-brushHandles">
+                                    {([
+                                      { edge: 'start', x: brushLeft },
+                                      { edge: 'end', x: brushRight },
+                                    ] as const).map(({ edge, x }) => (
+                                      <rect
+                                        key={edge}
+                                        className={`dsh-ai-usage-brushHandle${activeBrushHandle === edge ? ' dsh-ai-usage-brushHandleActive' : ''}`}
+                                        x={x - BRUSH_HANDLE_HIT_WIDTH / 2}
+                                        y={PADDING.top}
+                                        width={BRUSH_HANDLE_HIT_WIDTH}
+                                        height={plotHeight}
+                                        fill="transparent"
+                                        onPointerDown={(event) => { handleBrushHandlePointerDown(event, edge) }}
+                                        onPointerEnter={() => { setActiveBrushHandle(edge) }}
+                                        onPointerLeave={() => {
+                                          setActiveBrushHandle(current => current === edge ? null : current)
+                                        }}
+                                        onPointerCancel={() => {
+                                          setActiveBrushHandle(current => current === edge ? null : current)
+                                        }}
+                                      />
+                                    ))}
+                                  </g>
+                                )}
+                          </>
+                        )}
                   </svg>
+                  {brushLabels === null || brushLabelContainerStyle === undefined
+                    ? null
+                    : (
+                        <div
+                          className="dsh-ai-usage-brushLabels"
+                          style={brushLabelContainerStyle}
+                          aria-hidden="true"
+                        >
+                          {brushLabels.map(label => {
+                            const selectionLeftPx = brushLeft * scale
+                            const selectionRightPx = brushRight * scale
+                            let style: { left: string } | undefined
+                            if (label.key === 'single') {
+                              const half = (label.text.length * BRUSH_LABEL_CHAR_WIDTH) / 2
+                              const maxCenter = Math.max(half + 2, actualWidth - half - 2)
+                              const targetCenterPx = (selectionLeftPx + selectionRightPx) / 2
+                              const clampedCenter = Math.min(
+                                maxCenter,
+                                Math.max(half + 2, targetCenterPx),
+                              )
+                              style = { left: `${clampedCenter - selectionLeftPx}px` }
+                            }
+                            return (
+                              <span
+                                key={label.key}
+                                className={label.className}
+                                style={style}
+                              >
+                                {label.text}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
                   {showTooltip
                     ? (
                         <div
