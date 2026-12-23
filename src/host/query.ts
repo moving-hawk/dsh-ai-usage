@@ -96,6 +96,7 @@ interface BreakdownAccumulator extends TokenCounts {
 interface SourceAccumulator extends TokenCounts {
   provider: string
   model: string
+  canonicalModel?: string
   costUsd: number
   pricingStatus: PricingStatus
 }
@@ -275,9 +276,11 @@ export function queryUsage(
       }
       let source = sources.get(key)
       if (source === undefined) {
+        const canonicalModel = canonicalModelNameOf(match.entry)
         source = {
           provider: bucket.provider,
           model: bucket.model,
+          ...(canonicalModel === undefined ? {} : { canonicalModel }),
           ...emptyCounts(),
           costUsd: 0,
           pricingStatus,

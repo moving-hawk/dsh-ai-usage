@@ -218,6 +218,118 @@ test('topKeys, legend order, and source color slots are unchanged when switching
   )
 })
 
+test('model grouping aligns canonical names across providers and keeps token-ranked colors stable', () => {
+  const aligned = (canonicalModel: string, provider: string, model: string, totalTokens: number, costUsd: number) => ({
+    ...makeSource(provider, model, totalTokens, costUsd),
+    canonicalModel,
+  })
+  const sources = [
+    aligned('deepseek-v4.1-flash', 'openai', 'DeepSeek-V4.1-Flash', 100, 1),
+    aligned('deepseek-v4.1-flash', 'fireworks', 'accounts/fireworks/models/deepseek-v4.1-flash', 80, 2),
+    // No canonicalModel: the path/channel normalization still folds it into the same group.
+    makeSource('deepseek-ai', 'deepseek-ai/DeepSeek-V4.1-Flash:free', 20, 0, 'free'),
+    aligned('gemini-4', 'google', 'gemini-4', 60, 3),
+    aligned('claude-sonnet', 'anthropic', 'claude-sonnet', 10, 1),
+  ]
+  const point = makePoint(0, sources)
+  const tokenPlan = buildChartSourcePlan([point], 'tokens', 'Other', 'model')
+  assert.deepEqual(
+    tokenPlan.legend.map(entry => entry.label),
+    ['deepseek-v4.1-flash', 'gemini-4', 'claude-sonnet'],
+    'cross-provider sources merge into one aligned model group; top order uses grouped token totals',
+  )
+  const deepseekLegend = tokenPlan.legend[0]!
+  assert.equal(deepseekLegend.subtitle, '3 providers')
+  assert.equal(deepseekLegend.provider, undefined, 'a multi-provider group uses the count subtitle')
+  assert.equal(deepseekLegend.model, 'deepseek-v4.1-flash')
+  assert.equal(tokenPlan.legend[1]!.subtitle, 'google')
+  assert.equal(tokenPlan.legend[1]!.provider, 'google')
+  assert.equal(tokenPlan.legend[2]!.subtitle, 'anthropic')
+  assert.deepEqual(
+    tokenPlan.legend.map(entry => entry.colorSlot),
+    [0, 1, 2],
+  )
+
+  const bucket = tokenPlan.buckets[0]!
+  const deepseekRow = bucket.rows.find(row => row.key === tokenPlan.topKeys[0])!
+  assert.equal(deepseekRow.totalTokens, 200)
+  assert.equal(deepseekRow.label, 'deepseek-v4.1-flash')
+  assert.equal(deepseekRow.subtitle, '3 providers')
+  assert.equal(deepseekRow.memberCount, 3)
+  assert.equal(bucket.rows.length, 3)
+  assert.equal(bucket.groups.reduce((sum, group) => sum + group.value, 0), point.totalTokens)
+  assert.equal(bucket.groups[0]!.label, 'deepseek-v4.1-flash')
+  assert.equal(bucket.groups[0]!.subtitle, '3 providers')
+
+  // The cost perspective keeps the exact same top set, order, and color slots.
+  const costPlan = buildChartSourcePlan([point], 'cost', 'Other', 'model')
+  assert.deepEqual(costPlan.topKeys, tokenPlan.topKeys)
+  assert.deepEqual(
+    costPlan.legend.map(entry => [entry.key, entry.colorSlot]),
+    tokenPlan.legend.map(entry => [entry.key, entry.colorSlot]),
+  )
+})
+
+test('provider grouping merges models and renders localized provider/model count subtitles', () => {
+  const sources = [
+    makeSource('openai', 'gpt-4o', 50, 1),
+    makeSource('openai', 'gpt-4o-mini', 30, 2),
+    makeSource('anthropic', 'claude-sonnet', 40, 3),
+    makeSource('google', 'gemini-4', 20, 4),
+  ]
+  const point = makePoint(0, sources)
+  const labels = {
+    providerCount: (count: number) => `${count} 个 Provider`,
+    modelCount: (count: number) => `${count} 个模型`,
+  }
+  const tokenPlan = buildChartSourcePlan([point], 'tokens', '其他', 'provider', labels)
+  assert.deepEqual(
+    tokenPlan.legend.map(entry => entry.label),
+    ['openai', 'anthropic', 'google'],
+  )
+  assert.deepEqual(
+    tokenPlan.legend.map(entry => entry.subtitle),
+    ['2 个模型', 'claude-sonnet', 'gemini-4'],
+  )
+  assert.deepEqual(
+    tokenPlan.legend.map(entry => entry.provider),
+    ['openai', 'anthropic', 'google'],
+  )
+  assert.equal(tokenPlan.legend[0]!.model, undefined)
+  assert.equal(tokenPlan.legend[1]!.model, 'claude-sonnet')
+  assert.deepEqual(tokenPlan.legend.map(entry => entry.colorSlot), [0, 1, 2])
+
+  const bucket = tokenPlan.buckets[0]!
+  assert.equal(bucket.rows.length, 3)
+  const openaiRow = bucket.rows.find(row => row.provider === 'openai')!
+  assert.equal(openaiRow.totalTokens, 80)
+  assert.equal(openaiRow.model, '')
+  assert.equal(openaiRow.label, 'openai')
+  assert.equal(openaiRow.subtitle, '2 个模型')
+  assert.equal(openaiRow.memberCount, 2)
+  assert.equal(bucket.groups.reduce((sum, group) => sum + group.value, 0), point.totalTokens)
+
+  const costPlan = buildChartSourcePlan([point], 'cost', '其他', 'provider', labels)
+  assert.deepEqual(costPlan.topKeys, tokenPlan.topKeys)
+  assert.deepEqual(
+    costPlan.legend.map(entry => [entry.key, entry.colorSlot]),
+    tokenPlan.legend.map(entry => [entry.key, entry.colorSlot]),
+  )
+})
+
+test('model grouping with one provider shows the provider as the subtitle', () => {
+  const sources = [
+    { ...makeSource('openai', 'vendor/GPT-5', 50, 1), canonicalModel: 'gpt-5' },
+    { ...makeSource('openai', 'GPT-5:free', 10, 0, 'free'), canonicalModel: 'gpt-5' },
+  ]
+  const plan = buildChartSourcePlan([makePoint(0, sources)], 'tokens', 'Other', 'model')
+  assert.equal(plan.legend[0]!.label, 'gpt-5')
+  assert.equal(plan.legend[0]!.subtitle, 'openai')
+  assert.equal(plan.legend[0]!.provider, 'openai')
+  assert.equal(plan.buckets[0]!.rows[0]!.memberCount, 2)
+  assert.equal(plan.buckets[0]!.rows[0]!.totalTokens, 60)
+})
+
 test('cost metric keeps the token-ranked top four, never inflates unknown prices, and keeps the four cost states visible', () => {
   const cheapTokens = makeSource('pa', 'm-cheap-tokens', 1_000, 1, 'matched')
   const expensiveTokens = makeSource('pb', 'm-expensive-tokens', 900, 5, 'reference')
@@ -337,7 +449,8 @@ test('bucket coverage is derived from that bucket source rows, with legacy point
 
 test('fitTooltipSources keeps four desktop sources and folds overflow behind the click hint on narrow frames', () => {
   assert.deepEqual(fitTooltipSources(4, 280, 260), { visibleCount: 4, hiddenCount: 0 })
-  assert.deepEqual(fitTooltipSources(5, 280, 260), { visibleCount: 4, hiddenCount: 1 })
+  assert.deepEqual(fitTooltipSources(5, 280, 260), { visibleCount: 5, hiddenCount: 0 },
+    'the compact two-line layout leaves room for all five top+other groups')
   assert.deepEqual(fitTooltipSources(0, 280, 260), { visibleCount: 0, hiddenCount: 0 })
   assert.deepEqual(fitTooltipSources(1, 280, 260), { visibleCount: 1, hiddenCount: 0 })
 
@@ -358,7 +471,10 @@ test('fitTooltipSources keeps four desktop sources and folds overflow behind the
   ]
   assert.deepEqual(fitTooltipSources(4, 280, 260, long), { visibleCount: 4, hiddenCount: 0 })
   const wrapped = long.map((row, index) => index === 0 ? { ...row, label: 'very-long-model-'.repeat(6) } : row)
-  const limited = fitTooltipSources(4, 280, 260, wrapped)
+  assert.deepEqual(fitTooltipSources(4, 280, 260, wrapped), { visibleCount: 4, hiddenCount: 0 },
+    'a wrapping first label still fits thanks to the wider left column and compact line heights')
+  const veryLong = wrapped.map(row => ({ ...row, label: 'very-long-model-'.repeat(20) }))
+  const limited = fitTooltipSources(4, 280, 260, veryLong)
   assert.ok(limited.visibleCount < 4)
   assert.equal(limited.visibleCount + limited.hiddenCount, 4)
 
@@ -380,16 +496,16 @@ test('fitTooltipSources keeps four desktop sources and folds overflow behind the
 
 test('tooltipLayout clamps its center and width to the real available container width', () => {
   const narrow = tooltipLayout(50, 280)
-  assert.equal(narrow.maxWidth, 264)
-  assert.equal(narrow.x, 140)
+  assert.equal(narrow.maxWidth, 248)
+  assert.equal(narrow.x, 132)
   assert.ok(narrow.x - narrow.maxWidth / 2 >= 8)
   assert.ok(narrow.x + narrow.maxWidth / 2 <= 280 - 8)
 
   const wideLeft = tooltipLayout(0, 720)
-  assert.equal(wideLeft.maxWidth, 280)
-  assert.equal(wideLeft.x, 148)
+  assert.equal(wideLeft.maxWidth, 248)
+  assert.equal(wideLeft.x, 132)
   const wideRight = tooltipLayout(1_000, 720)
-  assert.equal(wideRight.x, 572)
+  assert.equal(wideRight.x, 588)
 
   const tiny = tooltipLayout(500, 100)
   assert.equal(tiny.maxWidth, 84)
@@ -450,11 +566,11 @@ test('sources with zero tokens and zero cost are filtered out of legend, rows, a
 test('placeSideTooltip puts the card beside the bar on the open half and clamps it inside the frame', () => {
   assert.deepEqual(
     placeSideTooltip({ barLeft: 78, barRight: 114, frameWidth: 720 }),
-    { side: 'right', left: 126, width: 280 },
+    { side: 'right', left: 126, width: 248 },
   )
   assert.deepEqual(
     placeSideTooltip({ barLeft: 654, barRight: 690, frameWidth: 720 }),
-    { side: 'left', left: 362, width: 280 },
+    { side: 'left', left: 394, width: 248 },
   )
   // Narrow frame: width shrinks to the available side and both edges stay inside.
   const narrowRight = placeSideTooltip({ barLeft: 100, barRight: 130, frameWidth: 280 })
@@ -488,14 +604,19 @@ test('estimateTooltipHeight reserves the hint row only when sources overflow the
   const rows = Array.from({ length: 4 }, () => ({ label: 'm', provider: 'p' }))
   assert.equal(
     estimateTooltipHeight(4, 280, { visibleCount: 4, hiddenCount: 0 }, rows),
-    90 + 4 * 32,
+    52 + 4 * 29,
   )
   assert.equal(
     estimateTooltipHeight(5, 280, { visibleCount: 4, hiddenCount: 1 }, rows),
-    90 + 4 * 32 + 20,
+    52 + 4 * 29 + 20,
   )
   assert.equal(
     estimateTooltipHeight(0, 280, { visibleCount: 0, hiddenCount: 0 }, []),
-    90,
+    52,
+  )
+  assert.equal(
+    estimateTooltipHeight(0, 280, { visibleCount: 0, hiddenCount: 0 }, [], 4),
+    52 + 4 * 14,
+    'legacy token rows add height so the compact header never clips them',
   )
 })

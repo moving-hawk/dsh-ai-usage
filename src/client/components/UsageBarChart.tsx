@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { UsageGranularity, UsageSeriesPoint } from '../../shared/types.ts'
+import type { BreakdownGroupBy } from '../breakdown-group.ts'
 import { buildChartTicks, chartHasData, formatChartAxisValue, type ChartMetric } from '../chart-scale.ts'
 import {
   buildChartSourcePlan,
@@ -41,6 +42,8 @@ export interface UsageBarChartProps {
   metric: ChartMetric
   /** Switch between token and estimated-cost perspectives. */
   onMetricChange: (metric: ChartMetric) => void
+  /** Grouping mode shared with the breakdown table. */
+  groupBy?: BreakdownGroupBy
   /** Cost-quote coverage of the visible breakdown. */
   costCoverage: CostCoverage
   t: Translate
@@ -83,22 +86,45 @@ function sourceColorClass(slot: SourceColorSlot): string {
 interface SourceRowProps {
   rowKey?: string
   colorSlot: SourceColorSlot
-  model: string
-  provider?: string
+  label: string
+  subtitle?: string
   tokens: string
   cost: string
+  metric: ChartMetric
 }
 
-function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost }: SourceRowProps) {
+function renderSourceRow({
+  rowKey,
+  colorSlot,
+  label,
+  subtitle,
+  tokens,
+  cost,
+  metric,
+}: SourceRowProps) {
+  const tokensFirst = metric === 'tokens'
   return (
     <div key={rowKey} className="dsh-ai-usage-sourceRow">
       <span className={`dsh-ai-usage-sourceSwatch ${sourceColorClass(colorSlot)}`} aria-hidden="true" />
-      <span className="dsh-ai-usage-sourceModel">{model}</span>
-      {provider === undefined
+      <span className="dsh-ai-usage-sourceModel">{label}</span>
+      {subtitle === undefined
         ? null
-        : <span className="dsh-ai-usage-sourceProvider">{provider}</span>}
-      <span className="dsh-ai-usage-sourceTokens">{tokens}</span>
-      <span className="dsh-ai-usage-sourceCost">{cost}</span>
+        : <span className="dsh-ai-usage-sourceProvider">{subtitle}</span>}
+      <span className="dsh-ai-usage-sourceValues">
+        {tokensFirst
+          ? (
+              <>
+                <span className="dsh-ai-usage-sourceTokens dsh-ai-usage-sourceValueMain">{tokens}</span>
+                <span className="dsh-ai-usage-sourceCost dsh-ai-usage-sourceValueSub">{cost}</span>
+              </>
+            )
+          : (
+              <>
+                <span className="dsh-ai-usage-sourceCost dsh-ai-usage-sourceValueMain">{cost}</span>
+                <span className="dsh-ai-usage-sourceTokens dsh-ai-usage-sourceValueSub">{tokens}</span>
+              </>
+            )}
+      </span>
     </div>
   )
 }
@@ -113,6 +139,7 @@ export function UsageBarChart({
   granularity,
   metric,
   onMetricChange,
+  groupBy = 'none',
   costCoverage,
   t,
 }: UsageBarChartProps) {
@@ -148,11 +175,20 @@ export function UsageBarChart({
     setHoverIndex(null)
     setFocusIndex(null)
     setRovingIndex(0)
-  }, [series, metric])
+  }, [series, metric, groupBy])
 
   const values = series.map(point => metric === 'tokens' ? point.totalTokens : point.costUsd)
   const hasData = chartHasData(metric, series.length, costCoverage)
-  const sourcePlan = buildChartSourcePlan(series, metric, t('chart.other'))
+  const sourcePlan = buildChartSourcePlan(
+    series,
+    metric,
+    t('chart.other'),
+    groupBy,
+    {
+      providerCount: count => t('table.group.providerCount', { count }),
+      modelCount: count => t('table.group.modelCount', { count }),
+    },
+  )
   const plotWidth = Math.max(1, width - PADDING.left - PADDING.right)
   const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom
   const baseY = PADDING.top + plotHeight
@@ -193,8 +229,8 @@ export function UsageBarChart({
   })
   const tooltipSourceRows = activeBucket?.hasSources === true
     ? activeBucket.groups.map(group => ({
-        label: group.kind === 'other' ? t('chart.other') : (group.model ?? ''),
-        provider: group.kind === 'other' ? undefined : group.provider,
+        label: group.label,
+        provider: group.subtitle,
       }))
     : []
   const tooltipSourceCount = activeBucket?.hasSources === true ? activeBucket.groups.length : 0
@@ -209,12 +245,19 @@ export function UsageBarChart({
     sideTooltip.width,
     { visibleCount: tooltipSourceBudget.visibleCount, hiddenCount: 0 },
     tooltipSourceRows,
+    activeBucket?.hasSources === true ? 0 : 4,
   )
   const tooltipTop = tooltipTopForBar({
     barTop: activeBarTop,
     cardHeight: tooltipHeight,
     frameHeight,
   })
+  const activeTokens = activePoint === undefined ? '' : formatTokens(activePoint.totalTokens)
+  const activeCost = activePoint === undefined
+    ? ''
+    : formatCoverageCost(activePoint.costUsd, activeCoverage)
+  const tooltipPrimary = metric === 'tokens' ? activeTokens : activeCost
+  const tooltipSecondary = metric === 'tokens' ? activeCost : activeTokens
   const lastIndex = Math.max(0, series.length - 1)
   const effectiveRovingIndex = Math.min(rovingIndex, lastIndex)
   const emptyMessage = metric === 'tokens'
@@ -264,10 +307,11 @@ export function UsageBarChart({
   const renderGroupRow = (group: ChartSourceGroup) => renderSourceRow({
     rowKey: group.key,
     colorSlot: group.colorSlot,
-    model: group.kind === 'other' ? t('chart.other') : (group.model ?? ''),
-    provider: group.kind === 'other' ? undefined : group.provider,
+    label: group.kind === 'other' ? t('chart.other') : group.label,
+    subtitle: group.kind === 'other' ? undefined : group.subtitle,
     tokens: formatTokens(group.totalTokens),
     cost: sourceCostLabel(group),
+    metric,
   })
 
   return (
@@ -301,9 +345,13 @@ export function UsageBarChart({
                     />
                     <span className="dsh-ai-usage-chartLegendLabel">
                       <span className="dsh-ai-usage-chartLegendModel">{entry.label}</span>
-                      {entry.provider === undefined
+                      {entry.subtitle === undefined && entry.provider === undefined
                         ? null
-                        : <span className="dsh-ai-usage-chartLegendProvider">{entry.provider}</span>}
+                        : (
+                            <span className="dsh-ai-usage-chartLegendProvider">
+                              {entry.subtitle ?? entry.provider}
+                            </span>
+                          )}
                     </span>
                   </span>
                 ))}
@@ -467,45 +515,35 @@ export function UsageBarChart({
                           }}
                           role="tooltip"
                         >
-                          <div className="dsh-ai-usage-tooltipTitle">
-                            {formatPointLabel(activePoint.bucketMs, granularity)}
+                          <div className="dsh-ai-usage-tooltipHeader">
+                            <div className="dsh-ai-usage-tooltipHeaderMeta">
+                              <span className="dsh-ai-usage-tooltipHeaderMain">
+                                {formatPointLabel(activePoint.bucketMs, granularity)}
+                              </span>
+                              <span className="dsh-ai-usage-tooltipHeaderSub">
+                                {t('table.short.total')}
+                              </span>
+                            </div>
+                            <div className="dsh-ai-usage-tooltipHeaderValues">
+                              <span className="dsh-ai-usage-tooltipHeaderMain">{tooltipPrimary}</span>
+                              <span className="dsh-ai-usage-tooltipHeaderSub">{tooltipSecondary}</span>
+                            </div>
                           </div>
                           {activeBucket?.hasSources === true
                             ? (
-                                <>
-                                  <div className="dsh-ai-usage-tooltipRow">
-                                    <span>{t('chart.totalTokens')}</span>
-                                    <span className="dsh-ai-usage-tooltipValue">{formatTokens(activePoint.totalTokens)}</span>
-                                  </div>
-                                  <div className="dsh-ai-usage-tooltipRow">
-                                    <span>{t('chart.tooltipCost')}</span>
-                                    <span className="dsh-ai-usage-tooltipValue">
-                                      {formatCoverageCost(activePoint.costUsd, activeCoverage)}
-                                    </span>
-                                  </div>
-                                  {activeBucket.groups.length > 0
-                                    ? (
-                                        <>
-                                          {tooltipSourceBudget.visibleCount > 0
-                                            ? (
-                                                <div className="dsh-ai-usage-sourceList">
-                                                  {activeBucket.groups
-                                                    .slice(0, tooltipSourceBudget.visibleCount)
-                                                    .map(renderGroupRow)}
-                                                </div>
-                                              )
-                                            : null}
-                                        </>
-                                      )
-                                    : null}
-                                </>
+                                activeBucket.groups.length > 0
+                                  && tooltipSourceBudget.visibleCount > 0
+                                  ? (
+                                      <div className="dsh-ai-usage-sourceList">
+                                        {activeBucket.groups
+                                          .slice(0, tooltipSourceBudget.visibleCount)
+                                          .map(renderGroupRow)}
+                                      </div>
+                                    )
+                                  : null
                               )
                             : (
                                 <>
-                                  <div className="dsh-ai-usage-tooltipRow">
-                                    <span>{t('chart.totalTokens')}</span>
-                                    <span className="dsh-ai-usage-tooltipValue">{formatTokens(activePoint.totalTokens)}</span>
-                                  </div>
                                   <div className="dsh-ai-usage-tooltipRow">
                                     <span>{t('summary.input')}</span>
                                     <span className="dsh-ai-usage-tooltipValue">{formatTokens(activePoint.inputTokens)}</span>
@@ -521,12 +559,6 @@ export function UsageBarChart({
                                   <div className="dsh-ai-usage-tooltipRow">
                                     <span>{t('summary.cacheWrite')}</span>
                                     <span className="dsh-ai-usage-tooltipValue">{formatTokens(activePoint.cacheWriteTokens)}</span>
-                                  </div>
-                                  <div className="dsh-ai-usage-tooltipRow">
-                                    <span>{t('chart.tooltipCost')}</span>
-                                    <span className="dsh-ai-usage-tooltipValue">
-                                      {formatCoverageCost(activePoint.costUsd, activeCoverage)}
-                                    </span>
                                   </div>
                                 </>
                               )}

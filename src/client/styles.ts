@@ -939,22 +939,59 @@ export const USAGE_PAGE_CSS = `
   box-sizing: border-box;
   min-width: 0;
   max-height: ${TOOLTIP_MAX_HEIGHT};
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 11px;
+  line-height: 15px;
   overflow: hidden;
   pointer-events: none;
 }
 
-.dsh-ai-usage-tooltipTitle {
-  margin-bottom: 4px;
+.dsh-ai-usage-tooltipHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+
+.dsh-ai-usage-tooltipHeaderMeta,
+.dsh-ai-usage-tooltipHeaderValues {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dsh-ai-usage-tooltipHeaderMeta {
+  align-items: flex-start;
+}
+
+.dsh-ai-usage-tooltipHeaderValues {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.dsh-ai-usage-tooltipHeaderMain {
   color: var(--dsw-alias-label-primary);
-  font-weight: 500;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-tooltipHeaderValues .dsh-ai-usage-tooltipHeaderMain,
+.dsh-ai-usage-tooltipHeaderValues .dsh-ai-usage-tooltipHeaderSub {
+  font-family: ${MONO_FONT};
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-ai-usage-tooltipHeaderSub {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 13px;
   white-space: nowrap;
 }
 
@@ -962,14 +999,18 @@ export const USAGE_PAGE_CSS = `
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
-  color: var(--dsw-alias-label-secondary);
+  gap: 10px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 14px;
   white-space: nowrap;
 }
 
 .dsh-ai-usage-tooltipValue {
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
+  font-size: 11px;
+  line-height: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1156,6 +1197,32 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-table th.dsh-ai-usage-num {
   text-align: right;
+}
+
+.dsh-ai-usage-pricingModelHeader {
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-pricingSourceLink {
+  color: var(--dsw-alias-label-tertiary);
+  font-weight: 400;
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-pricingSourceLink:hover {
+    color: var(--dsw-alias-label-secondary);
+    text-decoration: underline;
+  }
+}
+
+.dsh-ai-usage-pricingSourceLink:focus-visible {
+  color: var(--dsw-alias-label-secondary);
+  text-decoration: underline;
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm);
 }
 
 .dsh-ai-usage-sortButton {

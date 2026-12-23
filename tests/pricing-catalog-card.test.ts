@@ -155,12 +155,19 @@ test('renders the pricing catalog table with model/provider rows, price columns,
   assert.ok(byClass(section!, 'dsh-ai-usage-pricingPanel').length === 1)
   const headers = findAllElements(tree, element => element.type === 'th').map(header => collectText(header))
   assert.deepEqual(headers, [
-    'Model',
+    'Model (models.dev)',
     'Input',
     'Output',
     'Cache Read',
     'Cache Write',
   ])
+  const sourceLink = findAllElements(tree, element => element.type === 'a')[0]!
+  assert.ok(sourceLink, 'the model header carries the models.dev source link')
+  assert.equal(sourceLink.props.href, 'https://models.dev')
+  assert.equal(sourceLink.props.target, '_blank')
+  assert.equal(sourceLink.props.rel, 'noopener noreferrer')
+  assert.equal(collectText(sourceLink), '(models.dev)')
+  assert.equal(byClass(sourceLink, 'dsh-ai-usage-pricingSourceLink').length, 1)
   assert.deepEqual(byClass(tree, 'dsh-ai-usage-modelName').map(node => collectText(node)), [
     'gpt-4o',
     'deepseek-chat',

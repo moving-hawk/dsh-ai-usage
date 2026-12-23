@@ -133,6 +133,8 @@ test('UsagePage restores range, granularity, and metric and remembers later chan
     let chart = findElement(tree, 'UsageBarChart')!
     assert.equal(chart.props.metric, 'cost', 'the remembered chart metric is restored')
     assert.equal(findElement(tree, 'BreakdownTable')!.props.metric, 'cost')
+    assert.equal(chart.props.groupBy, 'none')
+    assert.equal(findElement(tree, 'BreakdownTable')!.props.groupBy, 'none')
 
     chart.props.onMetricChange('tokens')
     tree = page.render()
@@ -144,7 +146,12 @@ test('UsagePage restores range, granularity, and metric and remembers later chan
     filterBar.props.onChange({ ...filterBar.props.value, range: '30d', granularity: 'day' })
     tree = page.render()
     stored = JSON.parse(storage.data.get(UI_PREFS_STORAGE_KEY)!) as Record<string, unknown>
-    assert.deepEqual(stored, { preset: '30d', granularity: 'day', metric: 'tokens' })
+    assert.deepEqual(stored, {
+      preset: '30d',
+      granularity: 'day',
+      metric: 'tokens',
+      groupBy: 'none',
+    })
 
     // A fresh mount reads the persisted values back.
     const remounted = setupPage()
@@ -159,6 +166,45 @@ test('UsagePage restores range, granularity, and metric and remembers later chan
     chart = findElement(nextTree, 'UsageBarChart')!
     assert.equal(chart.props.metric, 'tokens', 'the restored metric survives a reload')
     assert.equal(findElement(nextTree, 'BreakdownTable')!.props.metric, 'tokens')
+    assert.equal(chart.props.groupBy, 'none')
+    page.hooks.dispose()
+    remounted.hooks.dispose()
+  } finally {
+    restore()
+  }
+})
+
+test('UsagePage owns groupBy, persists it, and passes the same mode to chart and table', async () => {
+  const storage = memoryStorage({
+    [UI_PREFS_STORAGE_KEY]: JSON.stringify({ groupBy: 'model', metric: 'cost' }),
+  })
+  const restore = installStorage(storage)
+  try {
+    const page = setupPage()
+    let tree = page.render()
+    page.calls[0]!.resolve({ ok: true, value: queryResult('provider-a') })
+    await page.flush()
+    tree = page.render()
+    assert.equal(findElement(tree, 'UsageBarChart')!.props.groupBy, 'model')
+    assert.equal(findElement(tree, 'BreakdownTable')!.props.groupBy, 'model')
+    assert.equal(typeof findElement(tree, 'BreakdownTable')!.props.onGroupByChange, 'function')
+
+    findElement(tree, 'BreakdownTable')!.props.onGroupByChange('provider')
+    tree = page.render()
+    assert.equal(findElement(tree, 'UsageBarChart')!.props.groupBy, 'provider')
+    assert.equal(findElement(tree, 'BreakdownTable')!.props.groupBy, 'provider')
+    let stored = JSON.parse(storage.data.get(UI_PREFS_STORAGE_KEY)!) as Record<string, unknown>
+    assert.equal(stored.groupBy, 'provider')
+    assert.equal(stored.metric, 'cost', 'saving groupBy preserves the other preferences')
+
+    // A fresh mount restores the remembered shared grouping mode.
+    const remounted = setupPage()
+    let nextTree = remounted.render()
+    remounted.calls[0]!.resolve({ ok: true, value: queryResult('provider-b') })
+    await remounted.flush()
+    nextTree = remounted.render()
+    assert.equal(findElement(nextTree, 'UsageBarChart')!.props.groupBy, 'provider')
+    assert.equal(findElement(nextTree, 'BreakdownTable')!.props.groupBy, 'provider')
     page.hooks.dispose()
     remounted.hooks.dispose()
   } finally {

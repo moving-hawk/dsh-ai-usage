@@ -7231,9 +7231,11 @@ function queryUsage(buckets, matcher, pricingMeta, params, nowMs = Date.now()) {
 			}
 			let source = sources.get(key);
 			if (source === void 0) {
+				const canonicalModel = canonicalModelNameOf(match.entry);
 				source = {
 					provider: bucket.provider,
 					model: bucket.model,
+					...canonicalModel === void 0 ? {} : { canonicalModel },
 					...emptyCounts(),
 					costUsd: 0,
 					pricingStatus

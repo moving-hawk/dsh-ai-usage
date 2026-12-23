@@ -111,8 +111,8 @@ export const CHART_CSS = `
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceList {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 0.5px solid var(--dsw-alias-border-l4);
 }
 
@@ -125,19 +125,19 @@ export const CHART_CSS = `
 
 .dsh-ai-usage-sourceRow {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto auto;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
   column-gap: 6px;
   row-gap: 0;
   align-items: start;
   min-width: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  line-height: 16px;
+  line-height: 15px;
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceRow {
   font-size: 11px;
-  line-height: 15px;
+  line-height: 14px;
 }
 
 .dsh-ai-usage-sourceSwatch {
@@ -168,7 +168,7 @@ export const CHART_CSS = `
   min-width: 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
-  line-height: 14px;
+  line-height: 13px;
   overflow-wrap: anywhere;
 }
 
@@ -176,26 +176,48 @@ export const CHART_CSS = `
   line-height: 13px;
 }
 
+.dsh-ai-usage-sourceValues {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
 .dsh-ai-usage-sourceTokens,
 .dsh-ai-usage-sourceCost {
   min-width: 0;
-  color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
-  font-size: 11px;
-  line-height: 15px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-sourceTokens {
-  grid-column: 3;
-  grid-row: 1;
+.dsh-ai-usage-sourceValueMain {
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT};
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
 }
 
-.dsh-ai-usage-sourceCost {
-  grid-column: 4;
-  grid-row: 1;
+.dsh-ai-usage-sourceValueSub {
+  color: var(--dsw-alias-label-tertiary);
+  font-family: ${MONO_FONT};
+  font-size: 10px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-tooltip .dsh-ai-usage-sourceValueMain {
+  line-height: 14px;
 }
 
 `

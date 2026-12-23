@@ -25,6 +25,9 @@ const MESSAGES: Record<string, string> = {
   'chart.sources': 'Sources',
   'chart.totalTokens': 'Total tokens',
   'chart.tooltipCost': 'Cost',
+  'table.short.total': 'Total',
+  'table.group.providerCount': '{count} providers',
+  'table.group.modelCount': '{count} models',
   'summary.input': 'Input',
   'summary.output': 'Output',
   'summary.cacheRead': 'Cache read',
@@ -58,6 +61,7 @@ function makeSource(
   totalTokens: number,
   costUsd: number,
   pricingStatus = 'matched',
+  canonicalModel?: string,
 ) {
   return {
     provider,
@@ -71,6 +75,7 @@ function makeSource(
     totalTokens,
     costUsd,
     pricingStatus,
+    ...(canonicalModel === undefined ? {} : { canonicalModel }),
   }
 }
 
@@ -85,6 +90,14 @@ function byClass(node: unknown, className: string): JsxElement[] {
     const value = element.props.className
     return typeof value === 'string' && value.split(/\s+/).includes(className)
   })
+}
+
+function headerValues(tooltip: JsxElement): { main: string; sub: string } {
+  const values = byClass(tooltip, 'dsh-ai-usage-tooltipHeaderValues')[0]!
+  return {
+    main: collectText(byClass(values, 'dsh-ai-usage-tooltipHeaderMain')[0]!),
+    sub: collectText(byClass(values, 'dsh-ai-usage-tooltipHeaderSub')[0]!),
+  }
 }
 
 function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
@@ -460,10 +473,11 @@ test('hover and keyboard focus expose bucket sources in the tooltip without pinn
   assert.equal(tooltip.props.role, 'tooltip')
   assert.equal(tooltip.props.id, 'dsh-ai-usage-bar-tooltip')
   assert.equal(byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props['aria-describedby'], 'dsh-ai-usage-bar-tooltip')
-  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 4)
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 5,
+    'the compact tooltip fits all four top sources plus the folded other group')
   assert.deepEqual(
     modelTexts(tooltip),
-    ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'Other'],
+    ['vendor/model-b', 'vendor/model-a', 'vendor/model-c', 'Other', 'vendor/model-d'],
     'the range-wide top-four set is token-based, so model-e folds into Other under cost',
   )
   const tooltipText = collectText(tooltip)
@@ -580,22 +594,25 @@ test('new-source tooltips use the current bucket coverage; only legacy points fa
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
   tree = render()
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
-  let costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
-  assert.equal(collectText(costRow), 'Cost—')
-  assert.doesNotMatch(collectText(costRow), /\$0\.00/)
+  let header = headerValues(tooltip)
+  assert.equal(header.main, '—', 'the cost metric shows an unknown cost quote as the primary value')
+  assert.equal(header.sub, '150')
+  assert.doesNotMatch(collectText(tooltip), /\$0\.00/)
 
   byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onFocus()
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
-  costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
-  assert.equal(collectText(costRow), 'Cost$2.00')
+  header = headerValues(tooltip)
+  assert.equal(header.main, '$2.00')
+  assert.equal(header.sub, '100')
   assert.doesNotMatch(collectText(tooltip), /Known prices only/)
 
   byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onFocus()
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
-  costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow')[1]!
-  assert.equal(collectText(costRow), 'Cost$0.00')
+  header = headerValues(tooltip)
+  assert.equal(header.main, '$0.00')
+  assert.equal(header.sub, '50')
   assert.doesNotMatch(collectText(tooltip), /Known prices only/)
 
   // Legacy points have no per-bucket rows and keep the range-wide coverage without a note.
@@ -604,8 +621,9 @@ test('new-source tooltips use the current bucket coverage; only legacy points fa
   byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
   tree = legacy.render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
-  costRow = byClass(tooltip, 'dsh-ai-usage-tooltipRow').at(-1)!
-  assert.equal(collectText(costRow), 'Cost$0.00')
+  header = headerValues(tooltip)
+  assert.equal(header.main, '$0.00')
+  assert.equal(header.sub, '100')
 })
 
 test('tap and Enter/Space never open a pinned panel, and keyboard movement still moves the roving tabindex', () => {
@@ -770,10 +788,10 @@ test('tooltip edges are clamped to the chart width and long source content hides
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   // First bar sits in the left half: the card is placed beside it on the right.
   assert.equal(tooltip.props.style.left, '126px')
-  assert.equal(tooltip.props.style.top, '102px')
-  assert.equal(tooltip.props.style.maxHeight, '122px')
-  assert.equal(tooltip.props.style.width, '280px')
-  assert.equal(tooltip.props.style.maxWidth, '280px')
+  assert.equal(tooltip.props.style.top, '118px')
+  assert.equal(tooltip.props.style.maxHeight, '106px')
+  assert.equal(tooltip.props.style.width, '248px')
+  assert.equal(tooltip.props.style.maxWidth, '248px')
   assert.equal(tooltip.props.style.minWidth, 0)
   assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
@@ -781,11 +799,11 @@ test('tooltip edges are clamped to the chart width and long source content hides
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   // The rightmost bar is in the right half: the card flips to its left side.
-  assert.equal(tooltip.props.style.left, '362px')
+  assert.equal(tooltip.props.style.left, '394px')
   assert.equal(tooltip.props.style.top, '20.8px')
   assert.equal(tooltip.props.style.maxHeight, '203.2px')
-  assert.equal(tooltip.props.style.width, '280px')
-  assert.equal(tooltip.props.style.maxWidth, '280px')
+  assert.equal(tooltip.props.style.width, '248px')
+  assert.equal(tooltip.props.style.maxWidth, '248px')
   assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
   const autoScrollRules = CHART_CSS.match(/overflow-y\s*:\s*auto/g) ?? []
@@ -810,8 +828,8 @@ test('short-bar tooltips rest above the X-axis baseline and never cover time lab
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   const top = parseFloat(String(tooltip.props.style.top))
   const maxHeight = parseFloat(String(tooltip.props.style.maxHeight))
-  assert.equal(top, 134)
-  assert.equal(maxHeight, 90)
+  assert.equal(top, 116)
+  assert.equal(maxHeight, 108)
   assert.equal(top + maxHeight, 224, 'the card bottom stops above the 36px axis band')
   assert.ok(top + maxHeight < 232, 'the card bottom stays above the plot baseline')
   const xLabels = findAllElements(tree, element => element.type === 'text' && element.props.y === 252)
@@ -866,4 +884,177 @@ test('metric switch and legend share one header row, and every source shows its 
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendProvider\s*\{[^}]*font-size:\s*(?:10|11)px/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-sourceSwatch\s*\{[^}]*border-radius:\s*2px/)
   assert.doesNotMatch(CHART_CSS, /\.dsh-ai-usage-(?:chartLegendSwatch|sourceSwatch)\s*\{[^}]*border-radius:(?!\s*2px)/)
+})
+
+test('tooltip source values stack main and sub lines on the right and flip with the metric', () => {
+  const point = makeSourcePoint(0, [
+    makeSource('deepseek', 'deepseek-v4-flash', 1_000, 2),
+    makeSource('google', 'gemini-4', 500, 5),
+  ])
+  const { render, hooks, UsageBarChart, props } = setup([point])
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+
+  let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  let rows = byClass(tooltip, 'dsh-ai-usage-sourceRow')
+  let values = byClass(rows[0]!, 'dsh-ai-usage-sourceValues')[0]!
+  let main = byClass(values, 'dsh-ai-usage-sourceValueMain')[0]!
+  let sub = byClass(values, 'dsh-ai-usage-sourceValueSub')[0]!
+  assert.match(String(main.props.className), /dsh-ai-usage-sourceTokens/)
+  assert.equal(collectText(main), '1,000')
+  assert.match(String(sub.props.className), /dsh-ai-usage-sourceCost/)
+  assert.equal(collectText(sub), '$2.00')
+  assert.equal(collectText(values), '1,000$2.00', 'tokens are the main (first) line under the token metric')
+
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  rows = byClass(tooltip, 'dsh-ai-usage-sourceRow')
+  assert.equal(collectText(byClass(rows[0]!, 'dsh-ai-usage-sourceModel')[0]!), 'gemini-4')
+  values = byClass(rows[0]!, 'dsh-ai-usage-sourceValues')[0]!
+  main = byClass(values, 'dsh-ai-usage-sourceValueMain')[0]!
+  sub = byClass(values, 'dsh-ai-usage-sourceValueSub')[0]!
+  assert.match(String(main.props.className), /dsh-ai-usage-sourceCost/)
+  assert.equal(collectText(main), '$5.00')
+  assert.match(String(sub.props.className), /dsh-ai-usage-sourceTokens/)
+  assert.equal(collectText(sub), '500')
+  assert.equal(collectText(values), '$5.00500', 'cost becomes the main (first) line under the cost metric')
+})
+
+test('tooltip header is a two-line date/total summary whose main and sub values flip with the metric', () => {
+  const point = makeSourcePoint(0, [makeSource('openai', 'vendor/gpt-4o', 1_000, 2)])
+  const { render, hooks, UsageBarChart, props } = setup([point])
+  let tree = render()
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-tooltipTitle').length, 0)
+  const header = byClass(tooltip, 'dsh-ai-usage-tooltipHeader')[0]!
+  assert.ok(header)
+  const meta = byClass(header, 'dsh-ai-usage-tooltipHeaderMeta')[0]!
+  assert.equal(byClass(meta, 'dsh-ai-usage-tooltipHeaderMain').length, 1)
+  assert.notEqual(collectText(byClass(meta, 'dsh-ai-usage-tooltipHeaderMain')[0]!), '')
+  assert.equal(collectText(byClass(meta, 'dsh-ai-usage-tooltipHeaderSub')[0]!), 'Total')
+  assert.deepEqual(headerValues(tooltip), { main: '1,000', sub: '$2.00' })
+  assert.equal(byClass(tooltip, 'dsh-ai-usage-tooltipRow').length, 0,
+    'sources replace the old three-line title and summary rows')
+
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.deepEqual(headerValues(tooltip), { main: '$2.00', sub: '1,000' })
+
+  // Legacy points keep their compact token breakdown rows below the same header.
+  const legacy = setup([makePoint(0, 100, 2)], { metric: 'cost' })
+  let legacyTree = legacy.render()
+  byClass(legacyTree, 'dsh-ai-usage-barSlot')[0]!.props.onFocus()
+  legacyTree = legacy.render()
+  const legacyTooltip = byClass(legacyTree, 'dsh-ai-usage-tooltip')[0]!
+  assert.deepEqual(headerValues(legacyTooltip), { main: '$2.00', sub: '100' })
+  assert.equal(byClass(legacyTooltip, 'dsh-ai-usage-tooltipRow').length, 4)
+})
+
+test('chart model grouping merges aligned cross-provider sources and keeps colors stable across metrics', () => {
+  const point = makeSourcePoint(0, [
+    makeSource('openai', 'DeepSeek-V4.1-Flash', 100, 1, 'matched', 'deepseek-v4.1-flash'),
+    makeSource(
+      'fireworks',
+      'accounts/fireworks/models/deepseek-v4.1-flash',
+      80,
+      2,
+      'matched',
+      'deepseek-v4.1-flash',
+    ),
+    makeSource('google', 'gemini-4', 60, 3),
+    makeSource('deepseek-ai', 'deepseek-ai/Qwen-3:free', 20, 0, 'free'),
+  ])
+  const { render, hooks, UsageBarChart, props } = setup([point], { groupBy: 'model' })
+  let tree = render()
+  const legendLabels = (node: unknown): string[] =>
+    byClass(node, 'dsh-ai-usage-chartLegendModel').map(element => collectText(element))
+  const legendSubtitles = (node: unknown): string[] =>
+    byClass(node, 'dsh-ai-usage-chartLegendProvider').map(element => collectText(element))
+  const legendSwatches = (node: unknown): string[] =>
+    byClass(node, 'dsh-ai-usage-chartLegendSwatch').map(element => String(element.props.className))
+  assert.deepEqual(legendLabels(tree), ['deepseek-v4.1-flash', 'gemini-4', 'Qwen-3'])
+  assert.deepEqual(legendSubtitles(tree), ['2 providers', 'google', 'deepseek-ai'])
+  const swatches = legendSwatches(tree)
+  assert.equal(new Set(swatches).size, 3)
+  assert.equal(byClass(tree, 'dsh-ai-usage-barSegment').length, 3,
+    'each aligned model group is one stacked segment in the bucket')
+
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.deepEqual(
+    byClass(tooltip, 'dsh-ai-usage-sourceModel').map(element => collectText(element)),
+    ['deepseek-v4.1-flash', 'gemini-4', 'Qwen-3'],
+  )
+  assert.deepEqual(
+    byClass(tooltip, 'dsh-ai-usage-sourceProvider').map(element => collectText(element)),
+    ['2 providers', 'google', 'deepseek-ai'],
+  )
+  let deepseekValues = byClass(byClass(tooltip, 'dsh-ai-usage-sourceRow')[0]!, 'dsh-ai-usage-sourceValues')[0]!
+  assert.equal(collectText(byClass(deepseekValues, 'dsh-ai-usage-sourceValueMain')[0]!), '180')
+  assert.equal(collectText(byClass(deepseekValues, 'dsh-ai-usage-sourceValueSub')[0]!), '$3.00')
+
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  assert.deepEqual(legendLabels(tree), ['deepseek-v4.1-flash', 'gemini-4', 'Qwen-3'])
+  assert.deepEqual(legendSubtitles(tree), ['2 providers', 'google', 'deepseek-ai'])
+  assert.deepEqual(legendSwatches(tree), swatches, 'color slots stay fixed across the metric switch')
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  const costRow = byClass(tooltip, 'dsh-ai-usage-sourceRow')[0]!
+  const costValues = byClass(costRow, 'dsh-ai-usage-sourceValues')[0]!
+  assert.equal(collectText(byClass(costValues, 'dsh-ai-usage-sourceValueMain')[0]!), '$3.00')
+  assert.equal(collectText(byClass(costValues, 'dsh-ai-usage-sourceValueSub')[0]!), '180')
+})
+
+test('chart provider grouping folds models per provider and shows model count subtitles', () => {
+  const point = makeSourcePoint(0, [
+    makeSource('openai', 'gpt-4o', 50, 1),
+    makeSource('openai', 'gpt-4o-mini', 30, 2),
+    makeSource('anthropic', 'claude-sonnet', 40, 3),
+  ])
+  const { render, hooks, UsageBarChart, props } = setup([point], { groupBy: 'provider' })
+  let tree = render()
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-chartLegendModel').map(element => collectText(element)),
+    ['openai', 'anthropic'],
+  )
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-chartLegendProvider').map(element => collectText(element)),
+    ['2 models', 'claude-sonnet'],
+  )
+  assert.equal(byClass(tree, 'dsh-ai-usage-barSegment').length, 2)
+  const swatches = byClass(tree, 'dsh-ai-usage-chartLegendSwatch').map(element => String(element.props.className))
+
+  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  tree = render()
+  const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
+  assert.deepEqual(
+    byClass(tooltip, 'dsh-ai-usage-sourceModel').map(element => collectText(element)),
+    ['openai', 'anthropic'],
+  )
+  assert.deepEqual(
+    byClass(tooltip, 'dsh-ai-usage-sourceProvider').map(element => collectText(element)),
+    ['2 models', 'claude-sonnet'],
+  )
+  const rowValues = byClass(tooltip, 'dsh-ai-usage-sourceRow')
+    .map(row => collectText(byClass(row, 'dsh-ai-usage-sourceValues')[0]!))
+  assert.deepEqual(rowValues, ['80$3.00', '40$3.00'])
+
+  tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-chartLegendSwatch').map(element => String(element.props.className)),
+    swatches,
+  )
+  assert.deepEqual(
+    byClass(tree, 'dsh-ai-usage-chartLegendModel').map(element => collectText(element)),
+    ['openai', 'anthropic'],
+  )
 })

@@ -63,6 +63,19 @@ function priceHeader(label: string) {
   )
 }
 
+function catalogSourceLink() {
+  return (
+    <a
+      className="dsh-ai-usage-pricingSourceLink"
+      href="https://models.dev"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      (models.dev)
+    </a>
+  )
+}
+
 function priceCell(value: number | null) {
   return <td className="dsh-ai-usage-num">{formatCatalogPrice(value)}</td>
 }
@@ -140,7 +153,10 @@ export function PricingCatalogCard({ t, connection, refreshTick = 0 }: PricingCa
               <table className="dsh-ai-usage-table">
                 <thead>
                   <tr>
-                    <th scope="col">{t('pricing.model')}</th>
+                    <th scope="col" className="dsh-ai-usage-pricingModelHeader">
+                      {t('pricing.model')}{' '}
+                      {catalogSourceLink()}
+                    </th>
                     {priceHeader(t('pricing.input'))}
                     {priceHeader(t('pricing.output'))}
                     {priceHeader(t('pricing.cacheRead'))}

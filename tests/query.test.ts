@@ -611,8 +611,12 @@ function assertPointReconciles(point: UsageSeriesPoint): void {
     )
     assert.equal('sessionId' in source, false)
     assert.equal('sessions' in source, false)
+    if ('canonicalModel' in source) {
+      assert.equal(typeof source.canonicalModel, 'string')
+      assert.notEqual(source.canonicalModel, '')
+    }
     assert.deepEqual(
-      Object.keys(source).sort(),
+      Object.keys(source).filter(key => key !== 'canonicalModel').sort(),
       [
         'cacheReadTokens',
         'cacheWriteTokens',

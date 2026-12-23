@@ -4,6 +4,7 @@
  * one-screen fallback stacking on narrow ones.
  */
 import { useEffect, useReducer, useRef, useState } from 'react'
+import type { BreakdownGroupBy } from '../breakdown-group.ts'
 import type { ChartMetric } from '../chart-scale.ts'
 import { computeCostCoverage } from '../cost-coverage.ts'
 import { formatCompactCount, formatShortDateTimeLocal } from '../format.ts'
@@ -91,6 +92,7 @@ function RefreshIcon() {
 export function UsagePage({ t, connection }: UsagePageProps) {
   const [filter, setFilter] = useState<FilterBarValue>(createInitialFilterValue)
   const [metric, setMetric] = useState<ChartMetric>(() => loadUiPrefs().metric ?? 'tokens')
+  const [groupBy, setGroupBy] = useState<BreakdownGroupBy>(() => loadUiPrefs().groupBy ?? 'none')
   const [feedback, setFeedback] = useState<'idle' | 'refreshed'>('idle')
   const [refreshing, setRefreshing] = useState(false)
   const [state, dispatch] = useReducer(usageQueryReducer, undefined, createUsageQueryState)
@@ -107,6 +109,10 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   useEffect(() => {
     saveUiPrefs({ metric })
   }, [metric])
+
+  useEffect(() => {
+    saveUiPrefs({ groupBy })
+  }, [groupBy])
 
   useEffect(() => {
     // Missing or reversed custom dates never issue a request; the filter bar
@@ -296,10 +302,17 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       granularity={visible.params.granularity ?? filter.granularity}
                       metric={metric}
                       onMetricChange={setMetric}
+                      groupBy={groupBy}
                       costCoverage={costCoverage}
                       t={t}
                     />
-                    <BreakdownTable rows={visible.result.breakdown} t={t} metric={metric} />
+                    <BreakdownTable
+                      rows={visible.result.breakdown}
+                      t={t}
+                      metric={metric}
+                      groupBy={groupBy}
+                      onGroupByChange={setGroupBy}
+                    />
                     <div style={{ minWidth: 0 }}>
                       <PricingCatalogCard
                         t={t}

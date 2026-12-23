@@ -31,6 +31,10 @@ export interface BreakdownTableProps {
   t: Translate
   /** Active chart metric; swaps the main/sub lines of double-value columns. */
   metric?: ChartMetric
+  /** Controlled grouping mode shared with the chart; omitted keeps local state. */
+  groupBy?: BreakdownGroupBy
+  /** Change handler for the controlled grouping mode. */
+  onGroupByChange?: (groupBy: BreakdownGroupBy) => void
 }
 
 const STATUS_KEYS: Record<PricingStatus, string> = {
@@ -210,17 +214,24 @@ function secondaryName(
  * @param props - aggregated rows and translator.
  * @returns breakdown panel element.
  */
-export function BreakdownTable({ rows, t, metric = 'tokens' }: BreakdownTableProps) {
+export function BreakdownTable({
+  rows,
+  t,
+  metric = 'tokens',
+  groupBy: controlledGroupBy,
+  onGroupByChange,
+}: BreakdownTableProps) {
   // The Host emits an `unknown / unknown` zero-usage placeholder row for a
   // range with nothing to attribute; keep non-zero unknown rows and drop only
   // the fully empty placeholder before sorting and counting displayed rows.
   const [query, setQuery] = useState('')
-  const [groupBy, setGroupBy] = useState<BreakdownGroupBy>(() => loadUiPrefs().groupBy ?? 'none')
+  const [localGroupBy, setLocalGroupBy] = useState<BreakdownGroupBy>(() => loadUiPrefs().groupBy ?? 'none')
+  const groupBy = controlledGroupBy ?? localGroupBy
   const [sort, setSort] = useState<BreakdownSortState | null>(() => loadUiPrefs().sort ?? null)
   const [groupMenuOpen, setGroupMenuOpen] = useState(false)
   useEffect(() => {
-    saveUiPrefs({ groupBy })
-  }, [groupBy])
+    if (controlledGroupBy === undefined) saveUiPrefs({ groupBy: localGroupBy })
+  }, [controlledGroupBy, localGroupBy])
   useEffect(() => {
     saveUiPrefs({ sort })
   }, [sort])
@@ -234,6 +245,10 @@ export function BreakdownTable({ rows, t, metric = 'tokens' }: BreakdownTablePro
     value,
     label: t(`table.groupBy.${value}`),
   }))
+  const changeGroupBy = (next: BreakdownGroupBy): void => {
+    if (onGroupByChange !== undefined) onGroupByChange(next)
+    else if (controlledGroupBy === undefined) setLocalGroupBy(next)
+  }
   const sortableHeader = (
     column: BreakdownSortColumn,
     short: string,
@@ -375,7 +390,7 @@ export function BreakdownTable({ rows, t, metric = 'tokens' }: BreakdownTablePro
                   ariaLabel={t('table.groupByLabel')}
                   value={groupBy}
                   options={groupChoices}
-                  onChange={(next) => { setGroupBy(next as BreakdownGroupBy) }}
+                  onChange={(next) => { changeGroupBy(next as BreakdownGroupBy) }}
                   open={groupMenuOpen}
                   onOpenChange={setGroupMenuOpen}
                   placement="up"

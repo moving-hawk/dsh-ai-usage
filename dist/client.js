@@ -1343,14 +1343,15 @@ function secondaryName(row, groupBy, t) {
 * @param props - aggregated rows and translator.
 * @returns breakdown panel element.
 */
-function BreakdownTable({ rows, t, metric = "tokens" }) {
+function BreakdownTable({ rows, t, metric = "tokens", groupBy: controlledGroupBy, onGroupByChange }) {
 	const [query, setQuery] = (0, react.useState)("");
-	const [groupBy, setGroupBy] = (0, react.useState)(() => loadUiPrefs().groupBy ?? "none");
+	const [localGroupBy, setLocalGroupBy] = (0, react.useState)(() => loadUiPrefs().groupBy ?? "none");
+	const groupBy = controlledGroupBy ?? localGroupBy;
 	const [sort, setSort] = (0, react.useState)(() => loadUiPrefs().sort ?? null);
 	const [groupMenuOpen, setGroupMenuOpen] = (0, react.useState)(false);
 	(0, react.useEffect)(() => {
-		saveUiPrefs({ groupBy });
-	}, [groupBy]);
+		if (controlledGroupBy === void 0) saveUiPrefs({ groupBy: localGroupBy });
+	}, [controlledGroupBy, localGroupBy]);
 	(0, react.useEffect)(() => {
 		saveUiPrefs({ sort });
 	}, [sort]);
@@ -1362,6 +1363,10 @@ function BreakdownTable({ rows, t, metric = "tokens" }) {
 		value,
 		label: t(`table.groupBy.${value}`)
 	}));
+	const changeGroupBy = (next) => {
+		if (onGroupByChange !== void 0) onGroupByChange(next);
+		else if (controlledGroupBy === void 0) setLocalGroupBy(next);
+	};
 	const sortableHeader = (column, short, full) => colHeader({
 		short,
 		full,
@@ -1490,7 +1495,7 @@ function BreakdownTable({ rows, t, metric = "tokens" }) {
 				value: groupBy,
 				options: groupChoices,
 				onChange: (next) => {
-					setGroupBy(next);
+					changeGroupBy(next);
 				},
 				open: groupMenuOpen,
 				onOpenChange: setGroupMenuOpen,
@@ -1999,6 +2004,15 @@ function priceHeader(label) {
 		children: label
 	});
 }
+function catalogSourceLink() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+		className: "dsh-ai-usage-pricingSourceLink",
+		href: "https://models.dev",
+		target: "_blank",
+		rel: "noopener noreferrer",
+		children: "(models.dev)"
+	});
+}
 function priceCell(value) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 		className: "dsh-ai-usage-num",
@@ -2074,9 +2088,14 @@ function PricingCatalogCard({ t, connection, refreshTick = 0 }) {
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
 				className: "dsh-ai-usage-table",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("th", {
 						scope: "col",
-						children: t("pricing.model")
+						className: "dsh-ai-usage-pricingModelHeader",
+						children: [
+							t("pricing.model"),
+							" ",
+							catalogSourceLink()
+						]
 					}),
 					priceHeader(t("pricing.input")),
 					priceHeader(t("pricing.output")),
@@ -2462,6 +2481,16 @@ function chartHasData(metric, seriesLength, coverage) {
 const TOP_SOURCE_LIMIT = 4;
 /** Number of distinct host-theme palette slots. */
 const SOURCE_COLOR_COUNT = 4;
+const PRICING_STATUS_RANK = {
+	free: 0,
+	matched: 1,
+	reference: 2,
+	"no-price": 3,
+	unmatched: 4
+};
+function weakerPricingStatus(left, right) {
+	return PRICING_STATUS_RANK[left] >= PRICING_STATUS_RANK[right] ? left : right;
+}
 function finiteNonNegative(value) {
 	return Number.isFinite(value) && value > 0 ? value : 0;
 }
@@ -2485,6 +2514,26 @@ function sourceKey(provider, model) {
 	return `${provider}\u0000${model}`;
 }
 /**
+* Stable aggregation key for one source under the active chart grouping mode.
+* `model` previews the same alignment as the breakdown table (`canonicalModel`
+* first, otherwise normalized path/channel-suffix cleanup); `provider` folds
+* every model of a provider together.
+* @param source - raw provider/model source.
+* @param groupBy - breakdown grouping mode mirrored by the chart.
+* @returns aggregation key.
+*/
+function chartGroupKey(source, groupBy) {
+	if (groupBy === "model") return `model\u0000${modelMergeKey(source)}`;
+	if (groupBy === "provider") return `provider\u0000${source.provider}`;
+	return sourceKey(source.provider, source.model);
+}
+function formatProviderCount(count, labels) {
+	return labels?.providerCount?.(count) ?? `${count} providers`;
+}
+function formatModelCount(count, labels) {
+	return labels?.modelCount?.(count) ?? `${count} models`;
+}
+/**
 * Compact model label for legends and tooltips: the segment after the last
 * `/` (e.g. `deepseek/deepseek-chat` -> `deepseek-chat`), falling back to the
 * full id when stripping would leave nothing.
@@ -2498,9 +2547,6 @@ function shortModelName(model) {
 	const short = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
 	return short === "" ? trimmed : short;
 }
-function sourceMetricValue(source, metric) {
-	return finiteNonNegative(metric === "tokens" ? source.totalTokens : source.costUsd);
-}
 /**
 * Read the optional source array from a series point. An absent or empty array
 * means the point is rendered with the legacy single-bar fallback.
@@ -2513,8 +2559,11 @@ function readSources(point) {
 }
 function compareRows(left, right) {
 	if (left.value !== right.value) return right.value - left.value;
-	if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
-	return left.model < right.model ? -1 : left.model > right.model ? 1 : 0;
+	const leftProvider = left.provider ?? "";
+	const rightProvider = right.provider ?? "";
+	if (leftProvider !== rightProvider) return leftProvider < rightProvider ? -1 : 1;
+	if (left.model !== right.model) return left.model < right.model ? -1 : 1;
+	return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
 }
 function compareGroups(left, right) {
 	if (left.value !== right.value) return right.value - left.value;
@@ -2524,37 +2573,98 @@ function compareGroups(left, right) {
 	if (leftProvider !== rightProvider) return leftProvider < rightProvider ? -1 : 1;
 	const leftModel = left.model ?? "";
 	const rightModel = right.model ?? "";
-	return leftModel < rightModel ? -1 : leftModel > rightModel ? 1 : 0;
+	if (leftModel !== rightModel) return leftModel < rightModel ? -1 : 1;
+	if (left.label !== right.label) return left.label < right.label ? -1 : 1;
+	return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+}
+function createAggregate(key, source) {
+	return {
+		key,
+		provider: source.provider,
+		model: source.model,
+		totalTokens: 0,
+		costUsd: 0,
+		knownCostUsd: 0,
+		hasKnownCost: false,
+		hasUnknownCost: false,
+		pricingStatus: source.pricingStatus,
+		providers: /* @__PURE__ */ new Set(),
+		models: /* @__PURE__ */ new Map(),
+		displayFallback: "",
+		memberCount: 0
+	};
+}
+function addSourceToAggregate(aggregate, source) {
+	const totalTokens = finiteNonNegative(source.totalTokens);
+	const costUsd = finiteNonNegative(source.costUsd);
+	const unknown = isUnknownPricingStatus(source.pricingStatus);
+	aggregate.totalTokens += totalTokens;
+	aggregate.costUsd += costUsd;
+	if (unknown) aggregate.hasUnknownCost = true;
+	else {
+		aggregate.knownCostUsd += costUsd;
+		aggregate.hasKnownCost = true;
+	}
+	aggregate.pricingStatus = aggregate.memberCount === 0 ? source.pricingStatus : weakerPricingStatus(aggregate.pricingStatus, source.pricingStatus);
+	aggregate.providers.add(source.provider);
+	const modelKey = modelMergeKey(source);
+	if (!aggregate.models.has(modelKey)) aggregate.models.set(modelKey, displayModelName(source));
+	const display = displayModelName(source);
+	if (typeof source.canonicalModel === "string" && source.canonicalModel.trim() !== "") {
+		if (aggregate.displayCanonical === void 0) aggregate.displayCanonical = display;
+	} else if (aggregate.displayFallback === "") aggregate.displayFallback = display;
+	aggregate.memberCount += 1;
+}
+function viewOf(aggregate, groupBy, labels) {
+	if (groupBy === "none") return {
+		label: aggregate.model,
+		legendLabel: shortModelName(aggregate.model) || aggregate.model,
+		subtitle: aggregate.provider,
+		provider: aggregate.provider,
+		model: aggregate.model
+	};
+	if (groupBy === "model") {
+		const display = aggregate.displayCanonical ?? aggregate.displayFallback;
+		const providers = [...aggregate.providers].sort();
+		const count = providers.length;
+		const single = count === 1 ? providers[0] : void 0;
+		return {
+			label: display,
+			legendLabel: display,
+			subtitle: count === 0 ? void 0 : count === 1 ? single : formatProviderCount(count, labels),
+			provider: single,
+			model: display
+		};
+	}
+	const provider = aggregate.provider;
+	const count = aggregate.models.size;
+	const singleModel = count === 1 ? aggregate.models.values().next().value : void 0;
+	return {
+		label: provider,
+		legendLabel: provider,
+		subtitle: count === 0 ? void 0 : count === 1 ? singleModel : formatModelCount(count, labels),
+		provider,
+		model: singleModel
+	};
 }
 /**
 * Aggregate range-wide totals without depending on the active metric, so the
 * top-four set and their color slots stay stable when switching Token/金额.
 */
-function aggregateSources(points) {
+function aggregateSources(points, groupBy) {
 	const totals = /* @__PURE__ */ new Map();
 	for (const point of points) {
 		const sources = readSources(point);
 		if (sources === void 0) continue;
 		for (const source of sources) {
 			if (!isMeaningfulSource(source)) continue;
-			const key = sourceKey(source.provider, source.model);
+			const key = chartGroupKey(source, groupBy);
 			const existing = totals.get(key);
-			const totalTokens = finiteNonNegative(source.totalTokens);
-			const costUsd = finiteNonNegative(source.costUsd);
-			const knownCostUsd = isUnknownPricingStatus(source.pricingStatus) ? 0 : costUsd;
-			if (existing === void 0) totals.set(key, {
-				key,
-				provider: source.provider,
-				model: source.model,
-				totalTokens,
-				costUsd,
-				knownCostUsd
-			});
-			else {
-				existing.totalTokens += totalTokens;
-				existing.costUsd += costUsd;
-				existing.knownCostUsd += knownCostUsd;
-			}
+			if (existing === void 0) {
+				const created = createAggregate(key, source);
+				addSourceToAggregate(created, source);
+				totals.set(key, created);
+			} else addSourceToAggregate(existing, source);
 		}
 	}
 	return [...totals.values()].sort((left, right) => {
@@ -2563,8 +2673,9 @@ function aggregateSources(points) {
 		return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
 	});
 }
-function aggregateMetricValue(aggregate, metric) {
-	return metric === "tokens" ? aggregate.totalTokens : aggregate.costUsd;
+function aggregateMetricValue(aggregate, metric, groupBy) {
+	if (metric === "tokens") return aggregate.totalTokens;
+	return groupBy === "none" ? aggregate.costUsd : aggregate.knownCostUsd;
 }
 /**
 * Assign palette slots by the stable token-rank order of the top sources, so
@@ -2574,29 +2685,6 @@ function assignColorSlots(topKeys) {
 	const slots = /* @__PURE__ */ new Map();
 	topKeys.slice(0, 4).forEach((key, index) => slots.set(key, index));
 	return slots;
-}
-function legendLabels(entries) {
-	return new Map(entries.map((entry) => [entry.key, {
-		label: shortModelName(entry.model) || entry.model,
-		provider: entry.provider
-	}]));
-}
-function sourceRow(source, isTop, colorSlot, metric) {
-	const unknown = isUnknownPricingStatus(source.pricingStatus);
-	return {
-		key: sourceKey(source.provider, source.model),
-		provider: source.provider,
-		model: source.model,
-		totalTokens: finiteNonNegative(source.totalTokens),
-		costUsd: finiteNonNegative(source.costUsd),
-		pricingStatus: source.pricingStatus,
-		isTop,
-		colorSlot,
-		knownCostUsd: unknown ? 0 : finiteNonNegative(source.costUsd),
-		hasKnownCost: !unknown,
-		hasUnknownCost: unknown,
-		value: sourceMetricValue(source, metric)
-	};
 }
 function sourceCoverage(sources) {
 	let hasKnown = false;
@@ -2610,7 +2698,7 @@ function sourceCoverage(sources) {
 	if (hasKnown && hasUnknown) return "partial";
 	return hasUnknown ? "none" : "full";
 }
-function bucketPlan(point, metric, topKeys, colorByKey) {
+function bucketPlan(point, metric, topKeys, colorByKey, groupBy, labels, otherLabel) {
 	const rawSources = point.sources;
 	const hasSourceField = Array.isArray(rawSources);
 	const sources = readSources(point);
@@ -2631,19 +2719,47 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 		groups: [],
 		coverage: "empty"
 	};
-	const rows = meaningfulSources.map((source) => {
-		const key = sourceKey(source.provider, source.model);
-		const isTop = topKeys.has(key);
-		const slot = colorByKey.get(key);
-		return sourceRow(source, isTop, isTop && slot !== void 0 ? slot : "other", metric);
+	const grouped = /* @__PURE__ */ new Map();
+	for (const source of meaningfulSources) {
+		const key = chartGroupKey(source, groupBy);
+		const existing = grouped.get(key);
+		if (existing === void 0) {
+			const created = createAggregate(key, source);
+			addSourceToAggregate(created, source);
+			grouped.set(key, created);
+		} else addSourceToAggregate(existing, source);
+	}
+	const rows = [...grouped.values()].map((aggregate) => {
+		const view = viewOf(aggregate, groupBy, labels);
+		const isTop = topKeys.has(aggregate.key);
+		const slot = colorByKey.get(aggregate.key);
+		return {
+			key: aggregate.key,
+			provider: view.provider ?? "",
+			model: view.model ?? "",
+			label: view.label,
+			subtitle: view.subtitle,
+			totalTokens: aggregate.totalTokens,
+			costUsd: aggregate.costUsd,
+			pricingStatus: aggregate.pricingStatus,
+			isTop,
+			colorSlot: isTop && slot !== void 0 ? slot : "other",
+			knownCostUsd: aggregate.knownCostUsd,
+			hasKnownCost: aggregate.hasKnownCost,
+			hasUnknownCost: aggregate.hasUnknownCost,
+			value: metric === "tokens" ? aggregate.totalTokens : groupBy === "none" ? aggregate.costUsd : aggregate.knownCostUsd,
+			memberCount: aggregate.memberCount
+		};
 	}).sort(compareRows);
 	const groups = [];
 	const otherRows = [];
 	for (const row of rows) if (row.isTop) groups.push({
 		key: row.key,
 		kind: "source",
-		provider: row.provider,
-		model: row.model,
+		provider: row.provider === "" ? void 0 : row.provider,
+		model: row.model === "" ? void 0 : row.model,
+		label: row.label,
+		subtitle: row.subtitle,
 		totalTokens: row.totalTokens,
 		costUsd: row.costUsd,
 		pricingStatus: row.pricingStatus,
@@ -2652,7 +2768,7 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 		hasUnknownCost: row.hasUnknownCost,
 		value: row.value,
 		colorSlot: row.colorSlot,
-		memberCount: 1
+		memberCount: row.memberCount
 	});
 	else otherRows.push(row);
 	if (otherRows.length > 0) {
@@ -2660,6 +2776,7 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 		groups.push({
 			key: "other",
 			kind: "other",
+			label: otherLabel,
 			totalTokens: otherRows.reduce((sum, row) => sum + row.totalTokens, 0),
 			costUsd: otherRows.reduce((sum, row) => sum + row.costUsd, 0),
 			knownCostUsd,
@@ -2667,7 +2784,7 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 			hasUnknownCost: otherRows.some((row) => row.hasUnknownCost),
 			value: otherRows.reduce((sum, row) => sum + row.value, 0),
 			colorSlot: "other",
-			memberCount: otherRows.length
+			memberCount: otherRows.reduce((sum, row) => sum + row.memberCount, 0)
 		});
 	}
 	groups.sort(compareGroups);
@@ -2685,23 +2802,23 @@ function bucketPlan(point, metric, topKeys, colorByKey) {
 * @param otherLabel - localized label for the folded `other` legend entry.
 * @returns top source keys, legend entries, and per-bucket rows/groups.
 */
-function buildChartSourcePlan(points, metric, otherLabel) {
-	const aggregates = aggregateSources(points);
+function buildChartSourcePlan(points, metric, otherLabel, groupBy = "none", labels) {
+	const aggregates = aggregateSources(points, groupBy);
 	const topAggregates = aggregates.slice(0, 4);
 	const topKeys = topAggregates.map((entry) => entry.key);
 	const topKeySet = new Set(topKeys);
 	const colorByKey = assignColorSlots(topKeys);
-	const labels = legendLabels(topAggregates);
 	const legend = topAggregates.map((entry) => {
 		const slot = colorByKey.get(entry.key);
-		const labeled = labels.get(entry.key) ?? { label: shortModelName(entry.model) };
+		const view = viewOf(entry, groupBy, labels);
 		return {
 			key: entry.key,
 			kind: "source",
-			provider: labeled.provider,
-			model: entry.model,
-			label: labeled.label,
-			value: aggregateMetricValue(entry, metric),
+			provider: view.provider,
+			model: view.model,
+			label: view.legendLabel,
+			subtitle: view.subtitle,
+			value: aggregateMetricValue(entry, metric, groupBy),
 			colorSlot: slot === void 0 ? "other" : slot
 		};
 	});
@@ -2709,14 +2826,14 @@ function buildChartSourcePlan(points, metric, otherLabel) {
 		key: "other",
 		kind: "other",
 		label: otherLabel,
-		value: aggregates.slice(4).reduce((sum, entry) => sum + aggregateMetricValue(entry, metric), 0),
+		value: aggregates.slice(4).reduce((sum, entry) => sum + aggregateMetricValue(entry, metric, groupBy), 0),
 		colorSlot: "other"
 	});
 	return {
 		hasSources: aggregates.length > 0,
 		topKeys,
 		legend,
-		buckets: points.map((point) => bucketPlan(point, metric, topKeySet, colorByKey))
+		buckets: points.map((point) => bucketPlan(point, metric, topKeySet, colorByKey, groupBy, labels, otherLabel))
 	};
 }
 /**
@@ -2737,28 +2854,35 @@ function sourceCostLabel(row) {
 * labels such as `05:00` or `08:00`.
 */
 const TOOLTIP_BOTTOM_RESERVE = 36;
-/** Estimated tooltip height for padding, title, and the two summary rows. */
-const TOOLTIP_FIXED_HEIGHT = 90;
+/**
+* Estimated tooltip height for compact padding, border, the two-line
+* date/total header, and the source-list separator.
+*/
+const TOOLTIP_FIXED_HEIGHT = 52;
 /** Estimated height reserved for the "click to see all" hint row. */
 const TOOLTIP_HINT_HEIGHT = 20;
-const TOOLTIP_SOURCE_LINE_HEIGHT = 15;
-const TOOLTIP_SOURCE_MIN_ROW_HEIGHT = 30;
+/** Main/sub line heights of a compact two-line source row. */
+const TOOLTIP_SOURCE_MAIN_LINE_HEIGHT = 14;
+const TOOLTIP_SOURCE_SUB_LINE_HEIGHT = 13;
+const TOOLTIP_SOURCE_MIN_ROW_HEIGHT = 27;
 /**
-* Horizontal space reserved in a source row for the swatch, gaps, and the two
-* right-aligned numeric values. The model/provider column wraps inside the
-* remaining width.
+* Horizontal space reserved in a source row for the swatch, gaps, and the
+* single right-aligned column that stacks the two numeric values. The
+* model/provider column wraps inside the remaining width.
 */
-const TOOLTIP_SOURCE_FIXED_WIDTH = 132;
+const TOOLTIP_SOURCE_FIXED_WIDTH = 88;
+/** Height of one compact single-line row in the legacy token breakdown. */
+const TOOLTIP_STATIC_ROW_HEIGHT = 14;
 function estimateTooltipRowHeight(row, maxWidth) {
 	const modelWidth = Math.max(36, maxWidth - TOOLTIP_SOURCE_FIXED_WIDTH);
 	const modelLines = Math.max(1, Math.ceil(row.label.length * 5.8 / modelWidth));
 	const providerChars = row.provider?.length ?? 0;
 	const providerLines = providerChars > 0 ? Math.max(1, Math.ceil(providerChars * 5.6 / modelWidth)) : 0;
-	return Math.max(TOOLTIP_SOURCE_MIN_ROW_HEIGHT, (modelLines + providerLines) * TOOLTIP_SOURCE_LINE_HEIGHT + 2);
+	return Math.max(TOOLTIP_SOURCE_MIN_ROW_HEIGHT, modelLines * TOOLTIP_SOURCE_MAIN_LINE_HEIGHT + providerLines * TOOLTIP_SOURCE_SUB_LINE_HEIGHT + 2);
 }
 function tooltipRowHeights(groupCount, maxWidth, rows) {
 	const total = Math.max(0, Math.floor(groupCount));
-	const fallbackRowHeight = maxWidth >= 240 ? 32 : maxWidth >= 160 ? 38 : 44;
+	const fallbackRowHeight = maxWidth >= 232 ? 29 : maxWidth >= 160 ? 34 : 40;
 	return Array.from({ length: total }, (_, index) => {
 		const row = rows?.[index];
 		return row === void 0 ? fallbackRowHeight : estimateTooltipRowHeight(row, maxWidth);
@@ -2766,9 +2890,9 @@ function tooltipRowHeights(groupCount, maxWidth, rows) {
 }
 /**
 * Decide how many tooltip source groups fit inside the chart frame. Each
-* source shows the model and provider in a wrapping left column and two
-* right-aligned numbers; when row estimates are provided, wrapped model and
-* provider lengths are included.
+* source shows the primary/subtitle lines in a wrapping left column and the
+* two right-aligned values stacked on the right; when row estimates are
+* provided, wrapped label and subtitle lengths are included.
 * The estimate uses the tooltip's clamped max width and the frame's real
 * height. When the full list does not fit, leading groups are kept and one
 * hint row is reserved for the click-through full source panel.
@@ -2813,13 +2937,14 @@ function fitTooltipSources(groupCount, maxWidth, frameHeight, rows) {
 * @param rows - optional labels/providers used to estimate wrapped heights.
 * @returns estimated card height in CSS pixels.
 */
-function estimateTooltipHeight(groupCount, maxWidth, budget, rows) {
+function estimateTooltipHeight(groupCount, maxWidth, budget, rows, staticRowCount = 0) {
 	const visible = tooltipRowHeights(groupCount, maxWidth, rows).slice(0, Math.max(0, budget.visibleCount)).reduce((sum, height) => sum + height, 0);
 	const hint = budget.hiddenCount > 0 ? TOOLTIP_HINT_HEIGHT : 0;
-	return TOOLTIP_FIXED_HEIGHT + visible + hint;
+	const staticRows = Math.max(0, Math.floor(staticRowCount)) * TOOLTIP_STATIC_ROW_HEIGHT;
+	return TOOLTIP_FIXED_HEIGHT + visible + hint + staticRows;
 }
-/** Preferred maximum tooltip width in pixels. */
-const TOOLTIP_MAX_WIDTH = 280;
+/** Preferred maximum tooltip width in pixels (compact two-line value layout). */
+const TOOLTIP_MAX_WIDTH = 248;
 /** Minimum gap between a tooltip and the chart's left/right edge. */
 const TOOLTIP_EDGE_MARGIN = 8;
 /** Horizontal gap between a bar and the beside-it tooltip. */
@@ -2837,7 +2962,7 @@ function placeSideTooltip(input) {
 	const frameWidth = Math.max(0, input.frameWidth);
 	const side = (input.barLeft + input.barRight) / 2 <= frameWidth / 2 ? "right" : "left";
 	const available = side === "right" ? frameWidth - margin - (input.barRight + gap) : input.barLeft - gap - margin;
-	const maxWidth = input.maxWidth ?? 280;
+	const maxWidth = input.maxWidth ?? 248;
 	const width = Math.max(0, Math.min(maxWidth, available));
 	const unclampedLeft = side === "right" ? input.barRight + gap : input.barLeft - gap - width;
 	const left = Math.min(Math.max(unclampedLeft, margin), Math.max(margin, frameWidth - margin - width));
@@ -2915,7 +3040,8 @@ function buildXTicks(count, plotWidth) {
 function sourceColorClass(slot) {
 	return slot === "other" ? "dsh-ai-usage-sourceOther" : `dsh-ai-usage-source${slot}`;
 }
-function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost }) {
+function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, metric }) {
+	const tokensFirst = metric === "tokens";
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "dsh-ai-usage-sourceRow",
 		children: [
@@ -2925,19 +3051,27 @@ function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost }) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "dsh-ai-usage-sourceModel",
-				children: model
+				children: label
 			}),
-			provider === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			subtitle === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "dsh-ai-usage-sourceProvider",
-				children: provider
+				children: subtitle
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-sourceTokens",
-				children: tokens
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "dsh-ai-usage-sourceCost",
-				children: cost
+				className: "dsh-ai-usage-sourceValues",
+				children: tokensFirst ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-sourceTokens dsh-ai-usage-sourceValueMain",
+					children: tokens
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-sourceCost dsh-ai-usage-sourceValueSub",
+					children: cost
+				})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-sourceCost dsh-ai-usage-sourceValueMain",
+					children: cost
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-sourceTokens dsh-ai-usage-sourceValueSub",
+					children: tokens
+				})] })
 			})
 		]
 	}, rowKey);
@@ -2947,7 +3081,7 @@ function renderSourceRow({ rowKey, colorSlot, model, provider, tokens, cost }) {
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, onMetricChange, costCoverage, t }) {
+function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", costCoverage, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
@@ -2982,10 +3116,17 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 		setHoverIndex(null);
 		setFocusIndex(null);
 		setRovingIndex(0);
-	}, [series, metric]);
+	}, [
+		series,
+		metric,
+		groupBy
+	]);
 	const values = series.map((point) => metric === "tokens" ? point.totalTokens : point.costUsd);
 	const hasData = chartHasData(metric, series.length, costCoverage);
-	const sourcePlan = buildChartSourcePlan(series, metric, t("chart.other"));
+	const sourcePlan = buildChartSourcePlan(series, metric, t("chart.other"), groupBy, {
+		providerCount: (count) => t("table.group.providerCount", { count }),
+		modelCount: (count) => t("table.group.modelCount", { count })
+	});
 	const plotWidth = Math.max(1, width - PADDING.left - PADDING.right);
 	const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom;
 	const baseY = PADDING.top + plotHeight;
@@ -3019,20 +3160,24 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 		frameWidth: actualWidth
 	});
 	const tooltipSourceRows = activeBucket?.hasSources === true ? activeBucket.groups.map((group) => ({
-		label: group.kind === "other" ? t("chart.other") : group.model ?? "",
-		provider: group.kind === "other" ? void 0 : group.provider
+		label: group.label,
+		provider: group.subtitle
 	})) : [];
 	const tooltipSourceCount = activeBucket?.hasSources === true ? activeBucket.groups.length : 0;
 	const tooltipSourceBudget = fitTooltipSources(tooltipSourceCount, sideTooltip.width, frameHeight, tooltipSourceRows);
 	const tooltipHeight = estimateTooltipHeight(tooltipSourceCount, sideTooltip.width, {
 		visibleCount: tooltipSourceBudget.visibleCount,
 		hiddenCount: 0
-	}, tooltipSourceRows);
+	}, tooltipSourceRows, activeBucket?.hasSources === true ? 0 : 4);
 	const tooltipTop = tooltipTopForBar({
 		barTop: activeBarTop,
 		cardHeight: tooltipHeight,
 		frameHeight
 	});
+	const activeTokens = activePoint === void 0 ? "" : formatTokens(activePoint.totalTokens);
+	const activeCost = activePoint === void 0 ? "" : formatCoverageCost(activePoint.costUsd, activeCoverage);
+	const tooltipPrimary = metric === "tokens" ? activeTokens : activeCost;
+	const tooltipSecondary = metric === "tokens" ? activeCost : activeTokens;
 	const lastIndex = Math.max(0, series.length - 1);
 	const effectiveRovingIndex = Math.min(rovingIndex, lastIndex);
 	const emptyMessage = metric === "tokens" ? t("chart.empty") : costCoverage === "none" ? t("chart.noPricing") : t("chart.empty");
@@ -3071,10 +3216,11 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 	const renderGroupRow = (group) => renderSourceRow({
 		rowKey: group.key,
 		colorSlot: group.colorSlot,
-		model: group.kind === "other" ? t("chart.other") : group.model ?? "",
-		provider: group.kind === "other" ? void 0 : group.provider,
+		label: group.kind === "other" ? t("chart.other") : group.label,
+		subtitle: group.kind === "other" ? void 0 : group.subtitle,
 		tokens: formatTokens(group.totalTokens),
-		cost: sourceCostLabel(group)
+		cost: sourceCostLabel(group),
+		metric
 	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 		className: "dsh-ai-usage-panel dsh-ai-usage-barChartPanel",
@@ -3108,9 +3254,9 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "dsh-ai-usage-chartLegendModel",
 							children: entry.label
-						}), entry.provider === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						}), entry.subtitle === void 0 && entry.provider === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "dsh-ai-usage-chartLegendProvider",
-							children: entry.provider
+							children: entry.subtitle ?? entry.provider
 						})]
 					})]
 				}, entry.key))
@@ -3263,36 +3409,31 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 						boxSizing: "border-box"
 					},
 					role: "tooltip",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-						className: "dsh-ai-usage-tooltipTitle",
-						children: formatPointLabel(activePoint.bucketMs, granularity)
-					}), activeBucket?.hasSources === true ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("chart.totalTokens") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatTokens(activePoint.totalTokens)
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "dsh-ai-usage-tooltipHeader",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "dsh-ai-usage-tooltipHeaderMeta",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-tooltipHeaderMain",
+								children: formatPointLabel(activePoint.bucketMs, granularity)
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-tooltipHeaderSub",
+								children: t("table.short.total")
 							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("chart.tooltipCost") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatCoverageCost(activePoint.costUsd, activeCoverage)
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "dsh-ai-usage-tooltipHeaderValues",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-tooltipHeaderMain",
+								children: tooltipPrimary
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "dsh-ai-usage-tooltipHeaderSub",
+								children: tooltipSecondary
 							})]
-						}),
-						activeBucket.groups.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: tooltipSourceBudget.visibleCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-							className: "dsh-ai-usage-sourceList",
-							children: activeBucket.groups.slice(0, tooltipSourceBudget.visibleCount).map(renderGroupRow)
-						}) : null }) : null
-					] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("chart.totalTokens") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatTokens(activePoint.totalTokens)
-							})]
-						}),
+						})]
+					}), activeBucket?.hasSources === true ? activeBucket.groups.length > 0 && tooltipSourceBudget.visibleCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "dsh-ai-usage-sourceList",
+						children: activeBucket.groups.slice(0, tooltipSourceBudget.visibleCount).map(renderGroupRow)
+					}) : null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "dsh-ai-usage-tooltipRow",
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.input") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -3319,13 +3460,6 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, costCovera
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("summary.cacheWrite") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								className: "dsh-ai-usage-tooltipValue",
 								children: formatTokens(activePoint.cacheWriteTokens)
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-tooltipRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("chart.tooltipCost") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dsh-ai-usage-tooltipValue",
-								children: formatCoverageCost(activePoint.costUsd, activeCoverage)
 							})]
 						})
 					] })]
@@ -3385,6 +3519,7 @@ function RefreshIcon() {
 function UsagePage({ t, connection }) {
 	const [filter, setFilter] = (0, react.useState)(createInitialFilterValue);
 	const [metric, setMetric] = (0, react.useState)(() => loadUiPrefs().metric ?? "tokens");
+	const [groupBy, setGroupBy] = (0, react.useState)(() => loadUiPrefs().groupBy ?? "none");
 	const [feedback, setFeedback] = (0, react.useState)("idle");
 	const [refreshing, setRefreshing] = (0, react.useState)(false);
 	const [state, dispatch] = (0, react.useReducer)(usageQueryReducer, void 0, createUsageQueryState);
@@ -3402,6 +3537,9 @@ function UsagePage({ t, connection }) {
 	(0, react.useEffect)(() => {
 		saveUiPrefs({ metric });
 	}, [metric]);
+	(0, react.useEffect)(() => {
+		saveUiPrefs({ groupBy });
+	}, [groupBy]);
 	(0, react.useEffect)(() => {
 		if (customRangeProblem(filter) !== null) return;
 		const params = buildUsageQueryParams(filter, Date.now(), tzOffsetMinutes);
@@ -3593,13 +3731,16 @@ function UsagePage({ t, connection }) {
 									granularity: visible.params.granularity ?? filter.granularity,
 									metric,
 									onMetricChange: setMetric,
+									groupBy,
 									costCoverage,
 									t
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
 									rows: visible.result.breakdown,
 									t,
-									metric
+									metric,
+									groupBy,
+									onGroupByChange: setGroupBy
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 									style: { minWidth: 0 },
@@ -4054,8 +4195,8 @@ const CHART_CSS = `
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceList {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 0.5px solid var(--dsw-alias-border-l4);
 }
 
@@ -4068,19 +4209,19 @@ const CHART_CSS = `
 
 .dsh-ai-usage-sourceRow {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto auto;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
   column-gap: 6px;
   row-gap: 0;
   align-items: start;
   min-width: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  line-height: 16px;
+  line-height: 15px;
 }
 
 .dsh-ai-usage-tooltip .dsh-ai-usage-sourceRow {
   font-size: 11px;
-  line-height: 15px;
+  line-height: 14px;
 }
 
 .dsh-ai-usage-sourceSwatch {
@@ -4111,7 +4252,7 @@ const CHART_CSS = `
   min-width: 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
-  line-height: 14px;
+  line-height: 13px;
   overflow-wrap: anywhere;
 }
 
@@ -4119,26 +4260,48 @@ const CHART_CSS = `
   line-height: 13px;
 }
 
+.dsh-ai-usage-sourceValues {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
 .dsh-ai-usage-sourceTokens,
 .dsh-ai-usage-sourceCost {
   min-width: 0;
-  color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT$1};
-  font-size: 11px;
-  line-height: 15px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
 }
 
-.dsh-ai-usage-sourceTokens {
-  grid-column: 3;
-  grid-row: 1;
+.dsh-ai-usage-sourceValueMain {
+  color: var(--dsw-alias-label-primary);
+  font-family: ${MONO_FONT$1};
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
 }
 
-.dsh-ai-usage-sourceCost {
-  grid-column: 4;
-  grid-row: 1;
+.dsh-ai-usage-sourceValueSub {
+  color: var(--dsw-alias-label-tertiary);
+  font-family: ${MONO_FONT$1};
+  font-size: 10px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-tooltip .dsh-ai-usage-sourceValueMain {
+  line-height: 14px;
 }
 
 `;
@@ -5080,22 +5243,59 @@ const USAGE_PAGE_CSS = `
   box-sizing: border-box;
   min-width: 0;
   max-height: ${TOOLTIP_MAX_HEIGHT};
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 11px;
+  line-height: 15px;
   overflow: hidden;
   pointer-events: none;
 }
 
-.dsh-ai-usage-tooltipTitle {
-  margin-bottom: 4px;
+.dsh-ai-usage-tooltipHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+
+.dsh-ai-usage-tooltipHeaderMeta,
+.dsh-ai-usage-tooltipHeaderValues {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dsh-ai-usage-tooltipHeaderMeta {
+  align-items: flex-start;
+}
+
+.dsh-ai-usage-tooltipHeaderValues {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.dsh-ai-usage-tooltipHeaderMain {
   color: var(--dsw-alias-label-primary);
-  font-weight: 500;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-tooltipHeaderValues .dsh-ai-usage-tooltipHeaderMain,
+.dsh-ai-usage-tooltipHeaderValues .dsh-ai-usage-tooltipHeaderSub {
+  font-family: ${MONO_FONT};
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-ai-usage-tooltipHeaderSub {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 13px;
   white-space: nowrap;
 }
 
@@ -5103,14 +5303,18 @@ const USAGE_PAGE_CSS = `
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
-  color: var(--dsw-alias-label-secondary);
+  gap: 10px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 14px;
   white-space: nowrap;
 }
 
 .dsh-ai-usage-tooltipValue {
   color: var(--dsw-alias-label-primary);
   font-family: ${MONO_FONT};
+  font-size: 11px;
+  line-height: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -5297,6 +5501,32 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-table th.dsh-ai-usage-num {
   text-align: right;
+}
+
+.dsh-ai-usage-pricingModelHeader {
+  white-space: nowrap;
+}
+
+.dsh-ai-usage-pricingSourceLink {
+  color: var(--dsw-alias-label-tertiary);
+  font-weight: 400;
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-pricingSourceLink:hover {
+    color: var(--dsw-alias-label-secondary);
+    text-decoration: underline;
+  }
+}
+
+.dsh-ai-usage-pricingSourceLink:focus-visible {
+  color: var(--dsw-alias-label-secondary);
+  text-decoration: underline;
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm);
 }
 
 .dsh-ai-usage-sortButton {

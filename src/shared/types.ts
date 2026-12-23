@@ -156,6 +156,11 @@ export type UsageQueryInput = UsageQueryParams | UsageHistoryQueryParams
 export interface UsageSource extends TokenCounts {
   provider: string
   model: string
+  /**
+   * Clean standard model name matched in the catalog (same rule as breakdown
+   * rows); used by the client chart to align a public model across providers.
+   */
+  canonicalModel?: string
   totalTokens: number
   costUsd: number
   pricingStatus: PricingStatus

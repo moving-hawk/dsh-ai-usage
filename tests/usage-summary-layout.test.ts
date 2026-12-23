@@ -379,7 +379,7 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   for (const color of ['#60a5fa', '#34d399', '#fbbf24', '#f87171', '#94a3b8']) {
     assert.ok(CHART_CSS.includes(color), `chart palette includes ${color}`)
   }
-  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceRow\s*\{[^}]*grid-template-columns:\s*8px minmax\(0,\s*1fr\) auto auto/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-sourceRow\s*\{[^}]*grid-template-columns:\s*8px minmax\(0,\s*1fr\) auto/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegend\s*\{[^}]*display:\s*flex/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegend\s*\{[^}]*flex-wrap:\s*wrap/)
   assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegend\s*\{[^}]*justify-content:\s*flex-end/)
