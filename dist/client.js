@@ -1290,38 +1290,41 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" })
 			})]
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			id: listboxId,
-			role: "listbox",
-			"aria-label": ariaLabel,
-			"aria-activedescendant": open && options.length > 0 ? `${id}-option-${active}` : void 0,
-			className: "dsh-ai-usage-selectPanel",
+			className: "dsh-ai-usage-selectMenu",
 			"data-placement": placement,
 			"data-align": align,
 			hidden: !open,
-			children: open ? options.map((option, index) => {
-				const isActive = index === active;
-				const isSelected = option.value === value;
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-					type: "button",
-					id: `${id}-option-${index}`,
-					role: "option",
-					"aria-selected": isSelected,
-					title: option.title,
-					tabIndex: -1,
-					className: `dsh-ai-usage-selectOption${isActive ? " dsh-ai-usage-selectOptionActive" : ""}`,
-					onClick: () => {
-						choose(option.value);
-					},
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "dsh-ai-usage-selectOptionLabel",
-						children: option.label
-					}), isSelected ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "dsh-ai-usage-selectCheck",
-						"aria-hidden": "true",
-						children: "✓"
-					}) : null]
-				}, option.value);
-			}) : null
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				id: listboxId,
+				role: "listbox",
+				"aria-label": ariaLabel,
+				"aria-activedescendant": open && options.length > 0 ? `${id}-option-${active}` : void 0,
+				className: "dsh-ai-usage-selectMenuList",
+				children: open ? options.map((option, index) => {
+					const isActive = index === active;
+					const isSelected = option.value === value;
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+						type: "button",
+						id: `${id}-option-${index}`,
+						role: "option",
+						"aria-selected": isSelected,
+						title: option.title,
+						tabIndex: -1,
+						className: `dsh-ai-usage-selectOption${isActive ? " dsh-ai-usage-selectOptionActive" : ""}`,
+						onClick: () => {
+							choose(option.value);
+						},
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-selectOptionLabel",
+							children: option.label
+						}), isSelected ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-selectCheck",
+							"aria-hidden": "true",
+							children: "✓"
+						}) : null]
+					}, option.value);
+				}) : null
+			})
 		})]
 	});
 }
@@ -5275,7 +5278,7 @@ const USAGE_PAGE_CSS = `
   outline-offset: 1px;
 }
 
-.dsh-ai-usage-selectPanel {
+.dsh-ai-usage-selectMenu {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
@@ -5283,9 +5286,7 @@ const USAGE_PAGE_CSS = `
   box-sizing: border-box;
   min-width: 140px;
   max-width: min(260px, calc(100vw - 32px));
-  max-height: 320px;
-  padding: 4px;
-  overflow-y: auto;
+  overflow: hidden;
   border: 0;
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);
@@ -5295,18 +5296,48 @@ const USAGE_PAGE_CSS = `
   box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.08));
 }
 
-.dsh-ai-usage-selectPanel[hidden] {
+.dsh-ai-usage-selectMenu[hidden] {
   display: none;
 }
 
-.dsh-ai-usage-selectPanel[data-placement='up'] {
+.dsh-ai-usage-selectMenu[data-placement='up'] {
   top: auto;
   bottom: calc(100% + 4px);
 }
 
-.dsh-ai-usage-selectPanel[data-align='right'] {
+.dsh-ai-usage-selectMenu[data-align='right'] {
   left: auto;
   right: 0;
+}
+
+.dsh-ai-usage-selectMenuList {
+  box-sizing: border-box;
+  max-height: 320px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 55%, transparent) transparent;
+}
+
+.dsh-ai-usage-selectMenuList::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dsh-ai-usage-selectMenuList::-webkit-scrollbar-track {
+  margin: 8px 0;
+  background: transparent;
+}
+
+.dsh-ai-usage-selectMenuList::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 50%, transparent) padding-box;
+}
+
+.dsh-ai-usage-selectMenuList::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 72%, transparent) padding-box;
 }
 
 .dsh-ai-usage-selectOption {

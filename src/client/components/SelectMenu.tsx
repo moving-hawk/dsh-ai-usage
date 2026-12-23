@@ -202,39 +202,43 @@ export function SelectMenu({
         </svg>
       </button>
       <div
-        id={listboxId}
-        role="listbox"
-        aria-label={ariaLabel}
-        aria-activedescendant={open && options.length > 0 ? `${id}-option-${active}` : undefined}
-        className="dsh-ai-usage-selectPanel"
+        className="dsh-ai-usage-selectMenu"
         data-placement={placement}
         data-align={align}
         hidden={!open}
       >
-        {open
-          ? options.map((option, index) => {
-              const isActive = index === active
-              const isSelected = option.value === value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  id={`${id}-option-${index}`}
-                  role="option"
-                  aria-selected={isSelected}
-                  title={option.title}
-                  tabIndex={-1}
-                  className={`dsh-ai-usage-selectOption${isActive ? ' dsh-ai-usage-selectOptionActive' : ''}`}
-                  onClick={() => { choose(option.value) }}
-                >
-                  <span className="dsh-ai-usage-selectOptionLabel">{option.label}</span>
-                  {isSelected
-                    ? <span className="dsh-ai-usage-selectCheck" aria-hidden="true">✓</span>
-                    : null}
-                </button>
-              )
-            })
-          : null}
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label={ariaLabel}
+          aria-activedescendant={open && options.length > 0 ? `${id}-option-${active}` : undefined}
+          className="dsh-ai-usage-selectMenuList"
+        >
+          {open
+            ? options.map((option, index) => {
+                const isActive = index === active
+                const isSelected = option.value === value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    id={`${id}-option-${index}`}
+                    role="option"
+                    aria-selected={isSelected}
+                    title={option.title}
+                    tabIndex={-1}
+                    className={`dsh-ai-usage-selectOption${isActive ? ' dsh-ai-usage-selectOptionActive' : ''}`}
+                    onClick={() => { choose(option.value) }}
+                  >
+                    <span className="dsh-ai-usage-selectOptionLabel">{option.label}</span>
+                    {isSelected
+                      ? <span className="dsh-ai-usage-selectCheck" aria-hidden="true">✓</span>
+                      : null}
+                  </button>
+                )
+              })
+            : null}
+        </div>
       </div>
     </span>
   )

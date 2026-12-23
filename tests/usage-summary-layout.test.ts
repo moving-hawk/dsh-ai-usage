@@ -307,15 +307,25 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
     /\.dsh-ai-usage-selectTrigger:focus-visible\s*\{[^}]*outline:\s*none[^}]*border-color:\s*var\(--dsw-alias-state-business-primary\)/,
   )
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectCaret\s*\{[^}]*flex:\s*none/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*z-index:\s*60/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*top:\s*calc\(100% \+ 4px\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*border:\s*0/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-lg\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*background:\s*var\(--dsw-menu-surface-fill,/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*box-shadow:\s*var\(--dsw-elevation-prominent/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*max-height:\s*320px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\s*\{[^}]*overflow-y:\s*auto/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectPanel\[hidden\]\s*\{[^}]*display:\s*none/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\s*\{[^}]*z-index:\s*60/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\s*\{[^}]*top:\s*calc\(100% \+ 4px\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\s*\{[^}]*border:\s*0/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\s*\{[^}]*border-radius:\s*var\(--dsw-radius-lg\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\s*\{[^}]*background:\s*var\(--dsw-menu-surface-fill,/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\s*\{[^}]*box-shadow:\s*var\(--dsw-elevation-prominent/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\s*\{[^}]*overflow:\s*hidden/)
+  assert.equal(/\.dsh-ai-usage-selectMenu\s*\{[^}]*overflow-y:\s*auto/.test(USAGE_PAGE_CSS), false,
+    'the rounded shell never scrolls; its inner list owns scrolling')
+  assert.equal(/\.dsh-ai-usage-selectMenu\s*\{[^}]*max-height:/.test(USAGE_PAGE_CSS), false,
+    'the rounded shell never clips its inner list with a max-height')
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenu\[hidden\]\s*\{[^}]*display:\s*none/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList\s*\{[^}]*max-height:\s*320px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList\s*\{[^}]*overflow-y:\s*auto/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList\s*\{[^}]*overscroll-behavior:\s*contain/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList\s*\{[^}]*scrollbar-width:\s*thin/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList::-webkit-scrollbar\s*\{[^}]*width:\s*8px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList::-webkit-scrollbar-track\s*\{[^}]*margin:\s*8px 0/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectOption\s*\{[^}]*min-height:\s*34px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectOption\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectOptionActive/)
@@ -531,11 +541,11 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchClear\s*\{[^}]*border-radius:\s*50%/)
   assert.match(
     USAGE_PAGE_CSS,
-    /\.dsh-ai-usage-selectPanel\[data-placement='up'\]\s*\{[^}]*bottom:\s*calc\(100% \+ 4px\)/,
+    /\.dsh-ai-usage-selectMenu\[data-placement='up'\]\s*\{[^}]*bottom:\s*calc\(100% \+ 4px\)/,
   )
   assert.match(
     USAGE_PAGE_CSS,
-    /\.dsh-ai-usage-selectPanel\[data-align='right'\]\s*\{[^}]*right:\s*0;/,
+    /\.dsh-ai-usage-selectMenu\[data-align='right'\]\s*\{[^}]*right:\s*0;/,
   )
   const groupTriggerBlock = ruleBlock('.dsh-ai-usage-tableGroupMenu .dsh-ai-usage-selectTrigger')
   assert.match(groupTriggerBlock, /height:\s*28px/)

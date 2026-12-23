@@ -73,8 +73,12 @@ function triggerOf(tree: unknown): JsxElement {
   return byClass(tree, 'dsh-ai-usage-selectTrigger')[0]!
 }
 
-function panelOf(tree: unknown): JsxElement {
-  return byClass(tree, 'dsh-ai-usage-selectPanel')[0]!
+function menuOf(tree: unknown): JsxElement {
+  return byClass(tree, 'dsh-ai-usage-selectMenu')[0]!
+}
+
+function listOf(tree: unknown): JsxElement {
+  return byClass(tree, 'dsh-ai-usage-selectMenuList')[0]!
 }
 
 function optionElements(tree: unknown): JsxElement[] {
@@ -100,10 +104,12 @@ test('trigger is a compact button with text, caret, and listbox aria wiring', ()
   assert.equal(findAllElements(caret, element => element.type === 'path').length, 1)
   assert.equal(collectText(caret), '', 'the chevron is a thin SVG stroke, not a text glyph')
 
-  const panel = panelOf(tree)
-  assert.equal(panel.props.role, 'listbox')
-  assert.equal(panel.props.id, 'dsh-ai-usage-filter-range-listbox')
-  assert.equal(panel.props.hidden, true)
+  const menu = menuOf(tree)
+  assert.equal(menu.props.hidden, true)
+  const list = listOf(tree)
+  assert.equal(list.props.role, 'listbox')
+  assert.equal(list.props.id, 'dsh-ai-usage-filter-range-listbox')
+  assert.equal(list.props['aria-label'], 'Time range')
   assert.equal(optionElements(tree).length, 0, 'closed menus render no options')
   assert.equal(findAllElements(tree, element => element.type === 'select').length, 0)
 })
@@ -116,15 +122,15 @@ test('opening shows rounded option buttons, marks the selected option with a che
   assert.equal(openCalls.at(-1), true)
   assert.equal(props.open, true)
   assert.equal(triggerOf(tree).props['aria-expanded'], true)
-  const panel = panelOf(tree)
-  assert.equal(panel.props.hidden, false)
+  const menu = menuOf(tree)
+  assert.equal(menu.props.hidden, false)
   const options = optionElements(tree)
   assert.equal(options.length, 5)
   assert.deepEqual(options.map(option => option.type), ['button', 'button', 'button', 'button', 'button'])
   assert.deepEqual(options.map(option => option.props['aria-selected']), [false, true, false, false, false])
   assert.deepEqual(options.map(option => collectText(option)), ['24h', '7d✓', '30d', 'All', 'Custom'])
   assert.match(String(options[1]!.props.className), /dsh-ai-usage-selectOptionActive/)
-  assert.equal(panel.props['aria-activedescendant'], 'dsh-ai-usage-filter-range-option-1')
+  assert.equal(listOf(tree).props['aria-activedescendant'], 'dsh-ai-usage-filter-range-option-1')
 
   options[2]!.props.onClick()
   tree = render()
@@ -132,7 +138,7 @@ test('opening shows rounded option buttons, marks the selected option with a che
   assert.equal(openCalls.at(-1), false)
   assert.equal(triggerOf(tree).props['aria-expanded'], false)
   assert.equal(collectText(triggerOf(tree)), '30d')
-  assert.equal(panelOf(tree).props.hidden, true)
+  assert.equal(menuOf(tree).props.hidden, true)
 })
 
 test('keyboard navigation moves the active option and Enter selects it; Escape closes', () => {
@@ -147,7 +153,7 @@ test('keyboard navigation moves the active option and Enter selects it; Escape c
   tree = render()
   let options = optionElements(tree)
   assert.match(String(options[1]!.props.className), /dsh-ai-usage-selectOptionActive/)
-  assert.equal(panelOf(tree).props['aria-activedescendant'], 'dsh-ai-usage-filter-range-option-1')
+  assert.equal(listOf(tree).props['aria-activedescendant'], 'dsh-ai-usage-filter-range-option-1')
 
   triggerOf(tree).props.onKeyDown(keyEvent('ArrowUp'))
   tree = render()
@@ -186,6 +192,25 @@ test('Enter or Space opens a closed trigger without changing the value', () => {
     assert.deepEqual(menu.changes, [], `${key} does not select immediately`)
     assert.equal(triggerOf(tree).props['aria-expanded'], true)
   }
+})
+
+test('the rounded menu shell wraps a separate scrollable listbox that owns the options', () => {
+  const { render } = setupMenu({ open: true, placement: 'up', align: 'right' })
+  const tree = render()
+  const menu = menuOf(tree)
+  assert.equal(menu.props['data-placement'], 'up')
+  assert.equal(menu.props['data-align'], 'right')
+  assert.equal(menu.props.hidden, false)
+
+  const list = byClass(menu, 'dsh-ai-usage-selectMenuList')
+  assert.equal(list.length, 1, 'the menu shell has exactly one scrollable list child')
+  assert.equal(list[0]!.props.role, 'listbox')
+  assert.equal(list[0]!.props['aria-label'], 'Time range')
+  assert.equal(list[0]!.props.id, 'dsh-ai-usage-filter-range-listbox')
+  assert.equal(list[0]!.props['aria-activedescendant'], 'dsh-ai-usage-filter-range-option-0')
+  const options = optionElements(list[0]!)
+  assert.equal(options.length, 5, 'all options render inside the scrollable listbox')
+  assert.equal(findAllElements(menu, element => element.props.role === 'option').length, 5)
 })
 
 test('an open menu registers outside-click and Escape listeners on the document and cleans them up', () => {
