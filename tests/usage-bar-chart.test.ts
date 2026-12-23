@@ -110,12 +110,10 @@ function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
     UsageBarChart: (props: unknown) => unknown
     TOOLTIP_HOVER_DELAY_MS: number
   }
-  const metricChanges: unknown[] = []
   const props = {
     series,
     granularity: 'hour',
     metric: 'tokens',
-    onMetricChange: (metric: unknown) => { metricChanges.push(metric) },
     costCoverage: 'full',
     t,
     ...overrides,
@@ -125,7 +123,6 @@ function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
     UsageBarChart,
     TOOLTIP_HOVER_DELAY_MS,
     props,
-    metricChanges,
     render: () => hooks.render(UsageBarChart, props),
   }
 }
@@ -140,8 +137,8 @@ function hoverSlot(slot: JsxElement): void {
   }
 }
 
-test('single bucket renders one full-slot bar, focus shows the detail tooltip, and metric is controlled', () => {
-  const { render, props, metricChanges } = setup([makePoint(0, 100, 2)])
+test('single bucket renders one full-slot bar, focus shows the detail tooltip, and the chart has no metric switch', () => {
+  const { render } = setup([makePoint(0, 100, 2)])
   const tree = render()
 
   const svg = findAllElements(tree, element => element.type === 'svg')[0]
@@ -172,10 +169,10 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
   assert.equal(findAllElements(tree, element => element.type === 'h2').length, 0)
   const chartText = collectText(tree)
   assert.doesNotMatch(chartText, /chart\.title/)
-  assert.match(chartText, /Token/)
-  assert.match(chartText, /Cost/)
-  const metricTabs = findAllElements(tree, element => element.type === 'button')
-  assert.deepEqual(metricTabs.map(button => button.props.children), ['Token', 'Cost'])
+  assert.equal(findAllElements(tree, element => element.type === 'button').length, 0,
+    'the metric toggle now lives in the FilterBar toolbar')
+  assert.equal(byClass(tree, 'dsh-ai-usage-filterTabs').length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-metricToggle').length, 0)
 
   slots[0]!.props.onFocus()
   const focusedTree = render()
@@ -197,13 +194,6 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
 
   hoverSlot(byClass(blurredTree, 'dsh-ai-usage-barSlot')[0]!)
   assert.equal(byClass(render(), 'dsh-ai-usage-tooltip').length, 1)
-
-  const buttons = findAllElements(tree, element => element.type === 'button')
-  const costButton = buttons.find(button => button.props.children === 'Cost')
-  assert.ok(costButton)
-  costButton.props.onClick()
-  assert.deepEqual(metricChanges, ['cost'])
-  assert.equal(props.metric, 'tokens')
 })
 
 test('dense buckets keep 72% equal-width non-overlapping slots and sparse x labels', () => {
@@ -874,7 +864,7 @@ test('short-bar tooltips rest above the X-axis baseline and never cover time lab
   assert.ok(top + maxHeight <= 252 - 8, 'time labels keep their clearance')
 })
 
-test('metric switch and legend share one header row, and every source shows its muted provider on a second line', () => {
+test('the legend owns the whole chart header row, and every source shows its muted provider on a second line', () => {
   const { render } = setup([
     makeSourcePoint(0, [
       makeSource('openai', 'vendor/gpt-4o', 50, 1),
@@ -887,17 +877,18 @@ test('metric switch and legend share one header row, and every source shows its 
   const tree = render()
   const head = byClass(tree, 'dsh-ai-usage-barChartHead')[0]!
   assert.ok(head)
-  const tabs = byClass(head, 'dsh-ai-usage-filterTabs')
-  assert.equal(tabs.length, 1)
-  assert.deepEqual(
-    byClass(tabs[0]!, 'dsh-ai-usage-chip').map(button => collectText(button)),
-    ['Token', 'Cost'],
-  )
+  assert.equal(findAllElements(head, element => element.type === 'button').length, 0,
+    'the chart header no longer renders the metric switch')
+  assert.equal(byClass(head, 'dsh-ai-usage-filterTabs').length, 0)
+  assert.equal(byClass(head, 'dsh-ai-usage-metricToggle').length, 0)
   const legend = byClass(head, 'dsh-ai-usage-chartLegend')[0]
-  assert.ok(legend, 'the legend sits in the same header row as the metric switch')
+  assert.ok(legend, 'the legend alone owns the chart header row')
+  assert.equal(byClass(head, 'dsh-ai-usage-chartLegend').length, 1)
   const container = byClass(tree, 'dsh-ai-usage-barChartContainer')[0]!
   assert.equal(byClass(container, 'dsh-ai-usage-chartLegend').length, 0,
     'the legend no longer takes a separate line above the plot')
+  assert.match(CHART_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*flex:\s*none/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*padding-bottom:\s*14px/)
   const items = byClass(legend!, 'dsh-ai-usage-chartLegendItem')
   assert.equal(items.length, 5)
   assert.deepEqual(

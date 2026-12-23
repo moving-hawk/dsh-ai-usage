@@ -46,7 +46,6 @@ import { HintBubble } from './HintBubble.tsx'
 
 export type { ChartBrushSelection } from '../chart-brush.ts'
 
-const METRICS: readonly ChartMetric[] = ['tokens', 'cost']
 const CHART_HEIGHT = 260
 const DEFAULT_CHART_WIDTH = 720
 const MIN_CHART_WIDTH = 280
@@ -67,8 +66,6 @@ export interface UsageBarChartProps {
   granularity: UsageGranularity
   /** Controlled chart perspective owned by the page so it survives remounts. */
   metric: ChartMetric
-  /** Switch between token and estimated-cost perspectives. */
-  onMetricChange: (metric: ChartMetric) => void
   /** Grouping mode shared with the breakdown table. */
   groupBy?: BreakdownGroupBy
   /** Host breakdown rows used for legend hover totals (same grouping as the table). */
@@ -224,7 +221,6 @@ export function UsageBarChart({
   series,
   granularity,
   metric,
-  onMetricChange,
   groupBy = 'none',
   breakdown,
   costCoverage,
@@ -800,22 +796,9 @@ export function UsageBarChart({
 
   return (
     <section className="dsh-ai-usage-panel dsh-ai-usage-barChartPanel">
-      <div className="dsh-ai-usage-panelHead dsh-ai-usage-barChartHead">
-        <div className="dsh-ai-usage-filterTabs" role="group" aria-label={t('chart.ariaLabel')}>
-          {METRICS.map(candidate => (
-            <button
-              key={candidate}
-              type="button"
-              className={`dsh-ai-usage-chip${metric === candidate ? ' dsh-ai-usage-chipActive' : ''}`}
-              aria-pressed={metric === candidate}
-              onClick={() => { onMetricChange(candidate) }}
-            >
-              {t(candidate === 'tokens' ? 'chart.tokens' : 'chart.cost')}
-            </button>
-          ))}
-        </div>
-        {hasData && sourcePlan.legend.length > 0
-          ? (
+      {hasData && sourcePlan.legend.length > 0
+        ? (
+            <div className="dsh-ai-usage-panelHead dsh-ai-usage-barChartHead">
               <div
                 className="dsh-ai-usage-chartLegend"
                 role="list"
@@ -912,9 +895,9 @@ export function UsageBarChart({
                   )
                 })}
               </div>
-            )
-          : null}
-      </div>
+            </div>
+          )
+        : null}
       <div className="dsh-ai-usage-barChartContainer">
         <div ref={frameRef} className="dsh-ai-usage-barChartFrame">
           {!hasData

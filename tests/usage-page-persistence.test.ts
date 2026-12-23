@@ -133,12 +133,15 @@ test('UsagePage restores range, granularity, and metric and remembers later chan
     let chart = findElement(tree, 'UsageBarChart')!
     assert.equal(chart.props.metric, 'cost', 'the remembered chart metric is restored')
     assert.equal(findElement(tree, 'BreakdownTable')!.props.metric, 'cost')
+    assert.equal(filterBar.props.metric, 'cost', 'the filter bar toggle reflects the remembered metric')
     assert.equal(chart.props.groupBy, 'none')
     assert.equal(findElement(tree, 'BreakdownTable')!.props.groupBy, 'none')
 
-    chart.props.onMetricChange('tokens')
+    filterBar.props.onMetricChange('tokens')
     tree = page.render()
     assert.equal(findElement(tree, 'UsageBarChart')!.props.metric, 'tokens')
+    assert.equal(findElement(tree, 'FilterBar')!.props.metric, 'tokens')
+    assert.equal(findElement(tree, 'BreakdownTable')!.props.metric, 'tokens')
     let stored = JSON.parse(storage.data.get(UI_PREFS_STORAGE_KEY)!) as Record<string, unknown>
     assert.equal(stored.metric, 'tokens')
 

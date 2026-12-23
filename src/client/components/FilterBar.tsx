@@ -7,6 +7,7 @@
  */
 import { useState } from 'react'
 import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts'
+import type { ChartMetric } from '../chart-scale.ts'
 import type { Translate } from '../locales.ts'
 import {
   customRangeProblem,
@@ -37,6 +38,10 @@ export interface FilterBarProps {
   value: FilterBarValue
   filters: UsageFilterOptions
   onChange: (next: FilterBarValue) => void
+  /** Active chart/table metric perspective owned by the page. */
+  metric: ChartMetric
+  /** Switch between token and estimated-cost perspectives. */
+  onMetricChange: (metric: ChartMetric) => void
   t: Translate
   /** Capsule label of an active chart drill-down or brush zoom. */
   drilldownDate?: string | null
@@ -60,15 +65,46 @@ const INPUT_START_DATE = 'dsh-ai-usage-filter-start-date'
 const INPUT_END_DATE = 'dsh-ai-usage-filter-end-date'
 const CAPSULE_CLEAR_HINT_ID = 'dsh-ai-usage-capsule-clear-hint'
 
+function MetricSwitchIcon() {
+  return (
+    <svg
+      className="dsh-ai-usage-metricToggleIcon"
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M2.5 5.25h10.25M10.5 2.75l2.5 2.5-2.5 2.5"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M13.5 10.75H3.25M5.5 8.25l-2.5 2.5 2.5 2.5"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 /**
  * Render the filter dropdowns for the usage query.
- * @param props - current value, available options, change callback, translator.
+ * @param props - current value, available options, metric toggle, change callback, translator.
  * @returns filter controls and, only for the custom range, the date row.
  */
 export function FilterBar({
   value,
   filters,
   onChange,
+  metric,
+  onMetricChange,
   t,
   drilldownDate,
   onClearDrilldown,
@@ -174,6 +210,10 @@ export function FilterBar({
       ? capsuleLabel
       : undefined
   const capsuleClearLabel = brushCapsuleActive ? t('filter.brushClear') : t('filter.drilldownBack')
+  const metricLabel = t(metric === 'tokens' ? 'chart.metricTokens' : 'chart.metricCost')
+  const toggleMetric = (): void => {
+    onMetricChange(metric === 'tokens' ? 'cost' : 'tokens')
+  }
   const clearCapsule = (event: { stopPropagation: () => void }): void => {
     event.stopPropagation()
     if (brushCapsuleActive) onClearBrush?.()
@@ -257,6 +297,15 @@ export function FilterBar({
           open={openMenu === MENU_WORKDIR}
           onOpenChange={openOnly(MENU_WORKDIR)}
         />
+        <button
+          type="button"
+          className="dsh-ai-usage-metricToggle"
+          aria-label={t('chart.metricToggleAria', { metric: metricLabel })}
+          onClick={toggleMetric}
+        >
+          <span className="dsh-ai-usage-metricToggleLabel">{metricLabel}</span>
+          {MetricSwitchIcon()}
+        </button>
       </div>
       {value.range === 'custom' || drilldownActive
         ? (

@@ -253,6 +253,41 @@ export const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-primary);
 }
 
+.dsh-ai-usage-metricToggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-metricToggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.dsh-ai-usage-metricToggle:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-metricToggleIcon {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .dsh-ai-usage-drilldownRange {
   position: relative;
   display: inline-flex;
@@ -876,7 +911,7 @@ export const USAGE_PAGE_CSS = `
   flex-wrap: wrap;
   gap: 8px 16px;
   min-height: 34px;
-  padding: 8px 12px 4px;
+  padding: 8px 12px 0;
 }
 
 .dsh-ai-usage-barChartPanel {
@@ -1388,53 +1423,6 @@ export const USAGE_PAGE_CSS = `
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
-}
-
-.dsh-ai-usage-chip {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-chip:hover {
-    background: transparent;
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-.dsh-ai-usage-chip.dsh-ai-usage-chipActive {
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-  box-shadow: var(--dsw-elevation-soft);
-}
-
-.dsh-ai-usage-chip:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-
-.dsh-ai-usage-filterTabs {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  box-sizing: border-box;
-  padding: 2px;
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .dsh-ai-usage-empty {

@@ -12,6 +12,17 @@ const MONO_FONT = 'var(--dsw-font-mono, var(--ds-font-family-code, ui-monospace,
 const TOOLTIP_MAX_HEIGHT = `calc(100% - ${TOOLTIP_EDGE_MARGIN + TOOLTIP_BOTTOM_RESERVE}px)`
 
 export const CHART_CSS = `
+/*
+ * The legend now owns the whole chart header. Reserve a fixed 14px buffer
+ * below the wrapped legend (including provider subtitles) before the SVG top:
+ * with the SVG's 16px top inset, the top gridline and the brush date labels
+ * that hang above it stay clear of the legend.
+ */
+.dsh-ai-usage-barChartHead {
+  flex: none;
+  padding-bottom: 14px;
+}
+
 .dsh-ai-usage-chartLegend {
   display: flex;
   flex: 1 1 auto;

@@ -661,7 +661,7 @@ const RANGES$1 = [
 	"custom"
 ];
 const GRANULARITIES$1 = ["hour", "day"];
-const METRICS$1 = ["tokens", "cost"];
+const METRICS = ["tokens", "cost"];
 const GROUP_BY_VALUES$1 = [
 	"none",
 	"model",
@@ -696,7 +696,7 @@ function sanitize(raw) {
 	if (oneOf(raw.preset, RANGES$1)) prefs.preset = raw.preset;
 	else if (oneOf(raw.range, RANGES$1)) prefs.preset = raw.range;
 	if (oneOf(raw.granularity, GRANULARITIES$1)) prefs.granularity = raw.granularity;
-	if (oneOf(raw.metric, METRICS$1)) prefs.metric = raw.metric;
+	if (oneOf(raw.metric, METRICS)) prefs.metric = raw.metric;
 	if (oneOf(raw.groupBy, GROUP_BY_VALUES$1)) prefs.groupBy = raw.groupBy;
 	if ("sort" in raw) {
 		const sort = parseSort(raw.sort);
@@ -2222,12 +2222,36 @@ const MENU_WORKDIR = "dsh-ai-usage-filter-workdir";
 const INPUT_START_DATE = "dsh-ai-usage-filter-start-date";
 const INPUT_END_DATE = "dsh-ai-usage-filter-end-date";
 const CAPSULE_CLEAR_HINT_ID = "dsh-ai-usage-capsule-clear-hint";
+function MetricSwitchIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+		className: "dsh-ai-usage-metricToggleIcon",
+		viewBox: "0 0 16 16",
+		width: "14",
+		height: "14",
+		fill: "none",
+		"aria-hidden": "true",
+		focusable: "false",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", {
+			d: "M2.5 5.25h10.25M10.5 2.75l2.5 2.5-2.5 2.5",
+			stroke: "currentColor",
+			strokeWidth: "1.4",
+			strokeLinecap: "round",
+			strokeLinejoin: "round"
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", {
+			d: "M13.5 10.75H3.25M5.5 8.25l-2.5 2.5 2.5 2.5",
+			stroke: "currentColor",
+			strokeWidth: "1.4",
+			strokeLinecap: "round",
+			strokeLinejoin: "round"
+		})]
+	});
+}
 /**
 * Render the filter dropdowns for the usage query.
-* @param props - current value, available options, change callback, translator.
+* @param props - current value, available options, metric toggle, change callback, translator.
 * @returns filter controls and, only for the custom range, the date row.
 */
-function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldown, brushActive = false, onClearBrush }) {
+function FilterBar({ value, filters, onChange, metric, onMetricChange, t, drilldownDate, onClearDrilldown, brushActive = false, onClearBrush }) {
 	const [openMenu, setOpenMenu] = (0, react.useState)(null);
 	const rangeProblem = customRangeProblem(value);
 	const rangeProblemKey = rangeProblem === "missing" ? "filter.customRangeMissing" : rangeProblem === "order" ? "filter.customRangeOrder" : "filter.customRangeInvalid";
@@ -2320,6 +2344,10 @@ function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldow
 	const capsuleLabel = drilldownActive ? t("filter.tempRange") : rangeLabel;
 	const rangeDisplay = brushCapsuleActive ? `<${capsuleLabel}` : drilldownActive ? capsuleLabel : void 0;
 	const capsuleClearLabel = brushCapsuleActive ? t("filter.brushClear") : t("filter.drilldownBack");
+	const metricLabel = t(metric === "tokens" ? "chart.metricTokens" : "chart.metricCost");
+	const toggleMetric = () => {
+		onMetricChange(metric === "tokens" ? "cost" : "tokens");
+	};
 	const clearCapsule = (event) => {
 		event.stopPropagation();
 		if (brushCapsuleActive) onClearBrush?.();
@@ -2409,6 +2437,16 @@ function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldow
 				},
 				open: openMenu === MENU_WORKDIR,
 				onOpenChange: openOnly(MENU_WORKDIR)
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+				type: "button",
+				className: "dsh-ai-usage-metricToggle",
+				"aria-label": t("chart.metricToggleAria", { metric: metricLabel }),
+				onClick: toggleMetric,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "dsh-ai-usage-metricToggleLabel",
+					children: metricLabel
+				}), MetricSwitchIcon()]
 			})
 		]
 	}), value.range === "custom" || drilldownActive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -3727,7 +3765,6 @@ function chartHasData(metric, seriesLength, coverage) {
 * bar is kept. The whole slot is a pointer/touch target and a keyboard-focusable
 * element that shows the detail tooltip.
 */
-const METRICS = ["tokens", "cost"];
 const CHART_HEIGHT = 260;
 const DEFAULT_CHART_WIDTH = 720;
 const MIN_CHART_WIDTH = 280;
@@ -3842,7 +3879,7 @@ function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, met
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, onDrilldownBack, brushSelection = null, onBrushChange, onBrushDoubleClick, t }) {
+function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, onDrilldownBack, brushSelection = null, onBrushChange, onBrushDoubleClick, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
@@ -4278,22 +4315,9 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 		className: "dsh-ai-usage-panel dsh-ai-usage-barChartPanel",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		children: [hasData && sourcePlan.legend.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-panelHead dsh-ai-usage-barChartHead",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "dsh-ai-usage-filterTabs",
-				role: "group",
-				"aria-label": t("chart.ariaLabel"),
-				children: METRICS.map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: `dsh-ai-usage-chip${metric === candidate ? " dsh-ai-usage-chipActive" : ""}`,
-					"aria-pressed": metric === candidate,
-					onClick: () => {
-						onMetricChange(candidate);
-					},
-					children: t(candidate === "tokens" ? "chart.tokens" : "chart.cost")
-				}, candidate))
-			}), hasData && sourcePlan.legend.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: "dsh-ai-usage-chartLegend",
 				role: "list",
 				"aria-label": t("chart.sources"),
@@ -4363,8 +4387,8 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 						})
 					}, entry.key);
 				})
-			}) : null]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			})
+		}) : null, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "dsh-ai-usage-barChartContainer",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				ref: frameRef,
@@ -5094,6 +5118,8 @@ function UsagePage({ t, connection }) {
 								value: filter,
 								filters: filterOptions,
 								onChange: handleFilterChange,
+								metric,
+								onMetricChange: setMetric,
 								drilldownDate: drilldownReturn?.label ?? null,
 								onClearDrilldown: handleClearDrilldown,
 								brushActive: brushSelection !== null,
@@ -5157,7 +5183,6 @@ function UsagePage({ t, connection }) {
 									breakdown: visible.result.breakdown,
 									granularity: visible.params.granularity ?? filter.granularity,
 									metric,
-									onMetricChange: setMetric,
 									groupBy,
 									costCoverage,
 									onDayDoubleClick: handleDayDoubleClick,
@@ -5268,6 +5293,9 @@ var en_default = {
 		"slotAria": "Usage at {time}",
 		"tokens": "Token",
 		"cost": "Cost",
+		"metricTokens": "Token",
+		"metricCost": "Cost",
+		"metricToggleAria": "Current metric: {metric}. Click to switch.",
 		"empty": "No usage in this range.",
 		"totalTokens": "Total tokens",
 		"tooltipCost": "Cost",
@@ -5419,6 +5447,9 @@ var zh_default = {
 		"slotAria": "{time} 用量",
 		"tokens": "Token",
 		"cost": "金额",
+		"metricTokens": "Token",
+		"metricCost": "金额",
+		"metricToggleAria": "当前指标：{metric}，点击切换",
 		"empty": "该时间范围内暂无用量。",
 		"totalTokens": "总 Token",
 		"tooltipCost": "金额",
@@ -5528,6 +5559,17 @@ const dictionaries = {
 const MONO_FONT$1 = "var(--dsw-font-mono, var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace))";
 const TOOLTIP_MAX_HEIGHT$1 = `calc(100% - ${8 + 36}px)`;
 const CHART_CSS = `
+/*
+ * The legend now owns the whole chart header. Reserve a fixed 14px buffer
+ * below the wrapped legend (including provider subtitles) before the SVG top:
+ * with the SVG's 16px top inset, the top gridline and the brush date labels
+ * that hang above it stay clear of the legend.
+ */
+.dsh-ai-usage-barChartHead {
+  flex: none;
+  padding-bottom: 14px;
+}
+
 .dsh-ai-usage-chartLegend {
   display: flex;
   flex: 1 1 auto;
@@ -6104,6 +6146,41 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-selectCaret {
   flex: none;
   color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-metricToggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-metricToggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.dsh-ai-usage-metricToggle:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-metricToggleIcon {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .dsh-ai-usage-drilldownRange {
@@ -6729,7 +6806,7 @@ const USAGE_PAGE_CSS = `
   flex-wrap: wrap;
   gap: 8px 16px;
   min-height: 34px;
-  padding: 8px 12px 4px;
+  padding: 8px 12px 0;
 }
 
 .dsh-ai-usage-barChartPanel {
@@ -7241,53 +7318,6 @@ const USAGE_PAGE_CSS = `
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
-}
-
-.dsh-ai-usage-chip {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-chip:hover {
-    background: transparent;
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-.dsh-ai-usage-chip.dsh-ai-usage-chipActive {
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-  box-shadow: var(--dsw-elevation-soft);
-}
-
-.dsh-ai-usage-chip:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-
-.dsh-ai-usage-filterTabs {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  box-sizing: border-box;
-  padding: 2px;
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .dsh-ai-usage-empty {

@@ -39,10 +39,16 @@ const MESSAGES: Record<string, string> = {
   'filter.customRangeMissing': 'Select both a start date and an end date.',
   'filter.customRangeOrder': 'The start date must not be after the end date.',
   'filter.customRangeInvalid': 'Select valid start and end dates.',
+  'chart.metricTokens': 'Token',
+  'chart.metricCost': 'Cost',
+  'chart.metricToggleAria': 'Current metric: {metric}. Click to switch.',
 }
 
-function t(key: string): string {
-  return MESSAGES[key] ?? key
+function t(key: string, params: Record<string, unknown> = {}): string {
+  const template = MESSAGES[key] ?? key
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => (
+    name in params ? String(params[name]) : match
+  ))
 }
 
 function baseValue(overrides: Record<string, unknown> = {}) {
@@ -69,6 +75,7 @@ function setup(
     FilterBar: (props: unknown) => unknown
   }
   const changes: Record<string, unknown>[] = []
+  const metricChanges: unknown[] = []
   const props = {
     value,
     filters: {
@@ -79,10 +86,12 @@ function setup(
       ...filterOverrides,
     },
     onChange: (next: Record<string, unknown>) => { changes.push(next) },
+    metric: 'tokens',
+    onMetricChange: (metric: unknown) => { metricChanges.push(metric) },
     t,
     ...extraProps,
   }
-  return { render: () => hooks.render(FilterBar, props), changes, hooks }
+  return { render: () => hooks.render(FilterBar, props), changes, metricChanges, hooks }
 }
 
 function menus(tree: unknown): JsxElement[] {
@@ -136,6 +145,37 @@ test('filters use five custom dropdowns with all-history and custom options', ()
   assert.deepEqual(workdirOptions, [{ value: '', label: 'All Workdirs' }])
   // Custom date inputs only appear while the custom range is selected.
   assert.equal(findAllElements(tree, element => element.type === 'input').length, 0)
+})
+
+test('the metric toggle is a single capsule that switches Token and Cost in place', () => {
+  const tokens = setup(baseValue())
+  let tree = tokens.render()
+  const toggle = byClass(tree, 'dsh-ai-usage-metricToggle')[0]
+  assert.ok(toggle, 'the metric toggle renders in the filter capsule row')
+  assert.equal(toggle!.type, 'button')
+  assert.equal(toggle!.props.type, 'button')
+  assert.equal(collectText(toggle!), 'Token')
+  assert.equal(toggle!.props['aria-label'], 'Current metric: Token. Click to switch.')
+  const icon = byClass(toggle!, 'dsh-ai-usage-metricToggleIcon')[0]
+  assert.ok(icon, 'the capsule carries a lightweight switch icon')
+  assert.equal(icon!.type, 'svg')
+  assert.equal(icon!.props['aria-hidden'], 'true')
+  assert.equal(findAllElements(toggle!, element => element.type === 'path').length, 2)
+  assert.equal(byClass(tree, 'dsh-ai-usage-filterTabs').length, 0,
+    'the old segmented control is gone')
+  assert.equal(menus(tree).length, 5, 'the metric toggle adds no extra dropdown')
+  const filtersRow = byClass(tree, 'dsh-ai-usage-filters')[0]!
+  assert.equal(byClass(filtersRow, 'dsh-ai-usage-metricToggle').length, 1)
+  toggle!.props.onClick()
+  assert.deepEqual(tokens.metricChanges, ['cost'])
+
+  const cost = setup(baseValue(), {}, { metric: 'cost' })
+  tree = cost.render()
+  const costToggle = byClass(tree, 'dsh-ai-usage-metricToggle')[0]!
+  assert.equal(collectText(costToggle), 'Cost')
+  assert.equal(costToggle.props['aria-label'], 'Current metric: Cost. Click to switch.')
+  costToggle.props.onClick()
+  assert.deepEqual(cost.metricChanges, ['tokens'])
 })
 
 test('only one filter menu can be open at a time', () => {

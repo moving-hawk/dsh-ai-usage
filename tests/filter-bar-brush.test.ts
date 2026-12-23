@@ -75,6 +75,8 @@ function setup(value: Record<string, unknown>, extraProps: Record<string, unknow
       workdirs: [],
     },
     onChange: () => {},
+    metric: 'tokens',
+    onMetricChange: () => {},
     t,
     ...extraProps,
   }

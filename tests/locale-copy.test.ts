@@ -70,6 +70,7 @@ test('Chinese copy uses 金额 for every cost label and unified cache wording', 
   for (const key of [
     'summary.cost',
     'chart.cost',
+    'chart.metricCost',
     'chart.tooltipCost',
     'table.short.cost',
     'table.cost',
@@ -79,6 +80,10 @@ test('Chinese copy uses 金额 for every cost label and unified cache wording', 
   }
   assert.equal(en['chart.tokens'], 'Token')
   assert.equal(zh['chart.tokens'], 'Token')
+  assert.equal(en['chart.metricTokens'], 'Token')
+  assert.equal(zh['chart.metricTokens'], 'Token')
+  assert.equal(en['chart.metricCost'], 'Cost')
+  assert.equal(zh['chart.metricCost'], '金额')
   assert.equal(zh['summary.cacheRead'], '缓存读取')
   assert.equal(zh['summary.cacheWrite'], '缓存写入')
   assert.equal(zh['summary.cacheHit'], '缓存命中')
@@ -142,6 +147,9 @@ test('toolbar, pill, unit-price, and status-dot copy exists in both locales', ()
     'table.statusValue.noPrice',
     'table.statusValue.unmatched',
     'chart.other',
+    'chart.metricTokens',
+    'chart.metricCost',
+    'chart.metricToggleAria',
     'chart.sources',
     'chart.sourceDetails',
     'chart.close',

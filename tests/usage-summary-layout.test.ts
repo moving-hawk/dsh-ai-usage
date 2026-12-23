@@ -367,12 +367,23 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*justify-content:\s*space-between/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*flex-wrap:\s*wrap/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*gap:\s*8px 16px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-filterTabs\s*\{[^}]*display:\s*inline-flex/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-filterTabs\s*\{[^}]*padding:\s*2px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-filterTabs\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-chip\s*\{[^}]*height:\s*24px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-chip\.dsh-ai-usage-chipActive\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-1\)/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-chip\.dsh-ai-usage-chipActive\s*\{[^}]*box-shadow:\s*var\(--dsw-elevation-soft\)/)
+  // The metric toggle moved from the chart header into the filter capsule row.
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-filterTabs'), false)
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-chip'), false)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-metricToggle\s*\{[^}]*height:\s*34px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-metricToggle\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l4\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-metricToggle\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-metricToggle\s*\{[^}]*background-color:\s*var\(--dsw-alias-bg-layer-3\)/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-metricToggle:hover\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover\)/,
+  )
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-metricToggle:focus-visible\s*\{[^}]*border-color:\s*var\(--dsw-alias-state-business-primary\)/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-metricToggleIcon\s*\{[^}]*flex:\s*none/)
+  // The legend row keeps a safe buffer above the plot's 16px SVG top inset so
+  // hanging brush labels never collide with a wrapped legend.
+  assert.match(CHART_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*flex:\s*none/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-barChartHead\s*\{[^}]*padding-bottom:\s*14px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hint:hover\s*>\s*\.dsh-ai-usage-hintBubble/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-hint:has\(>\s*:focus-visible\)\s*>\s*\.dsh-ai-usage-hintBubble/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-statusDot\[data-tone='success'\]/)

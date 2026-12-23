@@ -521,6 +521,8 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                 value={filter}
                 filters={filterOptions}
                 onChange={handleFilterChange}
+                metric={metric}
+                onMetricChange={setMetric}
                 drilldownDate={drilldownReturn?.label ?? null}
                 onClearDrilldown={handleClearDrilldown}
                 brushActive={brushSelection !== null}
@@ -591,7 +593,6 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       breakdown={visible.result.breakdown}
                       granularity={visible.params.granularity ?? filter.granularity}
                       metric={metric}
-                      onMetricChange={setMetric}
                       groupBy={groupBy}
                       costCoverage={costCoverage}
                       onDayDoubleClick={handleDayDoubleClick}

@@ -101,7 +101,6 @@ function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
     series,
     granularity: 'hour',
     metric: 'tokens',
-    onMetricChange: () => {},
     costCoverage: 'full',
     t,
     ...overrides,
@@ -517,8 +516,8 @@ test('brush preview and selection render no floating capsule inside the chart', 
     browser.dispatch('pointermove', pointerEvent(64 + 2.5 * slotWidth))
     tree = render()
     assert.ok(byClass(tree, 'dsh-ai-usage-brushLine').length === 2)
-    assert.equal(findAllElements(tree, element => element.type === 'button').length, 2,
-      'only the metric tabs are buttons inside the chart panel')
+    assert.equal(findAllElements(tree, element => element.type === 'button').length, 0,
+      'the chart panel has no buttons now that the metric toggle lives in FilterBar')
     assert.doesNotMatch(collectText(tree), /brus/i)
     hooks.dispose()
   } finally {
