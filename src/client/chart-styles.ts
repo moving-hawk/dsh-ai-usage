@@ -200,6 +200,11 @@ export const CHART_CSS = `
   user-select: none;
 }
 
+.dsh-ai-usage-brushLabelInside {
+  top: 2px;
+  bottom: auto;
+}
+
 .dsh-ai-usage-brushLabelStart {
   left: 2px;
 }

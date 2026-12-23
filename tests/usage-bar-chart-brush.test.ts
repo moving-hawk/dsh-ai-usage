@@ -285,7 +285,7 @@ test('brush drags clamp to the first/last bucket and daily selections end at loc
   }
 })
 
-test('clicking the plot clears a locked brush, dragging replaces it, and pointercancel discards the preview', () => {
+test('clicking outside clears a locked brush, clicking inside keeps it, dragging replaces it, and pointercancel discards the preview', () => {
   const browser = installFakeBrowser()
   try {
     const series = Array.from({ length: 6 }, (_, index) => makePoint(index))
@@ -304,9 +304,17 @@ test('clicking the plot clears a locked brush, dragging replaces it, and pointer
     const slotWidth = 640 / 6
     const centerOf = (index: number): number => 64 + (index + 0.5) * slotWidth
 
-    // A simple click (no movement) clears the active selection.
+    // A simple click inside the locked selection keeps it (reserved for a
+    // double-click zoom).
     byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onPointerDown(pointerDownEvent(centerOf(2)))
     browser.dispatch('pointerup', pointerEvent(centerOf(2)))
+    assert.deepEqual(changes, [])
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-brushLine').length, 2)
+
+    // A simple click outside the locked selection clears it.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerDown(pointerDownEvent(centerOf(0)))
+    browser.dispatch('pointerup', pointerEvent(centerOf(0)))
     assert.deepEqual(changes, [null])
 
     // A new horizontal drag overrides the selection.
@@ -340,6 +348,77 @@ test('clicking the plot clears a locked brush, dragging replaces it, and pointer
     )
     assert.equal(browser.windowListeners.bubble.get('pointermove')?.size ?? 0, 0)
     hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('double-clicking inside a locked selection requests a zoom without clearing or drilling', () => {
+  const browser = installFakeBrowser()
+  try {
+    const series = Array.from({ length: 6 }, (_, index) => makePoint(index))
+    const changes: Array<unknown> = []
+    const zooms: Array<unknown> = []
+    const drills: number[] = []
+    const locked = {
+      startIndex: 2,
+      endIndex: 3,
+      startMs: series[2]!.bucketMs,
+      endMs: series[3]!.bucketMs + HOUR_MS - 1,
+    }
+    const setupHour = setup(series, {
+      brushSelection: locked,
+      onBrushChange: (selection: unknown) => { changes.push(selection) },
+      onBrushDoubleClick: (selection: unknown) => { zooms.push(selection) },
+      onDrilldownBack: () => {},
+    })
+    let tree = setupHour.render()
+    const slotWidth = 640 / 6
+    const centerOf = (index: number): number => 64 + (index + 0.5) * slotWidth
+
+    // Clicking inside the selection once never clears it.
+    byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onPointerDown(pointerDownEvent(centerOf(2)))
+    browser.dispatch('pointerup', pointerEvent(centerOf(2)))
+    assert.deepEqual([...changes], [])
+
+    // Double-clicking inside the locked selection zooms to it.
+    tree = setupHour.render()
+    assert.equal(typeof byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onDoubleClick, 'function')
+    byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onDoubleClick()
+    assert.deepEqual([...zooms], [locked])
+    assert.deepEqual([...changes], [])
+    setupHour.hooks.dispose()
+
+    // Clicking outside clears; the trailing dblclick is suppressed.
+    const outside = setup(series, {
+      brushSelection: locked,
+      onBrushChange: (selection: unknown) => { changes.push(selection) },
+      onBrushDoubleClick: (selection: unknown) => { zooms.push(selection) },
+      onDayDoubleClick: (bucketStartMs: number) => { drills.push(bucketStartMs) },
+      granularity: 'day',
+    })
+    tree = outside.render()
+    const daySlots = byClass(tree, 'dsh-ai-usage-barSlot')
+    daySlots[0]!.props.onPointerDown(pointerDownEvent(centerOf(0)))
+    browser.dispatch('pointerup', pointerEvent(centerOf(0)))
+    assert.deepEqual([...changes], [null])
+    tree = outside.rerender({ brushSelection: null })
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
+    assert.deepEqual([...drills], [], 'the outside clearing click consumes the trailing double-click')
+    outside.hooks.dispose()
+
+    // Without a zoom handler, double-clicking an active selection does nothing.
+    const noZoom = setup(series, {
+      brushSelection: locked,
+      onBrushChange: () => {},
+      onDayDoubleClick: (bucketStartMs: number) => { drills.push(bucketStartMs) },
+      granularity: 'day',
+    })
+    tree = noZoom.render()
+    byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onDoubleClick()
+    assert.deepEqual([...drills], [])
+    assert.deepEqual([...zooms], [locked])
+    noZoom.hooks.dispose()
   } finally {
     browser.restore()
   }
@@ -450,7 +529,7 @@ function pressHandle(handle: JsxElement, clientX: number): number {
   return stopped
 }
 
-test('brush boundary labels sit above the selection edges and collapse for a single bucket', () => {
+test('brush boundary labels stack cross-day dates/times and fall back to interval lengths when narrow', () => {
   const browser = installFakeBrowser()
   try {
     const hours = [8, 9, 10, 11].map((hour, index) => ({
@@ -475,7 +554,7 @@ test('brush boundary labels sit above the selection edges and collapse for a sin
     assert.equal(container.props.style.height, '216px')
     setupLocked.hooks.dispose()
 
-    // A single-bucket selection renders exactly one centered label, never a duplicate.
+    // A single-bucket selection renders exactly one centered interval length.
     const single = {
       startIndex: 2,
       endIndex: 2,
@@ -486,7 +565,7 @@ test('brush boundary labels sit above the selection edges and collapse for a sin
     tree = setupSingle.render()
     labels = byClass(tree, 'dsh-ai-usage-brushLabel')
     assert.equal(labels.length, 1)
-    assert.equal(collectText(labels[0]!), '10:00')
+    assert.equal(collectText(labels[0]!), '1h')
     assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelSingle'))
     setupSingle.hooks.dispose()
 
@@ -507,7 +586,23 @@ test('brush boundary labels sit above the selection edges and collapse for a sin
     assert.deepEqual(labels.map(label => collectText(label)), ['01-15', '01-17'])
     setupDays.hooks.dispose()
 
-    // Hourly selections spanning local days include the date on both labels.
+    // A single daily bucket falls back to its one-day interval length.
+    const daySingle = {
+      startIndex: 1,
+      endIndex: 1,
+      startMs: days[1]!.bucketMs,
+      endMs: new Date(2025, 0, 16, 23, 59, 59, 999).getTime(),
+    }
+    const setupDaySingle = setup(days, { granularity: 'day', brushSelection: daySingle })
+    tree = setupDaySingle.render()
+    labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.equal(labels.length, 1)
+    assert.equal(collectText(labels[0]!), '1d')
+    assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelSingle'))
+    setupDaySingle.hooks.dispose()
+
+    // Hourly selections spanning local days split date (above the top line)
+    // and time (inside the selection top) on both sides.
     const crossing = [23, 24, 25].map((hour, index) => ({
       ...makePoint(index),
       bucketMs: new Date(2025, 0, 15, hour, 0, 0, 0).getTime(),
@@ -521,10 +616,16 @@ test('brush boundary labels sit above the selection edges and collapse for a sin
     const setupCross = setup(crossing, { granularity: 'hour', brushSelection: crossLocked })
     tree = setupCross.render()
     labels = byClass(tree, 'dsh-ai-usage-brushLabel')
-    assert.deepEqual(labels.map(label => collectText(label)), ['01-15 23:00', '01-16 00:00'])
+    assert.deepEqual(labels.map(label => collectText(label)), ['01-15', '23:00', '01-16', '00:00'])
+    assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelStart'))
+    assert.ok(hasClass(labels[1]!, 'dsh-ai-usage-brushLabelInside'))
+    assert.ok(hasClass(labels[1]!, 'dsh-ai-usage-brushLabelStart'))
+    assert.ok(hasClass(labels[2]!, 'dsh-ai-usage-brushLabelEnd'))
+    assert.ok(hasClass(labels[3]!, 'dsh-ai-usage-brushLabelInside'))
+    assert.ok(hasClass(labels[3]!, 'dsh-ai-usage-brushLabelEnd'))
     setupCross.hooks.dispose()
 
-    // A selection too narrow for both texts keeps only one label.
+    // A selection too narrow for both edge labels falls back to its interval length.
     const narrowSeries = Array.from({ length: 100 }, (_, index) => ({
       ...makePoint(index),
       bucketMs: new Date(2025, 0, 15, index, 0, 0, 0).getTime(),
@@ -539,8 +640,27 @@ test('brush boundary labels sit above the selection edges and collapse for a sin
     tree = setupNarrow.render()
     labels = byClass(tree, 'dsh-ai-usage-brushLabel')
     assert.equal(labels.length, 1)
+    assert.equal(collectText(labels[0]!), '2h')
     assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelSingle'))
     setupNarrow.hooks.dispose()
+
+    const narrowDays = Array.from({ length: 100 }, (_, index) => ({
+      ...makePoint(index),
+      bucketMs: new Date(2025, 0, 1 + index, 0, 0, 0, 0).getTime(),
+    }))
+    const narrowDayLocked = {
+      startIndex: 10,
+      endIndex: 12,
+      startMs: narrowDays[10]!.bucketMs,
+      endMs: new Date(2025, 0, 1 + 12, 23, 59, 59, 999).getTime(),
+    }
+    const setupNarrowDays = setup(narrowDays, { granularity: 'day', brushSelection: narrowDayLocked })
+    tree = setupNarrowDays.render()
+    labels = byClass(tree, 'dsh-ai-usage-brushLabel')
+    assert.equal(labels.length, 1)
+    assert.equal(collectText(labels[0]!), '3d')
+    assert.ok(hasClass(labels[0]!, 'dsh-ai-usage-brushLabelSingle'))
+    setupNarrowDays.hooks.dispose()
 
     // Dragging a new selection previews labels as well.
     const setupPreview = setup(hours, { granularity: 'hour', onBrushChange: () => {} })
@@ -561,6 +681,8 @@ test('brush boundary labels sit above the selection edges and collapse for a sin
     assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*bottom:\s*calc\(100% \+ 2px\)/)
     assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*pointer-events:\s*none/)
     assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabel\s*\{[^}]*user-select:\s*none/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabelInside\s*\{[^}]*top:\s*2px/)
+    assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabelInside\s*\{[^}]*bottom:\s*auto/)
     assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabelStart\s*\{[^}]*left:\s*2px/)
     assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabelEnd\s*\{[^}]*right:\s*2px/)
     assert.match(CHART_CSS, /\.dsh-ai-usage-brushLabels\s*\{[^}]*overflow:\s*visible/)

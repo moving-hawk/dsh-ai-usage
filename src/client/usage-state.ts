@@ -19,6 +19,12 @@ import type {
 import { WORKDIR_FILTER_UNCATEGORIZED } from '../shared/workdir.ts'
 import { resolveQueryRange, type QuickRange } from './range.ts'
 
+/** Exact inclusive time window of an hourly brush-to-zoom view. */
+export interface UsageZoomBounds {
+  startMs: number
+  endMs: number
+}
+
 /** Filter fields that determine one query request. */
 export interface UsageFilterInput {
   range: QuickRange
@@ -29,6 +35,16 @@ export interface UsageFilterInput {
   model: string
   /** `''` all workdirs, `'__uncategorized__'` uncategorized, else a normalized path. */
   workdir?: string
+  /** Exact window of an active hourly zoom; intersects the outer range. */
+  zoomBounds?: UsageZoomBounds | null
+}
+
+function activeZoomBounds(filter: UsageFilterInput): UsageZoomBounds | null {
+  const zoom = filter.zoomBounds
+  if (zoom === undefined || zoom === null) return null
+  if (!Number.isFinite(zoom.startMs) || !Number.isFinite(zoom.endMs)) return null
+  if (zoom.startMs > zoom.endMs) return null
+  return { startMs: zoom.startMs, endMs: zoom.endMs }
 }
 
 /**
@@ -39,10 +55,12 @@ export interface UsageFilterInput {
  * @returns stable request key for snapshot binding.
  */
 export function usageQueryKey(filter: UsageFilterInput, tzOffsetMinutes: number): string {
+  const zoom = activeZoomBounds(filter)
   return JSON.stringify({
     range: filter.range,
     granularity: filter.granularity,
     ...(filter.range === 'custom' ? { startDate: filter.startDate, endDate: filter.endDate } : {}),
+    ...(zoom === null ? {} : { zoomBounds: zoom }),
     provider: filter.provider,
     model: filter.model,
     workdir: filter.workdir ?? '',
@@ -62,30 +80,38 @@ export function buildUsageQueryParams(
   now: number,
   tzOffsetMinutes: number,
 ): UsageQueryInput | null {
-  // "All history" bounds are resolved by the Host from the ledger; legacy
-  // clients that always send explicit bounds remain supported by the Host.
-  if (filter.range === 'all') {
-    const workdir = workdirParamOf(filter.workdir)
-    return {
-      range: 'all',
-      granularity: filter.granularity,
-      tzOffsetMinutes,
-      ...(filter.provider === '' ? {} : { provider: filter.provider }),
-      ...(filter.model === '' ? {} : { model: filter.model }),
-      ...(workdir === undefined ? {} : { workdir }),
-    }
-  }
-  const range = resolveQueryRange(filter, now)
-  if (!range.ok) return null
   const workdir = workdirParamOf(filter.workdir)
-  return {
-    startMs: range.startMs,
-    endMs: range.endMs,
+  const zoom = activeZoomBounds(filter)
+  const extras = {
     granularity: filter.granularity,
     tzOffsetMinutes,
     ...(filter.provider === '' ? {} : { provider: filter.provider }),
     ...(filter.model === '' ? {} : { model: filter.model }),
     ...(workdir === undefined ? {} : { workdir }),
+  }
+  // "All history" bounds are resolved by the Host from the ledger; legacy
+  // clients that always send explicit bounds remain supported by the Host.
+  if (filter.range === 'all' && zoom === null) {
+    return {
+      range: 'all',
+      ...extras,
+    }
+  }
+  const range = resolveQueryRange(filter, now)
+  if (!range.ok) return null
+  let startMs = range.startMs
+  let endMs = range.endMs
+  if (zoom !== null) {
+    // The zoomed window is always intersected with the outer range so a
+    // minute/hour bucket edge can never inspect data outside the view.
+    startMs = Math.max(startMs, zoom.startMs)
+    endMs = Math.min(endMs, zoom.endMs)
+    if (startMs > endMs) return null
+  }
+  return {
+    startMs,
+    endMs,
+    ...extras,
   }
 }
 

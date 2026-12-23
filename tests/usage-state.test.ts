@@ -158,6 +158,74 @@ test('all history sends the range preset without fabricated start/end bounds', (
   assert.notEqual(queryKeyAll, usageQueryKey(filter({ range: 'custom' }), TZ))
 })
 
+test('zoomBounds uses the exact hourly window intersected with the outer range', () => {
+  const now = new Date(2025, 0, 15, 12, 30).getTime()
+  const base = filter({
+    range: 'custom',
+    startDate: '2025-01-02',
+    endDate: '2025-01-04',
+    granularity: 'hour',
+  })
+  const outerStart = new Date(2025, 0, 2, 0, 0, 0, 0).getTime()
+  const outerEnd = new Date(2025, 0, 4, 23, 59, 59, 999).getTime()
+
+  // A zoom window wider than the outer custom dates is clamped on both ends.
+  const clamped = buildUsageQueryParams({
+    ...base,
+    zoomBounds: {
+      startMs: new Date(2025, 0, 1, 10, 0, 0, 0).getTime(),
+      endMs: new Date(2025, 0, 5, 12, 0, 0, 0).getTime(),
+    },
+  }, now, TZ)
+  assert.ok(clamped !== null)
+  assert.equal(clamped.startMs, outerStart)
+  assert.equal(clamped.endMs, outerEnd)
+  assert.equal(clamped.granularity, 'hour')
+
+  // An inner hourly window keeps its exact millisecond bounds.
+  const innerStart = new Date(2025, 0, 3, 8, 0, 0, 0).getTime()
+  const innerEnd = new Date(2025, 0, 3, 14, 59, 59, 999).getTime()
+  const inner = buildUsageQueryParams({
+    ...base,
+    zoomBounds: { startMs: innerStart, endMs: innerEnd },
+  }, now, TZ)
+  assert.ok(inner !== null)
+  assert.equal(inner.startMs, innerStart)
+  assert.equal(inner.endMs, innerEnd)
+  assert.equal(inner.granularity, 'hour')
+
+  // The all-history preset switches to explicit bounds when zoomed, clamped
+  // to the outer "up to now" boundary.
+  const allZoom = buildUsageQueryParams(
+    filter({
+      range: 'all',
+      granularity: 'hour',
+      zoomBounds: { startMs: outerStart, endMs: now + 3_600_000 },
+    }),
+    now,
+    TZ,
+  )
+  assert.ok(allZoom !== null)
+  if (allZoom !== null) {
+    assert.equal('range' in allZoom, false)
+    assert.equal(allZoom.startMs, outerStart)
+    assert.equal(allZoom.endMs, now)
+    assert.equal(allZoom.granularity, 'hour')
+  }
+
+  // Invalid custom dates still refuse a zoomed request.
+  assert.equal(buildUsageQueryParams({
+    ...filter({ range: 'custom', startDate: '', endDate: '2025-01-04' }),
+    zoomBounds: { startMs: innerStart, endMs: innerEnd },
+  }, now, TZ), null)
+
+  // The key distinguishes zoomed windows and keeps the outer range digest.
+  const zoomA = { ...base, zoomBounds: { startMs: innerStart, endMs: innerEnd } }
+  const zoomB = { ...base, zoomBounds: { startMs: innerStart, endMs: innerEnd + 3_600_000 } }
+  assert.notEqual(usageQueryKey(base, TZ), usageQueryKey(zoomA, TZ))
+  assert.notEqual(usageQueryKey(zoomA, TZ), usageQueryKey(zoomB, TZ))
+})
+
 test('successful snapshots stay displayed while a new key loads and are marked stale', () => {
   const { state: seeded, keyA, keyB } = seededState()
   const initial = selectVisibleSnapshot(seeded, keyA)

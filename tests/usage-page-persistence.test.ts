@@ -238,3 +238,68 @@ test('UsagePage tolerates corrupt or unavailable preferences without failing to 
     restoreMissing()
   }
 })
+
+test('temporary drill-down and brush zoom do not overwrite the remembered preset and granularity', async () => {
+  const storage = memoryStorage({
+    [UI_PREFS_STORAGE_KEY]: JSON.stringify({ preset: '7d', granularity: 'day' }),
+  })
+  const restore = installStorage(storage)
+  try {
+    const page = setupPage()
+    let tree = page.render()
+    page.calls[0]!.resolve({ ok: true, value: queryResult('provider-a') })
+    await page.flush()
+    tree = page.render()
+
+    // Double-clicking a day bar enters a temporary custom/hour drill-down.
+    const dayStartMs = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
+    findElement(tree, 'UsageBarChart')!.props.onDayDoubleClick(dayStartMs)
+    tree = page.render()
+    assert.equal(findElement(tree, 'FilterBar')!.props.value.range, 'custom')
+    assert.equal(findElement(tree, 'FilterBar')!.props.value.granularity, 'hour')
+    let stored = JSON.parse(storage.data.get(UI_PREFS_STORAGE_KEY)!) as Record<string, unknown>
+    assert.equal(stored.preset, '7d')
+    assert.equal(stored.granularity, 'day')
+
+    page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
+    await page.flush()
+    tree = page.render()
+
+    // Restoring exits the drill-down and keeps the original preferences.
+    findElement(tree, 'FilterBar')!.props.onClearDrilldown()
+    tree = page.render()
+    assert.equal(findElement(tree, 'FilterBar')!.props.value.range, '7d')
+    assert.equal(findElement(tree, 'FilterBar')!.props.value.granularity, 'day')
+    page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
+    await page.flush()
+    tree = page.render()
+
+    // Multi-day brush zoom also leaves the persisted preset/granularity untouched.
+    findElement(tree, 'UsageBarChart')!.props.onBrushDoubleClick({
+      startIndex: 1,
+      endIndex: 3,
+      startMs: new Date(2026, 11, 18, 0, 0, 0, 0).getTime(),
+      endMs: new Date(2026, 11, 20, 23, 59, 59, 999).getTime(),
+    })
+    tree = page.render()
+    assert.equal(findElement(tree, 'FilterBar')!.props.value.range, 'custom')
+    assert.equal(findElement(tree, 'FilterBar')!.props.value.granularity, 'day')
+    stored = JSON.parse(storage.data.get(UI_PREFS_STORAGE_KEY)!) as Record<string, unknown>
+    assert.equal(stored.preset, '7d')
+    assert.equal(stored.granularity, 'day')
+    page.calls.at(-1)!.resolve({ ok: true, value: queryResult('provider-a') })
+    await page.flush()
+
+    // A fresh mount restores 7d/day rather than the temporary zoom view.
+    const remounted = setupPage()
+    const nextTree = remounted.render()
+    const restoredBar = findElement(nextTree, 'FilterBar')!
+    assert.equal(restoredBar.props.value.range, '7d')
+    assert.equal(restoredBar.props.value.granularity, 'day')
+
+    page.hooks.dispose()
+    remounted.hooks.dispose()
+  } finally {
+    restore()
+  }
+})

@@ -8,6 +8,7 @@ import { useState } from 'react'
 import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts'
 import type { Translate } from '../locales.ts'
 import { customRangeProblem, defaultGranularity, type QuickRange } from '../range.ts'
+import type { UsageZoomBounds } from '../usage-state.ts'
 import { DatePickerMenu } from './DatePickerMenu.tsx'
 import { HintBubble } from './HintBubble.tsx'
 import { SelectMenu } from './SelectMenu.tsx'
@@ -22,6 +23,8 @@ export interface FilterBarValue {
   model: string
   /** `''` all workdirs, `'__uncategorized__'` uncategorized, else a normalized path. */
   workdir: string
+  /** Exact window of an active hourly zoom; the filter bar leaves it untouched. */
+  zoomBounds?: UsageZoomBounds | null
 }
 
 export interface FilterBarProps {
@@ -29,9 +32,9 @@ export interface FilterBarProps {
   filters: UsageFilterOptions
   onChange: (next: FilterBarValue) => void
   t: Translate
-  /** Date of an active chart drill-down, shown in the range capsule. */
+  /** Capsule label of an active chart drill-down or brush zoom. */
   drilldownDate?: string | null
-  /** Clears the active drill-down and restores the previous view. */
+  /** Clears the active drill-down / zoom and restores the previous view. */
   onClearDrilldown?: () => void
   /** Whether a chart brush selection is currently applied. */
   brushActive?: boolean

@@ -53,7 +53,31 @@ export interface DrilldownReturn {
   granularity: FilterBarValue['granularity']
   startDate: string
   endDate: string
-  date: string
+  /** Capsule label of the active zoom view. */
+  label: string
+}
+
+const HOUR_MS = 3_600_000
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function formatDayZoomLabel(startDate: string, endDate: string): string {
+  return startDate.slice(0, 4) === endDate.slice(0, 4)
+    ? `${startDate.slice(5)}~${endDate.slice(5)}`
+    : `${startDate}~${endDate}`
+}
+
+function formatHourZoomLabel(selection: { startMs: number; endMs: number }): string {
+  const start = new Date(selection.startMs)
+  const end = new Date(selection.endMs - HOUR_MS + 1)
+  const day = (date: Date): string => `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+  const time = (date: Date): string => `${pad2(date.getHours())}:00`
+  if (start.getFullYear() === end.getFullYear() && day(start) === day(end)) {
+    return `${time(start)}~${time(end)}`
+  }
+  return `${day(start)} ${time(start)}~${day(end)} ${time(end)}`
 }
 
 function createInitialFilterValue(): FilterBarValue {
@@ -68,6 +92,7 @@ function createInitialFilterValue(): FilterBarValue {
     provider: '',
     model: '',
     workdir: '',
+    zoomBounds: null,
   }
 }
 
@@ -124,10 +149,14 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const outerBoundsRef = useRef<{ startMs?: number; endMs?: number } | undefined>(undefined)
   const refreshInFlight = useRef(false)
   const tzOffsetMinutes = -new Date().getTimezoneOffset()
+  const temporaryZoom = drilldownReturn !== null
 
   useEffect(() => {
+    // Temporary drill-down / brush-to-zoom views must never overwrite the
+    // remembered range preset and granularity in localStorage.
+    if (temporaryZoom) return
     saveUiPrefs({ preset: filter.range, granularity: filter.granularity })
-  }, [filter.range, filter.granularity])
+  }, [filter.range, filter.granularity, temporaryZoom])
 
   useEffect(() => {
     saveUiPrefs({ metric })
@@ -205,6 +234,23 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     brushSelectionRef.current = null
     setBrushSelection(null)
     setBrushResult(null)
+  }
+
+  const startZoom = (label: string, patch: Partial<FilterBarValue>): void => {
+    clearBrush()
+    if (drilldownReturn === null) {
+      setDrilldownReturn({
+        range: filter.range,
+        granularity: filter.granularity,
+        startDate: filter.startDate,
+        endDate: filter.endDate,
+        label,
+      })
+    } else {
+      // Keep the original pre-zoom view as the single return point.
+      setDrilldownReturn({ ...drilldownReturn, label })
+    }
+    setFilter(current => ({ ...current, ...patch }))
   }
 
   const handleBrushChange = (selection: ChartBrushSelection | null): void => {
@@ -304,22 +350,43 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   }
 
   const handleDayDoubleClick = (bucketStartMs: number): void => {
-    clearBrush()
     const dayStr = formatDateInput(new Date(bucketStartMs))
-    setDrilldownReturn({
-      range: filter.range,
-      granularity: filter.granularity,
-      startDate: filter.startDate,
-      endDate: filter.endDate,
-      date: dayStr,
-    })
-    setFilter(current => ({
-      ...current,
+    startZoom(dayStr, {
       range: 'custom',
       startDate: dayStr,
       endDate: dayStr,
       granularity: 'hour',
-    }))
+      zoomBounds: null,
+    })
+  }
+
+  const handleBrushDoubleClick = (selection: ChartBrushSelection): void => {
+    if (filter.granularity === 'day') {
+      const startDate = formatDateInput(new Date(selection.startMs))
+      const endDate = formatDateInput(new Date(selection.endMs))
+      if (selection.startIndex === selection.endIndex) {
+        startZoom(startDate, {
+          range: 'custom',
+          startDate,
+          endDate: startDate,
+          granularity: 'hour',
+          zoomBounds: null,
+        })
+        return
+      }
+      startZoom(formatDayZoomLabel(startDate, endDate), {
+        range: 'custom',
+        startDate,
+        endDate,
+        granularity: 'day',
+        zoomBounds: null,
+      })
+      return
+    }
+    startZoom(formatHourZoomLabel(selection), {
+      granularity: 'hour',
+      zoomBounds: { startMs: selection.startMs, endMs: selection.endMs },
+    })
   }
 
   const handleClearDrilldown = (): void => {
@@ -332,25 +399,23 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       granularity: snapshot.granularity,
       startDate: snapshot.startDate,
       endDate: snapshot.endDate,
+      zoomBounds: null,
     }))
     setDrilldownReturn(null)
   }
 
   const handleFilterChange = (next: FilterBarValue): void => {
-    if (
+    const timeChanged = (
       next.range !== filter.range
       || next.granularity !== filter.granularity
       || next.startDate !== filter.startDate
       || next.endDate !== filter.endDate
-    ) {
+    )
+    if (timeChanged) {
       clearBrush()
-    }
-    if (
-      next.range !== filter.range
-      || next.startDate !== filter.startDate
-      || next.endDate !== filter.endDate
-    ) {
       setDrilldownReturn(null)
+      setFilter({ ...next, zoomBounds: null })
+      return
     }
     setFilter(next)
   }
@@ -425,7 +490,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                 value={filter}
                 filters={filterOptions}
                 onChange={handleFilterChange}
-                drilldownDate={drilldownReturn?.date ?? null}
+                drilldownDate={drilldownReturn?.label ?? null}
                 onClearDrilldown={handleClearDrilldown}
                 brushActive={brushSelection !== null}
                 onClearBrush={clearBrush}
@@ -502,6 +567,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                       onDrilldownBack={drilldownReturn === null ? undefined : handleClearDrilldown}
                       brushSelection={brushSelection}
                       onBrushChange={handleBrushChange}
+                      onBrushDoubleClick={handleBrushDoubleClick}
                       t={t}
                     />
                     <BreakdownTable

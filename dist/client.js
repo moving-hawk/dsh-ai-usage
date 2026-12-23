@@ -31,7 +31,7 @@ function SidebarIcon({ size, active }) {
 }
 
 // src/client/range.ts
-function pad2$3(value) {
+function pad2$4(value) {
 	return String(value).padStart(2, "0");
 }
 /**
@@ -40,7 +40,7 @@ function pad2$3(value) {
 * @returns date picker value.
 */
 function formatDateInput(date) {
-	return `${date.getFullYear()}-${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())}`;
+	return `${date.getFullYear()}-${pad2$4(date.getMonth() + 1)}-${pad2$4(date.getDate())}`;
 }
 /**
 * Default date inputs for the custom range (the last seven days, inclusive).
@@ -145,8 +145,8 @@ function resolveQueryRange(input, now = Date.now()) {
 }
 
 // src/client/chart-brush.ts
-const HOUR_MS = 36e5;
-const DAY_MS = 24 * HOUR_MS;
+const HOUR_MS$1 = 36e5;
+const DAY_MS = 24 * HOUR_MS$1;
 /**
 * Inclusive end of one chart bucket. Hourly buckets last exactly one hour;
 * daily buckets end at the last millisecond of the local calendar day so DST
@@ -157,7 +157,7 @@ const DAY_MS = 24 * HOUR_MS;
 * @returns inclusive end timestamp in epoch milliseconds.
 */
 function brushBucketEndMs(bucketMs, granularity) {
-	if (granularity === "hour") return bucketMs + HOUR_MS - 1;
+	if (granularity === "hour") return bucketMs + HOUR_MS$1 - 1;
 	return parseLocalDate(formatDateInput(new Date(bucketMs)), true) ?? bucketMs + DAY_MS - 1;
 }
 /**
@@ -340,7 +340,7 @@ function formatUnitPricing(pricing) {
 	if (pricing.cacheWrite !== void 0 && pricing.cacheWrite !== pricing.input) parts.push(formatUnitPrice(pricing.cacheWrite));
 	return parts.join(" / ");
 }
-function pad2$2(value) {
+function pad2$3(value) {
 	return String(value).padStart(2, "0");
 }
 /**
@@ -353,7 +353,7 @@ function formatDateTimeLocal(ms) {
 	if (!Number.isFinite(ms)) return "—";
 	const date = new Date(ms);
 	if (Number.isNaN(date.getTime())) return "—";
-	return `${date.getFullYear()}-${pad2$2(date.getMonth() + 1)}-${pad2$2(date.getDate())} ${pad2$2(date.getHours())}:${pad2$2(date.getMinutes())}`;
+	return `${date.getFullYear()}-${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())} ${pad2$3(date.getHours())}:${pad2$3(date.getMinutes())}`;
 }
 /**
 * Format an epoch millisecond value in the browser's local timezone as
@@ -365,7 +365,7 @@ function formatShortDateTimeLocal(ms) {
 	if (!Number.isFinite(ms)) return "—";
 	const date = new Date(ms);
 	if (Number.isNaN(date.getTime())) return "—";
-	return `${pad2$2(date.getMonth() + 1)}-${pad2$2(date.getDate())} ${pad2$2(date.getHours())}:${pad2$2(date.getMinutes())}`;
+	return `${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())} ${pad2$3(date.getHours())}:${pad2$3(date.getMinutes())}`;
 }
 
 // src/client/cost-coverage.ts
@@ -755,6 +755,16 @@ function buildWorkdirLabels(workdirs) {
 }
 
 // src/client/usage-state.ts
+function activeZoomBounds(filter) {
+	const zoom = filter.zoomBounds;
+	if (zoom === void 0 || zoom === null) return null;
+	if (!Number.isFinite(zoom.startMs) || !Number.isFinite(zoom.endMs)) return null;
+	if (zoom.startMs > zoom.endMs) return null;
+	return {
+		startMs: zoom.startMs,
+		endMs: zoom.endMs
+	};
+}
 /**
 * Serialize the query-defining filter fields plus the timezone offset. Quick
 * ranges deliberately omit the date inputs, which only apply to `custom`.
@@ -763,6 +773,7 @@ function buildWorkdirLabels(workdirs) {
 * @returns stable request key for snapshot binding.
 */
 function usageQueryKey(filter, tzOffsetMinutes) {
+	const zoom = activeZoomBounds(filter);
 	return JSON.stringify({
 		range: filter.range,
 		granularity: filter.granularity,
@@ -770,6 +781,7 @@ function usageQueryKey(filter, tzOffsetMinutes) {
 			startDate: filter.startDate,
 			endDate: filter.endDate
 		} : {},
+		...zoom === null ? {} : { zoomBounds: zoom },
 		provider: filter.provider,
 		model: filter.model,
 		workdir: filter.workdir ?? "",
@@ -784,28 +796,32 @@ function usageQueryKey(filter, tzOffsetMinutes) {
 * @returns `usage.query` params, or `null` when custom dates are invalid and no request may be sent.
 */
 function buildUsageQueryParams(filter, now, tzOffsetMinutes) {
-	if (filter.range === "all") {
-		const workdir = workdirParamOf(filter.workdir);
-		return {
-			range: "all",
-			granularity: filter.granularity,
-			tzOffsetMinutes,
-			...filter.provider === "" ? {} : { provider: filter.provider },
-			...filter.model === "" ? {} : { model: filter.model },
-			...workdir === void 0 ? {} : { workdir }
-		};
-	}
-	const range = resolveQueryRange(filter, now);
-	if (!range.ok) return null;
 	const workdir = workdirParamOf(filter.workdir);
-	return {
-		startMs: range.startMs,
-		endMs: range.endMs,
+	const zoom = activeZoomBounds(filter);
+	const extras = {
 		granularity: filter.granularity,
 		tzOffsetMinutes,
 		...filter.provider === "" ? {} : { provider: filter.provider },
 		...filter.model === "" ? {} : { model: filter.model },
 		...workdir === void 0 ? {} : { workdir }
+	};
+	if (filter.range === "all" && zoom === null) return {
+		range: "all",
+		...extras
+	};
+	const range = resolveQueryRange(filter, now);
+	if (!range.ok) return null;
+	let startMs = range.startMs;
+	let endMs = range.endMs;
+	if (zoom !== null) {
+		startMs = Math.max(startMs, zoom.startMs);
+		endMs = Math.min(endMs, zoom.endMs);
+		if (startMs > endMs) return null;
+	}
+	return {
+		startMs,
+		endMs,
+		...extras
 	};
 }
 /**
@@ -1788,11 +1804,11 @@ const FALLBACK_WEEKDAYS = [
 	"Fr",
 	"Sa"
 ];
-function pad2$1(value) {
+function pad2$2(value) {
 	return String(value).padStart(2, "0");
 }
 function formatIso(year, month, day) {
-	return `${String(year).padStart(4, "0")}-${pad2$1(month)}-${pad2$1(day)}`;
+	return `${String(year).padStart(4, "0")}-${pad2$2(month)}-${pad2$2(day)}`;
 }
 /** Parse a strict `YYYY-MM-DD` calendar date; invalid dates return null. */
 function parseIsoDate(value) {
@@ -3584,29 +3600,33 @@ const TOOLTIP_ID = "dsh-ai-usage-bar-tooltip";
 const BRUSH_HANDLE_HIT_WIDTH = 12;
 const BRUSH_LABEL_CHAR_WIDTH = 6;
 const BRUSH_LABEL_GAP = 8;
-function pad2(value) {
+function pad2$1(value) {
 	return String(value).padStart(2, "0");
 }
 function formatAxisTime(ms, granularity, spanMs) {
 	const date = new Date(ms);
-	if (granularity === "day") return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-	const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-	return spanMs > 864e5 ? `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}` : time;
+	if (granularity === "day") return `${pad2$1(date.getMonth() + 1)}-${pad2$1(date.getDate())}`;
+	const time = `${pad2$1(date.getHours())}:${pad2$1(date.getMinutes())}`;
+	return spanMs > 864e5 ? `${pad2$1(date.getMonth() + 1)}-${pad2$1(date.getDate())} ${time}` : time;
 }
 function formatPointLabel(ms, granularity) {
 	return granularity === "day" ? formatDateTimeLocal(ms).slice(0, 10) : formatDateTimeLocal(ms);
 }
 function dayKeyOf(ms) {
 	const date = new Date(ms);
-	return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+	return `${date.getFullYear()}-${pad2$1(date.getMonth() + 1)}-${pad2$1(date.getDate())}`;
 }
 function formatBrushDayLabel(ms) {
 	const date = new Date(ms);
-	return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+	return `${pad2$1(date.getMonth() + 1)}-${pad2$1(date.getDate())}`;
 }
-function formatBrushHourLabel(ms, withDate) {
-	const time = `${pad2(new Date(ms).getHours())}:00`;
-	return withDate ? `${formatBrushDayLabel(ms)} ${time}` : time;
+function formatBrushHourLabel(ms) {
+	return `${pad2$1(new Date(ms).getHours())}:00`;
+}
+function brushContainsIndex(selection, index) {
+	const start = Math.min(selection.startIndex, selection.endIndex);
+	const end = Math.max(selection.startIndex, selection.endIndex);
+	return index >= start && index <= end;
 }
 function sameBrushSelection(left, right) {
 	return left.startIndex === right.startIndex && left.endIndex === right.endIndex && left.startMs === right.startMs && left.endMs === right.endMs;
@@ -3672,7 +3692,7 @@ function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, met
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, onDrilldownBack, brushSelection = null, onBrushChange, t }) {
+function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, onDrilldownBack, brushSelection = null, onBrushChange, onBrushDoubleClick, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
@@ -3802,16 +3822,43 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		const startPoint = series[brushSpan.start];
 		const endPoint = series[brushSpan.end];
 		if (startPoint === void 0 || endPoint === void 0) return null;
-		if (brushSpan.start === brushSpan.end) return [{
+		const count = brushSpan.end - brushSpan.start + 1;
+		const fallback = () => [{
 			key: "single",
-			text: granularity === "day" ? formatBrushDayLabel(startPoint.bucketMs) : formatBrushHourLabel(startPoint.bucketMs, false),
+			text: `${count}${granularity === "hour" ? "h" : "d"}`,
 			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle"
 		}];
+		if (brushSpan.start === brushSpan.end) return fallback();
 		const sameDay = dayKeyOf(startPoint.bucketMs) === dayKeyOf(endPoint.bucketMs);
-		const withDate = granularity === "hour" && !sameDay;
-		const leftText = granularity === "day" ? formatBrushDayLabel(startPoint.bucketMs) : formatBrushHourLabel(startPoint.bucketMs, withDate);
-		const rightText = granularity === "day" ? formatBrushDayLabel(endPoint.bucketMs) : formatBrushHourLabel(endPoint.bucketMs, withDate);
-		if (Math.max(0, (brushRight - brushLeft) * scale - 12) >= (leftText.length + rightText.length) * BRUSH_LABEL_CHAR_WIDTH + BRUSH_LABEL_GAP) return [{
+		const crossDay = granularity === "hour" && !sameDay;
+		const leftText = granularity === "day" ? formatBrushDayLabel(startPoint.bucketMs) : formatBrushHourLabel(startPoint.bucketMs);
+		const rightText = granularity === "day" ? formatBrushDayLabel(endPoint.bucketMs) : formatBrushHourLabel(endPoint.bucketMs);
+		const leftChars = crossDay ? Math.max(formatBrushDayLabel(startPoint.bucketMs).length, leftText.length) : leftText.length;
+		const rightChars = crossDay ? Math.max(formatBrushDayLabel(endPoint.bucketMs).length, rightText.length) : rightText.length;
+		if (Math.max(0, (brushRight - brushLeft) * scale - 12) < (leftChars + rightChars) * BRUSH_LABEL_CHAR_WIDTH + BRUSH_LABEL_GAP) return fallback();
+		if (crossDay) return [
+			{
+				key: "start-date",
+				text: formatBrushDayLabel(startPoint.bucketMs),
+				className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelStart"
+			},
+			{
+				key: "start-time",
+				text: leftText,
+				className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelInside dsh-ai-usage-brushLabelStart"
+			},
+			{
+				key: "end-date",
+				text: formatBrushDayLabel(endPoint.bucketMs),
+				className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelEnd"
+			},
+			{
+				key: "end-time",
+				text: rightText,
+				className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelInside dsh-ai-usage-brushLabelEnd"
+			}
+		];
+		return [{
 			key: "start",
 			text: leftText,
 			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelStart"
@@ -3819,11 +3866,6 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			key: "end",
 			text: rightText,
 			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelEnd"
-		}];
-		return [{
-			key: "single",
-			text: leftText,
-			className: "dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle"
 		}];
 	})();
 	const brushLabelContainerStyle = brushSpan === null ? void 0 : {
@@ -3877,14 +3919,21 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		event.preventDefault();
 		focusSlot(next);
 	};
-	const handlePlotDoubleClick = () => {
-		if (plotDoubleClick === void 0) return;
+	const handleSlotDoubleClick = (index, bucketMs) => {
 		if (suppressNextDblClickRef.current) {
 			suppressNextDblClickRef.current = false;
 			if (Date.now() - suppressDblClickAtRef.current <= 600) return;
 		}
-		if (brushSelection !== null || previewBrush !== null) return;
-		plotDoubleClick();
+		if (brushSelection !== null) {
+			if (onBrushDoubleClick !== void 0 && brushContainsIndex(brushSelection, index)) onBrushDoubleClick(brushSelection);
+			return;
+		}
+		if (previewBrush !== null) return;
+		if (dayDrillDown !== void 0) {
+			dayDrillDown(bucketMs);
+			return;
+		}
+		plotDoubleClick?.();
 	};
 	const handleSlotPointerDown = (event, index) => {
 		activate(index);
@@ -3930,6 +3979,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 				return;
 			}
 			if (!moved && brushSelection !== null) {
+				if (brushContainsIndex(brushSelection, anchorIndex)) return;
 				suppressNextDblClickRef.current = true;
 				suppressDblClickAtRef.current = Date.now();
 				onBrushChange(null);
@@ -4237,9 +4287,9 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 									onPointerCancel: () => {
 										setHoverIndex((previous) => previous === index ? null : previous);
 									},
-									onDoubleClick: dayDrillDown === void 0 ? plotDoubleClick === void 0 ? void 0 : handlePlotDoubleClick : () => {
-										dayDrillDown(point.bucketMs);
-									},
+									onDoubleClick: brushSelection !== null || dayDrillDown !== void 0 || plotDoubleClick !== void 0 ? () => {
+										handleSlotDoubleClick(index, point.bucketMs);
+									} : void 0,
 									style: dayDrillDown === void 0 ? void 0 : { cursor: "pointer" },
 									onFocus: () => {
 										setHoverIndex(null);
@@ -4402,6 +4452,21 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 /** How long the inline "Refreshed" confirmation stays visible. */
 const REFRESH_FEEDBACK_MS = 1200;
 const REFRESH_HINT_ID = "dsh-ai-usage-refresh-hint";
+const HOUR_MS = 36e5;
+function pad2(value) {
+	return String(value).padStart(2, "0");
+}
+function formatDayZoomLabel(startDate, endDate) {
+	return startDate.slice(0, 4) === endDate.slice(0, 4) ? `${startDate.slice(5)}~${endDate.slice(5)}` : `${startDate}~${endDate}`;
+}
+function formatHourZoomLabel(selection) {
+	const start = new Date(selection.startMs);
+	const end = /* @__PURE__ */ new Date(selection.endMs - HOUR_MS + 1);
+	const day = (date) => `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+	const time = (date) => `${pad2(date.getHours())}:00`;
+	if (start.getFullYear() === end.getFullYear() && day(start) === day(end)) return `${time(start)}~${time(end)}`;
+	return `${day(start)} ${time(start)}~${day(end)} ${time(end)}`;
+}
 function createInitialFilterValue() {
 	const dates = initialRangeDates();
 	const prefs = loadUiPrefs();
@@ -4413,7 +4478,8 @@ function createInitialFilterValue() {
 		endDate: dates.endDate,
 		provider: "",
 		model: "",
-		workdir: ""
+		workdir: "",
+		zoomBounds: null
 	};
 }
 function messageOf(cause) {
@@ -4460,12 +4526,18 @@ function UsagePage({ t, connection }) {
 	const outerBoundsRef = (0, react.useRef)(void 0);
 	const refreshInFlight = (0, react.useRef)(false);
 	const tzOffsetMinutes = -(/* @__PURE__ */ new Date()).getTimezoneOffset();
+	const temporaryZoom = drilldownReturn !== null;
 	(0, react.useEffect)(() => {
+		if (temporaryZoom) return;
 		saveUiPrefs({
 			preset: filter.range,
 			granularity: filter.granularity
 		});
-	}, [filter.range, filter.granularity]);
+	}, [
+		filter.range,
+		filter.granularity,
+		temporaryZoom
+	]);
 	(0, react.useEffect)(() => {
 		saveUiPrefs({ metric });
 	}, [metric]);
@@ -4543,6 +4615,24 @@ function UsagePage({ t, connection }) {
 		brushSelectionRef.current = null;
 		setBrushSelection(null);
 		setBrushResult(null);
+	};
+	const startZoom = (label, patch) => {
+		clearBrush();
+		if (drilldownReturn === null) setDrilldownReturn({
+			range: filter.range,
+			granularity: filter.granularity,
+			startDate: filter.startDate,
+			endDate: filter.endDate,
+			label
+		});
+		else setDrilldownReturn({
+			...drilldownReturn,
+			label
+		});
+		setFilter((current) => ({
+			...current,
+			...patch
+		}));
 	};
 	const handleBrushChange = (selection) => {
 		if (selection !== null && brushSelection !== null) {
@@ -4628,22 +4718,45 @@ function UsagePage({ t, connection }) {
 		if (pricingOk) setFeedback("refreshed");
 	};
 	const handleDayDoubleClick = (bucketStartMs) => {
-		clearBrush();
 		const dayStr = formatDateInput(new Date(bucketStartMs));
-		setDrilldownReturn({
-			range: filter.range,
-			granularity: filter.granularity,
-			startDate: filter.startDate,
-			endDate: filter.endDate,
-			date: dayStr
-		});
-		setFilter((current) => ({
-			...current,
+		startZoom(dayStr, {
 			range: "custom",
 			startDate: dayStr,
 			endDate: dayStr,
-			granularity: "hour"
-		}));
+			granularity: "hour",
+			zoomBounds: null
+		});
+	};
+	const handleBrushDoubleClick = (selection) => {
+		if (filter.granularity === "day") {
+			const startDate = formatDateInput(new Date(selection.startMs));
+			const endDate = formatDateInput(new Date(selection.endMs));
+			if (selection.startIndex === selection.endIndex) {
+				startZoom(startDate, {
+					range: "custom",
+					startDate,
+					endDate: startDate,
+					granularity: "hour",
+					zoomBounds: null
+				});
+				return;
+			}
+			startZoom(formatDayZoomLabel(startDate, endDate), {
+				range: "custom",
+				startDate,
+				endDate,
+				granularity: "day",
+				zoomBounds: null
+			});
+			return;
+		}
+		startZoom(formatHourZoomLabel(selection), {
+			granularity: "hour",
+			zoomBounds: {
+				startMs: selection.startMs,
+				endMs: selection.endMs
+			}
+		});
 	};
 	const handleClearDrilldown = () => {
 		if (drilldownReturn === null) return;
@@ -4654,13 +4767,21 @@ function UsagePage({ t, connection }) {
 			range: snapshot.range,
 			granularity: snapshot.granularity,
 			startDate: snapshot.startDate,
-			endDate: snapshot.endDate
+			endDate: snapshot.endDate,
+			zoomBounds: null
 		}));
 		setDrilldownReturn(null);
 	};
 	const handleFilterChange = (next) => {
-		if (next.range !== filter.range || next.granularity !== filter.granularity || next.startDate !== filter.startDate || next.endDate !== filter.endDate) clearBrush();
-		if (next.range !== filter.range || next.startDate !== filter.startDate || next.endDate !== filter.endDate) setDrilldownReturn(null);
+		if (next.range !== filter.range || next.granularity !== filter.granularity || next.startDate !== filter.startDate || next.endDate !== filter.endDate) {
+			clearBrush();
+			setDrilldownReturn(null);
+			setFilter({
+				...next,
+				zoomBounds: null
+			});
+			return;
+		}
 		setFilter(next);
 	};
 	(0, react.useEffect)(() => {
@@ -4724,7 +4845,7 @@ function UsagePage({ t, connection }) {
 								value: filter,
 								filters: filterOptions,
 								onChange: handleFilterChange,
-								drilldownDate: drilldownReturn?.date ?? null,
+								drilldownDate: drilldownReturn?.label ?? null,
 								onClearDrilldown: handleClearDrilldown,
 								brushActive: brushSelection !== null,
 								onClearBrush: clearBrush,
@@ -4794,6 +4915,7 @@ function UsagePage({ t, connection }) {
 									onDrilldownBack: drilldownReturn === null ? void 0 : handleClearDrilldown,
 									brushSelection,
 									onBrushChange: handleBrushChange,
+									onBrushDoubleClick: handleBrushDoubleClick,
 									t
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BreakdownTable, {
@@ -5355,6 +5477,11 @@ const CHART_CSS = `
   color: var(--dsw-alias-state-business-primary, #60a5fa);
   pointer-events: none;
   user-select: none;
+}
+
+.dsh-ai-usage-brushLabelInside {
+  top: 2px;
+  bottom: auto;
 }
 
 .dsh-ai-usage-brushLabelStart {

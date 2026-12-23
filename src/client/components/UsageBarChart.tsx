@@ -81,6 +81,8 @@ export interface UsageBarChartProps {
   brushSelection?: ChartBrushSelection | null
   /** Called with the committed drag selection, or `null` when a click clears it. */
   onBrushChange?: (selection: ChartBrushSelection | null) => void
+  /** Called when the locked selection itself is double-clicked to zoom to it. */
+  onBrushDoubleClick?: (selection: ChartBrushSelection) => void
   t: Translate
 }
 
@@ -109,10 +111,15 @@ function formatBrushDayLabel(ms: number): string {
   return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
 }
 
-function formatBrushHourLabel(ms: number, withDate: boolean): string {
+function formatBrushHourLabel(ms: number): string {
   const date = new Date(ms)
-  const time = `${pad2(date.getHours())}:00`
-  return withDate ? `${formatBrushDayLabel(ms)} ${time}` : time
+  return `${pad2(date.getHours())}:00`
+}
+
+function brushContainsIndex(selection: ChartBrushSelection, index: number): boolean {
+  const start = Math.min(selection.startIndex, selection.endIndex)
+  const end = Math.max(selection.startIndex, selection.endIndex)
+  return index >= start && index <= end
 }
 
 function sameBrushSelection(left: ChartBrushSelection, right: ChartBrushSelection): boolean {
@@ -217,6 +224,7 @@ export function UsageBarChart({
   onDrilldownBack,
   brushSelection = null,
   onBrushChange,
+  onBrushDoubleClick,
   t,
 }: UsageBarChartProps) {
   const [width, setWidth] = useState(DEFAULT_CHART_WIDTH)
@@ -383,30 +391,62 @@ export function UsageBarChart({
     const startPoint = series[brushSpan.start]
     const endPoint = series[brushSpan.end]
     if (startPoint === undefined || endPoint === undefined) return null
-    if (brushSpan.start === brushSpan.end) {
-      const text = granularity === 'day'
-        ? formatBrushDayLabel(startPoint.bucketMs)
-        : formatBrushHourLabel(startPoint.bucketMs, false)
-      return [{ key: 'single', text, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle' }]
-    }
+    const count = brushSpan.end - brushSpan.start + 1
+    // A single bucket (or a selection too narrow for both edge labels) falls
+    // back to a compact interval length like `1h`, `2h`, `1d`, or `3d`.
+    const fallback = () => [{
+      key: 'single',
+      text: `${count}${granularity === 'hour' ? 'h' : 'd'}`,
+      className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle',
+    }]
+    if (brushSpan.start === brushSpan.end) return fallback()
     const sameDay = dayKeyOf(startPoint.bucketMs) === dayKeyOf(endPoint.bucketMs)
-    const withDate = granularity === 'hour' && !sameDay
+    const crossDay = granularity === 'hour' && !sameDay
     const leftText = granularity === 'day'
       ? formatBrushDayLabel(startPoint.bucketMs)
-      : formatBrushHourLabel(startPoint.bucketMs, withDate)
+      : formatBrushHourLabel(startPoint.bucketMs)
     const rightText = granularity === 'day'
       ? formatBrushDayLabel(endPoint.bucketMs)
-      : formatBrushHourLabel(endPoint.bucketMs, withDate)
+      : formatBrushHourLabel(endPoint.bucketMs)
+    // Cross-day hourly labels stack date above time on each edge, so each
+    // side only needs the wider of the two five-character lines.
+    const leftChars = crossDay
+      ? Math.max(formatBrushDayLabel(startPoint.bucketMs).length, leftText.length)
+      : leftText.length
+    const rightChars = crossDay
+      ? Math.max(formatBrushDayLabel(endPoint.bucketMs).length, rightText.length)
+      : rightText.length
     const available = Math.max(0, (brushRight - brushLeft) * scale - BRUSH_LABEL_EDGE_PADDING * 2)
-    const needed = (leftText.length + rightText.length) * BRUSH_LABEL_CHAR_WIDTH + BRUSH_LABEL_GAP
-    if (available >= needed) {
+    const needed = (leftChars + rightChars) * BRUSH_LABEL_CHAR_WIDTH + BRUSH_LABEL_GAP
+    if (available < needed) return fallback()
+    if (crossDay) {
       return [
-        { key: 'start', text: leftText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelStart' },
-        { key: 'end', text: rightText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelEnd' },
+        {
+          key: 'start-date',
+          text: formatBrushDayLabel(startPoint.bucketMs),
+          className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelStart',
+        },
+        {
+          key: 'start-time',
+          text: leftText,
+          className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelInside dsh-ai-usage-brushLabelStart',
+        },
+        {
+          key: 'end-date',
+          text: formatBrushDayLabel(endPoint.bucketMs),
+          className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelEnd',
+        },
+        {
+          key: 'end-time',
+          text: rightText,
+          className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelInside dsh-ai-usage-brushLabelEnd',
+        },
       ]
     }
-    // Too narrow for both labels: keep a single boundary label so they never overlap.
-    return [{ key: 'single', text: leftText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelSingle' }]
+    return [
+      { key: 'start', text: leftText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelStart' },
+      { key: 'end', text: rightText, className: 'dsh-ai-usage-brushLabel dsh-ai-usage-brushLabelEnd' },
+    ]
   })()
   const brushLabelContainerStyle = brushSpan === null
     ? undefined
@@ -477,16 +517,25 @@ export function UsageBarChart({
     focusSlot(next)
   }
 
-  const handlePlotDoubleClick = (): void => {
-    if (plotDoubleClick === undefined) return
+  const handleSlotDoubleClick = (index: number, bucketMs: number): void => {
     if (suppressNextDblClickRef.current) {
       suppressNextDblClickRef.current = false
       // Only a dblclick following the clearing click within the normal
       // double-click window belongs to that same gesture.
       if (Date.now() - suppressDblClickAtRef.current <= 600) return
     }
-    if (brushSelection !== null || previewBrush !== null) return
-    plotDoubleClick()
+    if (brushSelection !== null) {
+      if (onBrushDoubleClick !== undefined && brushContainsIndex(brushSelection, index)) {
+        onBrushDoubleClick(brushSelection)
+      }
+      return
+    }
+    if (previewBrush !== null) return
+    if (dayDrillDown !== undefined) {
+      dayDrillDown(bucketMs)
+      return
+    }
+    plotDoubleClick?.()
   }
 
   const handleSlotPointerDown = (
@@ -543,8 +592,11 @@ export function UsageBarChart({
         if (selection !== null) onBrushChange(selection)
         return
       }
-      // A plain click (below the drag threshold) clears an existing brush.
+      // A plain click (below the drag threshold) outside an existing brush
+      // clears it; a click inside the selection is reserved for a double-click
+      // zoom, so it must leave the locked selection untouched.
       if (!moved && brushSelection !== null) {
+        if (brushContainsIndex(brushSelection, anchorIndex)) return
         suppressNextDblClickRef.current = true
         suppressDblClickAtRef.current = Date.now()
         onBrushChange(null)
@@ -916,9 +968,11 @@ export function UsageBarChart({
                           onPointerDown={(event) => { handleSlotPointerDown(event, index) }}
                           onPointerLeave={() => { setHoverIndex(previous => previous === index ? null : previous) }}
                           onPointerCancel={() => { setHoverIndex(previous => previous === index ? null : previous) }}
-                          onDoubleClick={dayDrillDown === undefined
-                            ? (plotDoubleClick === undefined ? undefined : handlePlotDoubleClick)
-                            : () => { dayDrillDown(point.bucketMs) }}
+                          onDoubleClick={brushSelection !== null
+                            || dayDrillDown !== undefined
+                            || plotDoubleClick !== undefined
+                            ? () => { handleSlotDoubleClick(index, point.bucketMs) }
+                            : undefined}
                           style={dayDrillDown === undefined ? undefined : { cursor: 'pointer' }}
                           onFocus={() => {
                             setHoverIndex(null)

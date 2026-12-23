@@ -1361,12 +1361,13 @@ test('double-clicking the hourly plot exits a drill-down only when a back handle
   day.hooks.dispose()
 })
 
-test('double-clicking a drilled plot with an active brush clears only the brush first', () => {
+test('with a locked brush, clicks inside keep it, clicks outside clear it, and double-clicking inside zooms', () => {
   const browser = installFakeBrowser()
   try {
-    const series = [makePoint(0, 100, 1), makePoint(1, 200, 2)]
+    const series = [makePoint(0, 100, 1), makePoint(1, 200, 2), makePoint(2, 300, 3)]
     const backs: string[] = []
     const changes: unknown[] = []
+    const zooms: unknown[] = []
     const locked = {
       startIndex: 0,
       endIndex: 1,
@@ -1378,30 +1379,47 @@ test('double-clicking a drilled plot with an active brush clears only the brush 
       onDrilldownBack: () => { backs.push('back') },
       brushSelection: locked,
       onBrushChange: (selection: unknown) => { changes.push(selection) },
+      onBrushDoubleClick: (selection: unknown) => { zooms.push(selection) },
     }
     const { render, hooks, UsageBarChart, props } = setup(series, overrides)
     let tree = render()
-    const slotWidth = 640 / 2
-    const clickX = 64 + 0.5 * slotWidth
+    const slotWidth = 640 / 3
+    const insideX = 64 + 0.5 * slotWidth
+    const outsideX = 64 + 2.5 * slotWidth
 
-    // The first click of the gesture clears the brush.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerDown(pointerDownEvent(clickX))
-    browser.dispatch('pointerup', pointerEvent(clickX))
+    // The first click of a double-click inside the selection keeps the brush.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerDown(pointerDownEvent(insideX))
+    browser.dispatch('pointerup', pointerEvent(insideX))
+    assert.deepEqual(changes, [])
+
+    // Double-clicking inside the locked selection requests a brush zoom.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
+    assert.deepEqual(zooms, [locked])
+    assert.deepEqual(backs, [])
+
+    // A click outside the selection clears it immediately.
+    byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onPointerDown(pointerDownEvent(outsideX))
+    browser.dispatch('pointerup', pointerEvent(outsideX))
     assert.deepEqual(changes, [null])
     tree = hooks.render(UsageBarChart, { ...props, ...overrides, brushSelection: null })
     assert.equal(byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick !== undefined, true)
 
-    // The trailing dblclick belongs to that clearing gesture and must not exit the drill-down.
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
+    // The trailing dblclick belongs to that clearing gesture and must not exit
+    // the drill-down.
+    byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onDoubleClick()
     assert.deepEqual(backs, [], 'one double-click clears at most the brush, never two layers')
 
     // A separate double-click now exits the drill-down.
     tree = hooks.render(UsageBarChart, { ...props, ...overrides, brushSelection: null })
-    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
+    byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onDoubleClick()
     assert.deepEqual(backs, ['back'])
 
-    // An active (uncleared) brush blocks the drill-down back.
-    const active = setup(series, { ...overrides, onBrushChange: undefined })
+    // An active brush without a zoom handler blocks the drill-down back too.
+    const active = setup(series, {
+      ...overrides,
+      onBrushDoubleClick: undefined,
+      onBrushChange: undefined,
+    })
     tree = active.render()
     byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onDoubleClick()
     assert.deepEqual(backs, ['back'])
