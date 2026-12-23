@@ -465,7 +465,13 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*min-height:\s*0;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-x:\s*auto;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-y:\s*auto;/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overscroll-behavior:\s*contain/)
+  assert.doesNotMatch(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableWrap\s*\{[^}]*overscroll-behavior:\s*contain/,
+    'table scrolling chains to the page instead of trapping scroll inside the table',
+  )
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-selectMenuList\s*\{[^}]*overscroll-behavior:\s*contain/,
+    'the dropdown list still contains its own scroll')
   assert.match(
     USAGE_PAGE_CSS,
     /\.dsh-ai-usage-tableWrap\s*\{[^}]*border-top-left-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,

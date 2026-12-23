@@ -6758,7 +6758,6 @@ const USAGE_PAGE_CSS = `
   min-height: 0;
   overflow-x: auto;
   overflow-y: auto;
-  overscroll-behavior: contain;
   border-top-left-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   border-top-right-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   scrollbar-width: thin;
