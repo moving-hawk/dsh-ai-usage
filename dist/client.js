@@ -4350,7 +4350,7 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 							id: bubbleId,
 							label: bubbleLabel,
 							placement: "bottom",
-							className: "dsh-ai-usage-chartLegendHint",
+							className: index >= sourcePlan.legend.length - 1 ? "dsh-ai-usage-chartLegendHint dsh-ai-usage-chartLegendHintEnd" : "dsh-ai-usage-chartLegendHint",
 							bubbleClassName: "dsh-ai-usage-chartLegendBubble",
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 								className: "dsh-ai-usage-chartLegendTrigger",
@@ -4484,7 +4484,8 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 										const height = barHeight(value);
 										if (height <= 0) return null;
 										const active = activeIndex === index;
-										const dimmed = brushSpan !== null && (index < brushSpan.start || index > brushSpan.end);
+										const isOutsideBrush = brushSpan !== null && (index < brushSpan.start || index > brushSpan.end);
+										const dimmed = isOutsideBrush;
 										const bucket = sourcePlan.buckets[index];
 										const groups = bucket?.hasSources === true ? bucket.groups.filter((group) => group.value > 0) : [];
 										const groupTotal = groups.reduce((sum, group) => sum + group.value, 0);
@@ -4502,7 +4503,7 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 											const end = cursor / groupTotal;
 											const bottomY = baseY - start * height;
 											const topY = baseY - end * height;
-											const legendClass = activeLegendKey === null ? "" : group.key === activeLegendKey ? " dsh-ai-usage-barSegmentHighlight" : " dsh-ai-usage-barSegmentDim";
+											const legendClass = isOutsideBrush || activeLegendKey === null ? "" : group.key === activeLegendKey ? " dsh-ai-usage-barSegmentHighlight" : " dsh-ai-usage-barSegmentDim";
 											return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
 												className: `dsh-ai-usage-bar dsh-ai-usage-barSegment ${sourceColorClass(group.colorSlot)}${active ? " dsh-ai-usage-barActive" : ""}${legendClass}${dimmed ? " dsh-ai-usage-barSlotDimmed" : ""}`,
 												x: barX(index),
@@ -5646,21 +5647,29 @@ const CHART_CSS = `
 .dsh-ai-usage-chartLegendHint > .dsh-ai-usage-hintBubble {
   z-index: 70;
   width: max-content;
-  max-width: min(320px, calc(100vw - 24px));
+  max-width: min(240px, calc(100vw - 24px));
   padding: 3px 8px;
   font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
+  line-height: 1.35;
+  white-space: normal;
   overflow-wrap: normal;
+}
+
+.dsh-ai-usage-chartLegendHintEnd > .dsh-ai-usage-hintBubble {
+  right: 0;
+  left: auto;
+  transform: none;
 }
 
 .dsh-ai-usage-chartLegendBubblePrimary {
   color: var(--dsw-alias-tooltip-label, #ffffff);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-chartLegendBubbleSecondary {
   opacity: 0.72;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-chartLegendSwatch {

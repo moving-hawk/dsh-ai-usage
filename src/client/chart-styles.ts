@@ -70,21 +70,29 @@ export const CHART_CSS = `
 .dsh-ai-usage-chartLegendHint > .dsh-ai-usage-hintBubble {
   z-index: 70;
   width: max-content;
-  max-width: min(320px, calc(100vw - 24px));
+  max-width: min(240px, calc(100vw - 24px));
   padding: 3px 8px;
   font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
+  line-height: 1.35;
+  white-space: normal;
   overflow-wrap: normal;
+}
+
+.dsh-ai-usage-chartLegendHintEnd > .dsh-ai-usage-hintBubble {
+  right: 0;
+  left: auto;
+  transform: none;
 }
 
 .dsh-ai-usage-chartLegendBubblePrimary {
   color: var(--dsw-alias-tooltip-label, #ffffff);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-chartLegendBubbleSecondary {
   opacity: 0.72;
+  white-space: nowrap;
 }
 
 .dsh-ai-usage-chartLegendSwatch {

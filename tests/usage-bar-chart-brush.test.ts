@@ -515,7 +515,9 @@ test('a controlled brush renders two edge lines, shades the range, and dims only
   tree = render()
   const hovered = byClass(tree, 'dsh-ai-usage-barSegment')
   const highlighted = hovered.filter(segment => hasClass(segment, 'dsh-ai-usage-barSegmentHighlight'))
+  const legendDimmed = hovered.filter(segment => hasClass(segment, 'dsh-ai-usage-barSegmentDim'))
   assert.ok(highlighted.length > 0)
+  assert.ok(legendDimmed.length > 0)
   const highlightedBucket = (segment: JsxElement): number => (
     Math.round((Number(segment.props.x) - (64 + (slotWidth - 36) / 2)) / slotWidth)
   )
@@ -527,6 +529,36 @@ test('a controlled brush renders two edge lines, shades the range, and dims only
       !inside,
       `highlighted bucket ${bucket} keeps the brush dimming rule`,
     )
+  }
+  // Outside the brush no segment gains a legend hover class: all outside
+  // segments keep only the uniform slot dimming. Inside, matching segments
+  // highlight and the rest dim.
+  for (const bucket of [0, 4]) {
+    const outside = hovered.slice(bucket * 2, bucket * 2 + 2)
+    for (const segment of outside) {
+      assert.equal(hasClass(segment, 'dsh-ai-usage-barSegmentHighlight'), false,
+        `outside bucket ${bucket} is never highlighted by legend hover`)
+      assert.equal(hasClass(segment, 'dsh-ai-usage-barSegmentDim'), false,
+        `outside bucket ${bucket} never gets an extra legend hover dim class`)
+      assert.equal(hasClass(segment, 'dsh-ai-usage-barSlotDimmed'), true,
+        `outside bucket ${bucket} keeps its uniform brush dimming`)
+    }
+  }
+  for (const bucket of [1, 2, 3]) {
+    const inside = hovered.slice(bucket * 2, bucket * 2 + 2)
+    assert.equal(
+      inside.filter(segment => hasClass(segment, 'dsh-ai-usage-barSegmentHighlight')).length,
+      1,
+      `inside bucket ${bucket} highlights the hovered source`,
+    )
+    assert.equal(
+      inside.filter(segment => hasClass(segment, 'dsh-ai-usage-barSegmentDim')).length,
+      1,
+      `inside bucket ${bucket} dims the other source`,
+    )
+    for (const segment of inside) {
+      assert.equal(hasClass(segment, 'dsh-ai-usage-barSlotDimmed'), false)
+    }
   }
   assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
 

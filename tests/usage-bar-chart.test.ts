@@ -1265,6 +1265,26 @@ test('legend hover and focus show a compact stats bubble and highlight matching 
   assert.equal(bubbles(tree).length, 5)
   assert.equal(bubbles(tree)[0]!.props.role, 'tooltip')
   assert.equal(collectText(bubbles(tree)[0]!), '1,010 tok · $2.00 · 90.0%')
+
+  // The rightmost legend item (typically Other) right-aligns its bubble so it
+  // expands leftward and never clips past the card's right edge.
+  const hintWrappers = byClass(tree, 'dsh-ai-usage-chartLegendHint')
+  assert.equal(hintWrappers.length, 5)
+  assert.deepEqual(
+    hintWrappers.map(hint => String(hint.props.className).includes('dsh-ai-usage-chartLegendHintEnd')),
+    [false, false, false, false, true],
+  )
+  // Legend bubbles wrap at metric separators when they run out of width, while
+  // each metric segment stays unbroken.
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*max-width:\s*min\(/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*line-height:\s*1\.35/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*white-space:\s*normal/)
+  assert.doesNotMatch(CHART_CSS, /\.dsh-ai-usage-chartLegendHint > \.dsh-ai-usage-hintBubble\s*\{[^}]*white-space:\s*nowrap/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendHintEnd > \.dsh-ai-usage-hintBubble\s*\{[^}]*right:\s*0/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendHintEnd > \.dsh-ai-usage-hintBubble\s*\{[^}]*left:\s*auto/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendHintEnd > \.dsh-ai-usage-hintBubble\s*\{[^}]*transform:\s*none/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendBubblePrimary\s*\{[^}]*white-space:\s*nowrap/)
+  assert.match(CHART_CSS, /\.dsh-ai-usage-chartLegendBubbleSecondary\s*\{[^}]*white-space:\s*nowrap/)
   assert.equal(highlightedCount(tree), 0)
   assert.equal(dimmedCount(tree), 0)
 

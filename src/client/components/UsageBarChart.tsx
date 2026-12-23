@@ -854,7 +854,9 @@ export function UsageBarChart({
                         id: bubbleId,
                         label: bubbleLabel,
                         placement: 'bottom',
-                        className: 'dsh-ai-usage-chartLegendHint',
+                        className: index >= sourcePlan.legend.length - 1
+                          ? 'dsh-ai-usage-chartLegendHint dsh-ai-usage-chartLegendHintEnd'
+                          : 'dsh-ai-usage-chartLegendHint',
                         bubbleClassName: 'dsh-ai-usage-chartLegendBubble',
                         children: (
                           <span
@@ -1009,8 +1011,9 @@ export function UsageBarChart({
                         const height = barHeight(value)
                         if (height <= 0) return null
                         const active = activeIndex === index
-                        const dimmed = brushSpan !== null
+                        const isOutsideBrush = brushSpan !== null
                           && (index < brushSpan.start || index > brushSpan.end)
+                        const dimmed = isOutsideBrush
                         const bucket = sourcePlan.buckets[index]
                         const groups = bucket?.hasSources === true
                           ? bucket.groups.filter(group => group.value > 0)
@@ -1037,7 +1040,10 @@ export function UsageBarChart({
                           const end = cursor / groupTotal
                           const bottomY = baseY - start * height
                           const topY = baseY - end * height
-                          const legendClass = activeLegendKey === null
+                          // Outside an active brush every segment keeps the same
+                          // uniform slot dimming, so a legend hover only changes
+                          // segments inside the selected range.
+                          const legendClass = isOutsideBrush || activeLegendKey === null
                             ? ''
                             : group.key === activeLegendKey
                               ? ' dsh-ai-usage-barSegmentHighlight'
