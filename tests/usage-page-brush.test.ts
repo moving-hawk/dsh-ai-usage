@@ -271,6 +271,49 @@ test('a brush updates the summary and table from a local query while the chart k
   }
 })
 
+test('a matched local brush result feeds the legend breakdown and clearing restores the outer one', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const page = setupPage()
+    const { tree, outer } = await setupOuterResolved(page, 3)
+    assert.equal(chartOf(tree).props.legendBreakdown, undefined,
+      'without a brush the legend keeps using the outer breakdown')
+
+    const selection = brushSelectionOf(outer.series, 0, 1)
+    const brush = resultOf({ totalTokens: 77, costUsd: 7, provider: 'brush-provider' })
+    chartOf(tree).props.onBrushChange(selection)
+    let next = page.render()
+    // While the local query is in flight the legend must not borrow stale data.
+    assert.equal(chartOf(next).props.legendBreakdown, undefined)
+    assert.deepEqual(chartOf(next).props.breakdown, outer.breakdown)
+    assert.equal(page.calls.at(-1)!.method, 'usage.query')
+
+    page.calls.at(-1)!.resolve({ ok: true, value: brush })
+    await page.flush()
+    next = page.render()
+    const chart = chartOf(next)
+    assert.deepEqual(chart.props.legendBreakdown, brush.breakdown,
+      'legend hover totals follow the brushed local breakdown')
+    assert.deepEqual(chart.props.legendBreakdown, breakdownTableOf(next).props.rows,
+      'legend hover totals match the breakdown table rows')
+    assert.deepEqual(summaryPillsOf(next).props.summary, brush.summary)
+    assert.deepEqual(chart.props.breakdown, outer.breakdown,
+      'legend colors and ordering still come from the outer breakdown')
+    assert.deepEqual(chart.props.series, outer.series)
+    assert.deepEqual(chart.props.brushSelection, selection)
+
+    // Clearing restores the outer breakdown for legend hover totals.
+    filterBarOf(next).props.onClearBrush()
+    next = page.render()
+    assert.equal(chartOf(next).props.legendBreakdown, undefined)
+    assert.deepEqual(chartOf(next).props.breakdown, outer.breakdown)
+    assert.deepEqual(breakdownTableOf(next).props.rows, outer.breakdown)
+    page.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
 test('a local brush result from a newer filter never pairs with a stale outer snapshot when the outer query fails', async () => {
   const browser = installFakeBrowser()
   try {

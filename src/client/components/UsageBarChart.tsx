@@ -70,6 +70,12 @@ export interface UsageBarChartProps {
   groupBy?: BreakdownGroupBy
   /** Host breakdown rows used for legend hover totals (same grouping as the table). */
   breakdown?: readonly UsageBreakdownRow[]
+  /**
+   * Local breakdown rows for legend hover totals while a brush is locked.
+   * Omitted when no matched local result exists; legend colors and ordering
+   * still come from the outer `series`/`breakdown`.
+   */
+  legendBreakdown?: readonly UsageBreakdownRow[]
   /** Cost-quote coverage of the visible breakdown. */
   costCoverage: CostCoverage
   /** Called when a daily bucket is double-clicked to drill into its 24 hours. */
@@ -223,6 +229,7 @@ export function UsageBarChart({
   metric,
   groupBy = 'none',
   breakdown,
+  legendBreakdown,
   costCoverage,
   onDayDoubleClick,
   onDrilldownBack,
@@ -319,7 +326,7 @@ export function UsageBarChart({
   )
   const legendTotals = withOtherLegendTotals(
     buildChartLegendStats(
-      breakdown !== undefined ? breakdown : collectChartSources(series),
+      legendBreakdown ?? breakdown ?? collectChartSources(series),
       groupBy,
     ),
     sourcePlan.topKeys,

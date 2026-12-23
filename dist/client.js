@@ -3883,7 +3883,7 @@ function renderSourceRow({ rowKey, colorSlot, label, subtitle, tokens, cost, met
 * @param props - series points, granularity, controlled metric, change callback, coverage, translator.
 * @returns chart panel element.
 */
-function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdown, costCoverage, onDayDoubleClick, onDrilldownBack, brushSelection = null, onBrushChange, onBrushDoubleClick, t }) {
+function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdown, legendBreakdown, costCoverage, onDayDoubleClick, onDrilldownBack, brushSelection = null, onBrushChange, onBrushDoubleClick, t }) {
 	const [width, setWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [actualWidth, setActualWidth] = (0, react.useState)(DEFAULT_CHART_WIDTH);
 	const [hoverIndex, setHoverIndex] = (0, react.useState)(null);
@@ -3965,7 +3965,7 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 		providerCount: (count) => t("table.group.providerCount", { count }),
 		modelCount: (count) => t("table.group.modelCount", { count })
 	});
-	const legendTotals = withOtherLegendTotals(buildChartLegendStats(breakdown !== void 0 ? breakdown : collectChartSources(series), groupBy), sourcePlan.topKeys);
+	const legendTotals = withOtherLegendTotals(buildChartLegendStats(legendBreakdown ?? breakdown ?? collectChartSources(series), groupBy), sourcePlan.topKeys);
 	const activeLegendKey = legendHoverKey ?? legendFocusKey;
 	const plotWidth = Math.max(1, width - PADDING.left - PADDING.right);
 	const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom;
@@ -5209,6 +5209,7 @@ function UsagePage({ t, connection }) {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsageBarChart, {
 									series: visible.result.series,
 									breakdown: visible.result.breakdown,
+									legendBreakdown: localBreakdown ?? void 0,
 									granularity: visible.params.granularity ?? filter.granularity,
 									metric,
 									groupBy,

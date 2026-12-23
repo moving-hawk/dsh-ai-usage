@@ -79,6 +79,32 @@ function makeSourcePoint(index: number, sources: Array<ReturnType<typeof makeSou
   return { ...makePoint(index, totalTokens, costUsd), sources }
 }
 
+function makeBreakdownRow(
+  provider: string,
+  model: string,
+  tokens: { input?: number; cacheRead?: number; cacheWrite?: number },
+  costUsd: number,
+) {
+  const inputTokens = tokens.input ?? 0
+  const cacheReadTokens = tokens.cacheRead ?? 0
+  const cacheWriteTokens = tokens.cacheWrite ?? 0
+  return {
+    provider,
+    model,
+    inputTokens,
+    outputTokens: 0,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: 0,
+    requests: 1,
+    totalTokens: inputTokens + cacheReadTokens + cacheWriteTokens,
+    costUsd,
+    matchType: 'exact',
+    pricingStatus: 'matched',
+    isReferencePrice: false,
+  }
+}
+
 function byClass(node: unknown, className: string): JsxElement[] {
   return findAllElements(node, (element) => {
     const value = element.props.className
@@ -1108,4 +1134,145 @@ test('brush drags ignore foreign pointerIds and clean up when series or granular
   } finally {
     browser.restore()
   }
+})
+
+test('a locked brush makes legend hover bubbles report local breakdown totals without moving colors', () => {
+  const sources = [
+    makeSource('pa', 'vendor/model-a', 1_010, 2),
+    makeSource('pb', 'vendor/model-b', 100, 3),
+    makeSource('pc', 'vendor/model-c', 80, 0.5),
+    makeSource('pd', 'vendor/model-d', 60, 0.4),
+    makeSource('pe', 'vendor/model-e', 30, 0.2),
+    makeSource('pf', 'vendor/model-f', 10, 0.1),
+  ]
+  const point = makeSourcePoint(0, sources)
+  const series = Array.from({ length: 4 }, (_, index) => (
+    index === 0 ? point : makeSourcePoint(index, sources.map(source => ({
+      ...source,
+      totalTokens: source.totalTokens / 2,
+      inputTokens: source.inputTokens / 2,
+      costUsd: source.costUsd / 2,
+    })))
+  ))
+  const outerBreakdown = [
+    makeBreakdownRow('pa', 'vendor/model-a', { input: 100, cacheRead: 900 }, 2),
+    makeBreakdownRow('pb', 'vendor/model-b', { input: 100 }, 3),
+    makeBreakdownRow('pc', 'vendor/model-c', { input: 80 }, 0.5),
+    makeBreakdownRow('pd', 'vendor/model-d', { input: 60 }, 0.4),
+    makeBreakdownRow('pe', 'vendor/model-e', { input: 10, cacheRead: 10, cacheWrite: 10 }, 0.2),
+    makeBreakdownRow('pf', 'vendor/model-f', { input: 10 }, 0.1),
+  ]
+  const localBreakdown = [
+    makeBreakdownRow('pa', 'vendor/model-a', { input: 50, cacheRead: 50 }, 3),
+    makeBreakdownRow('pe', 'vendor/model-e', { input: 5 }, 0.5),
+    makeBreakdownRow('pf', 'vendor/model-f', { input: 5 }, 0.5),
+  ]
+  const locked = {
+    startIndex: 1,
+    endIndex: 2,
+    startMs: series[1]!.bucketMs,
+    endMs: series[2]!.bucketMs + HOUR_MS - 1,
+  }
+  const { render, rerender, hooks } = setup(series, {
+    breakdown: outerBreakdown,
+    legendBreakdown: localBreakdown,
+    brushSelection: locked,
+  })
+  const triggers = (tree: unknown): JsxElement[] =>
+    byClass(tree, 'dsh-ai-usage-chartLegendTrigger')
+  const bubbles = (tree: unknown): JsxElement[] =>
+    byClass(tree, 'dsh-ai-usage-chartLegendBubble')
+  const legendTitles = (tree: unknown): Array<unknown> =>
+    byClass(tree, 'dsh-ai-usage-chartLegendModel').map(label => label.props.title)
+
+  // The legend list, order, and color slots stay anchored to the outer range.
+  let tree = render()
+  assert.equal(triggers(tree).length, 5)
+  assert.deepEqual(legendTitles(tree), [
+    'vendor/model-a',
+    'vendor/model-b',
+    'vendor/model-c',
+    'vendor/model-d',
+    undefined,
+  ])
+
+  // A single model reports the brushed interval's tokens, cost, and cache rate.
+  triggers(tree)[0]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(collectText(bubbles(tree)[0]!), '100 tok · $3.00 · 50.0%')
+  assert.equal(
+    collectText(byClass(bubbles(tree)[0]!, 'dsh-ai-usage-chartLegendBubblePrimary')[0]!),
+    '100 tok',
+  )
+
+  // A legend item with no usage inside the brush shows safe zeroes, not outer data.
+  triggers(tree)[1]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(collectText(bubbles(tree)[1]!), '0 tok · — · —')
+
+  // The folded Other bucket sums only the local rows of its folded members.
+  triggers(tree)[4]!.props.onPointerEnter()
+  tree = render()
+  assert.equal(collectText(bubbles(tree)[4]!), '10 tok · $1.00 · 0.0% · 2 items')
+  assert.equal(
+    collectText(byClass(bubbles(tree)[4]!, 'dsh-ai-usage-chartLegendBubblePrimary')[0]!),
+    '10 tok',
+  )
+
+  // Clearing the brush restores outer-range totals and keeps the same legend order.
+  const cleared = { brushSelection: null, legendBreakdown: undefined }
+  tree = rerender(cleared)
+  assert.deepEqual(legendTitles(tree), [
+    'vendor/model-a',
+    'vendor/model-b',
+    'vendor/model-c',
+    'vendor/model-d',
+    undefined,
+  ])
+  triggers(tree)[0]!.props.onPointerEnter()
+  tree = rerender(cleared)
+  assert.equal(collectText(bubbles(tree)[0]!), '1,000 tok · $2.00 · 90.0%')
+  triggers(tree)[4]!.props.onPointerEnter()
+  tree = rerender(cleared)
+  assert.equal(collectText(bubbles(tree)[4]!), '40 tok · $0.30 · 25.0% · 2 items')
+  hooks.dispose()
+})
+
+test('a locked brush aggregates merged provider groups from local breakdown rows', () => {
+  const sources = [
+    makeSource('pa', 'vendor/model-a', 100, 2),
+    makeSource('pa', 'vendor/model-b', 50, 1),
+    makeSource('pb', 'vendor/model-c', 80, 0.8),
+  ]
+  const series = [makeSourcePoint(0, sources), makeSourcePoint(1, sources)]
+  const outerBreakdown = [
+    makeBreakdownRow('pa', 'vendor/model-a', { input: 100, cacheRead: 100 }, 2),
+    makeBreakdownRow('pa', 'vendor/model-b', { input: 50 }, 1),
+    makeBreakdownRow('pb', 'vendor/model-c', { input: 80 }, 0.8),
+  ]
+  const localBreakdown = [
+    makeBreakdownRow('pa', 'vendor/model-a', { input: 20, cacheRead: 30 }, 1),
+    makeBreakdownRow('pa', 'vendor/model-b', { input: 20 }, 1),
+  ]
+  const locked = {
+    startIndex: 0,
+    endIndex: 0,
+    startMs: series[0]!.bucketMs,
+    endMs: series[0]!.bucketMs + HOUR_MS - 1,
+  }
+  const { render, hooks } = setup(series, {
+    groupBy: 'provider',
+    breakdown: outerBreakdown,
+    legendBreakdown: localBreakdown,
+    brushSelection: locked,
+  })
+  const tree = render()
+  const triggers = byClass(tree, 'dsh-ai-usage-chartLegendTrigger')
+  assert.equal(triggers.length, 2)
+  triggers[0]!.props.onPointerEnter()
+  const hovered = render()
+  const bubbles = byClass(hovered, 'dsh-ai-usage-chartLegendBubble')
+  assert.equal(collectText(bubbles[0]!), '70 tok · $2.00 · 42.9%')
+  assert.equal(collectText(bubbles[1]!), '0 tok · — · —')
+  hooks.dispose()
 })

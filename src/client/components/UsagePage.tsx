@@ -592,6 +592,7 @@ export function UsagePage({ t, connection }: UsagePageProps) {
                     <UsageBarChart
                       series={visible.result.series}
                       breakdown={visible.result.breakdown}
+                      legendBreakdown={localBreakdown ?? undefined}
                       granularity={visible.params.granularity ?? filter.granularity}
                       metric={metric}
                       groupBy={groupBy}
