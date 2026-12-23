@@ -15,6 +15,7 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 
 const MESSAGES: Record<string, string> = {
   'filter.rangeLabel': 'Time range',
+  'filter.drilldownBack': 'Back to previous view (Esc / Backspace)',
   'filter.range.24h': '24h',
   'filter.range.7d': '7d',
   'filter.range.30d': '30d',
@@ -61,7 +62,11 @@ function baseValue(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function setup(value: Record<string, unknown>, filterOverrides: Record<string, unknown> = {}) {
+function setup(
+  value: Record<string, unknown>,
+  filterOverrides: Record<string, unknown> = {},
+  extraProps: Record<string, unknown> = {},
+) {
   const hooks = createHooks()
   const load = createLoader(hooks.react, createJsxRuntime())
   const { FilterBar } = load(path.join(projectRoot, 'src/client/components/FilterBar.tsx')).exports as {
@@ -79,6 +84,7 @@ function setup(value: Record<string, unknown>, filterOverrides: Record<string, u
     },
     onChange: (next: Record<string, unknown>) => { changes.push(next) },
     t,
+    ...extraProps,
   }
   return { render: () => hooks.render(FilterBar, props), changes, hooks }
 }
@@ -89,6 +95,15 @@ function menus(tree: unknown): JsxElement[] {
 
 function datePickers(tree: unknown): JsxElement[] {
   return findAllElements(tree, element => typeof element.type === 'function' && element.type.name === 'DatePickerMenu')
+}
+
+function clearButtonOf(tree: unknown): JsxElement | undefined {
+  return findAllElements(tree, (element) => {
+    const value = element.props.className
+    return element.type === 'button'
+      && typeof value === 'string'
+      && value.split(/\s+/).includes('dsh-ai-usage-drilldownClear')
+  })[0]
 }
 
 test('filters use five custom dropdowns with all-history and custom options', () => {
@@ -237,4 +252,65 @@ test('workdir menu keeps a current selection missing from the new filter list', 
   )
   const options = menus(uncategorizedSelected.render())[4]!.props.options as Array<{ value: string }>
   assert.equal(options.at(-1)?.value, '__uncategorized__')
+})
+
+test('drilldown capsule shows the date with a clear button that does not open the menu', () => {
+  const cleared: number[] = []
+  const { render } = setup(
+    baseValue({
+      range: 'custom',
+      granularity: 'hour',
+      startDate: '2026-12-20',
+      endDate: '2026-12-20',
+    }),
+    {},
+    { drilldownDate: '2026-12-20', onClearDrilldown: () => { cleared.push(1) } },
+  )
+  let tree = render()
+
+  const capsule = findAllElements(tree, element => element.props.className === 'dsh-ai-usage-drilldownRange')[0]
+  assert.ok(capsule, 'the range control sits in a drilldown capsule')
+  const rangeMenu = menus(tree)[0]!
+  assert.equal(rangeMenu.props.displayValue, '2026-12-20', 'the capsule shows the drilled date')
+  assert.equal((rangeMenu.props.options as Array<{ label: string }>).length, 5,
+    'the range menu stays available inside the capsule')
+
+  const clear = clearButtonOf(tree)
+  assert.ok(clear, 'the capsule carries a clear button')
+  assert.equal(clear!.type, 'button')
+  assert.equal(collectText(clear!), '×')
+  assert.equal(clear!.props['aria-label'], 'Back to previous view (Esc / Backspace)')
+  assert.equal(clear!.props.title, 'Back to previous view (Esc / Backspace)')
+  assert.equal(clear!.props.disabled, undefined, 'the clear button stays keyboard focusable')
+
+  // No button may be nested inside another button.
+  for (const button of findAllElements(tree, element => element.type === 'button')) {
+    assert.equal(findAllElements(button.props.children, element => element.type === 'button').length, 0)
+  }
+
+  let stopped = 0
+  clear!.props.onClick({ stopPropagation: () => { stopped += 1 } })
+  assert.equal(stopped, 1, 'the clear click does not reach the capsule trigger')
+  assert.equal(cleared.length, 1)
+  tree = render()
+  assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false, false],
+    'clearing never opens the range dropdown')
+})
+
+test('without an active drilldown the range control is a plain menu without a clear button', () => {
+  const plain = setup(baseValue())
+  let tree = plain.render()
+  assert.equal(menus(tree)[0]!.props.displayValue, undefined)
+  assert.equal(clearButtonOf(tree), undefined)
+  assert.equal(findAllElements(tree, element => element.props.className === 'dsh-ai-usage-drilldownRange').length, 0)
+
+  const nullDate = setup(baseValue(), {}, { drilldownDate: null, onClearDrilldown: () => {} })
+  tree = nullDate.render()
+  assert.equal(menus(tree)[0]!.props.displayValue, undefined)
+  assert.equal(clearButtonOf(tree), undefined)
+
+  const missingHandler = setup(baseValue(), {}, { drilldownDate: '2026-12-20' })
+  tree = missingHandler.render()
+  assert.equal(menus(tree)[0]!.props.displayValue, undefined)
+  assert.equal(clearButtonOf(tree), undefined)
 })

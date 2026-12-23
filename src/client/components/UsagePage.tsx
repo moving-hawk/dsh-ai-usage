@@ -44,6 +44,15 @@ export const REFRESH_FEEDBACK_MS = 1200
 
 export const REFRESH_HINT_ID = 'dsh-ai-usage-refresh-hint'
 
+/** Snapshot of the pre-drill-down view restored by the back action. */
+export interface DrilldownReturn {
+  range: FilterBarValue['range']
+  granularity: FilterBarValue['granularity']
+  startDate: string
+  endDate: string
+  date: string
+}
+
 function createInitialFilterValue(): FilterBarValue {
   const dates = initialRangeDates()
   const prefs = loadUiPrefs()
@@ -92,6 +101,7 @@ function RefreshIcon() {
  */
 export function UsagePage({ t, connection }: UsagePageProps) {
   const [filter, setFilter] = useState<FilterBarValue>(createInitialFilterValue)
+  const [drilldownReturn, setDrilldownReturn] = useState<DrilldownReturn | null>(null)
   const [metric, setMetric] = useState<ChartMetric>(() => loadUiPrefs().metric ?? 'tokens')
   const [groupBy, setGroupBy] = useState<BreakdownGroupBy>(() => loadUiPrefs().groupBy ?? 'none')
   const [feedback, setFeedback] = useState<'idle' | 'refreshed'>('idle')
@@ -173,15 +183,69 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   }
 
   const handleDayDoubleClick = (bucketStartMs: number): void => {
-    const day = formatDateInput(new Date(bucketStartMs))
+    const dayStr = formatDateInput(new Date(bucketStartMs))
+    setDrilldownReturn({
+      range: filter.range,
+      granularity: filter.granularity,
+      startDate: filter.startDate,
+      endDate: filter.endDate,
+      date: dayStr,
+    })
     setFilter(current => ({
       ...current,
       range: 'custom',
-      startDate: day,
-      endDate: day,
+      startDate: dayStr,
+      endDate: dayStr,
       granularity: 'hour',
     }))
   }
+
+  const handleClearDrilldown = (): void => {
+    if (drilldownReturn === null) return
+    const snapshot = drilldownReturn
+    setFilter(current => ({
+      ...current,
+      range: snapshot.range,
+      granularity: snapshot.granularity,
+      startDate: snapshot.startDate,
+      endDate: snapshot.endDate,
+    }))
+    setDrilldownReturn(null)
+  }
+
+  const handleFilterChange = (next: FilterBarValue): void => {
+    if (
+      next.range !== filter.range
+      || next.startDate !== filter.startDate
+      || next.endDate !== filter.endDate
+    ) {
+      setDrilldownReturn(null)
+    }
+    setFilter(next)
+  }
+
+  useEffect(() => {
+    if (drilldownReturn === null || typeof window === 'undefined') return
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Backspace' && event.key !== 'Escape') return
+      if (event.defaultPrevented) return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as { tagName?: string; isContentEditable?: boolean } | null
+      const tagName = target?.tagName?.toUpperCase()
+      if (
+        tagName === 'INPUT'
+        || tagName === 'TEXTAREA'
+        || tagName === 'SELECT'
+        || target?.isContentEditable === true
+      ) {
+        return
+      }
+      event.preventDefault()
+      handleClearDrilldown()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => { window.removeEventListener('keydown', handleKeyDown) }
+  }, [drilldownReturn])
 
   useEffect(() => {
     if (feedback !== 'refreshed') return
@@ -247,7 +311,9 @@ export function UsagePage({ t, connection }: UsagePageProps) {
               <FilterBar
                 value={filter}
                 filters={filterOptions}
-                onChange={setFilter}
+                onChange={handleFilterChange}
+                drilldownDate={drilldownReturn?.date ?? null}
+                onClearDrilldown={handleClearDrilldown}
                 t={t}
               />
               {visible === null

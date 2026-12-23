@@ -353,6 +353,84 @@ export const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-primary);
 }
 
+.dsh-ai-usage-drilldownRange {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  max-width: 180px;
+  height: 34px;
+  box-sizing: border-box;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-3);
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-drilldownRange:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.dsh-ai-usage-drilldownRange:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-drilldownRange .dsh-ai-usage-selectWrap {
+  height: 100%;
+  max-width: 100%;
+}
+
+.dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger {
+  height: 100%;
+  max-width: 100%;
+  padding-right: 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-md) 0 0 var(--dsw-radius-md);
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger:hover:not(:disabled) {
+    background: transparent;
+  }
+}
+
+.dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger:focus-visible {
+  border-color: transparent;
+}
+
+.dsh-ai-usage-drilldownClear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--dsw-radius-md) var(--dsw-radius-md) 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-drilldownClear:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-drilldownClear:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
 .dsh-ai-usage-selectPanel {
   position: absolute;
   top: calc(100% + 4px);

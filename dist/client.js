@@ -1165,7 +1165,7 @@ function HintBubble({ label, children, placement = "top", id, className, bubbleC
 * @param props - id, label, value, options, and controlled open callbacks.
 * @returns select menu wrapper element.
 */
-function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChange, placement = "down", align = "left", className }) {
+function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChange, placement = "down", align = "left", className, displayValue }) {
 	const selectedIndex = options.findIndex((option) => option.value === value);
 	const [activeIndex, setActiveIndex] = (0, react.useState)(() => selectedIndex >= 0 ? selectedIndex : 0);
 	const rootRef = (0, react.useRef)(null);
@@ -1193,7 +1193,7 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 	}, [open, onOpenChange]);
 	const active = activeIndex >= 0 && activeIndex < options.length ? activeIndex : selectedIndex >= 0 ? selectedIndex : 0;
 	const selected = selectedIndex >= 0 ? options[selectedIndex] : void 0;
-	const triggerText = selected === void 0 ? value : selected.label;
+	const triggerText = displayValue ?? (selected === void 0 ? value : selected.label);
 	const listboxId = `${id}-listbox`;
 	const openAt = (index) => {
 		setActiveIndex(index);
@@ -1970,7 +1970,7 @@ const MENU_END_DATE = "dsh-ai-usage-filter-end-date";
 * @param props - current value, available options, change callback, translator.
 * @returns filter controls and, only for the custom range, the date row.
 */
-function FilterBar({ value, filters, onChange, t }) {
+function FilterBar({ value, filters, onChange, t, drilldownDate, onClearDrilldown }) {
 	const [openMenu, setOpenMenu] = (0, react.useState)(null);
 	const rangeProblem = customRangeProblem(value);
 	const rangeProblemKey = rangeProblem === "missing" ? "filter.customRangeMissing" : rangeProblem === "order" ? "filter.customRangeOrder" : "filter.customRangeInvalid";
@@ -2022,20 +2022,39 @@ function FilterBar({ value, filters, onChange, t }) {
 	const openOnly = (menuId) => (nextOpen) => {
 		setOpenMenu((current) => nextOpen ? menuId : current === menuId ? null : current);
 	};
+	const drilldownActive = drilldownDate != null && onClearDrilldown !== void 0;
+	const rangeMenu = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
+		id: MENU_RANGE,
+		ariaLabel: t("filter.rangeLabel"),
+		value: value.range,
+		options: rangeChoices,
+		displayValue: drilldownActive ? drilldownDate : void 0,
+		onChange: (next) => {
+			selectRange(next);
+		},
+		open: openMenu === MENU_RANGE,
+		onOpenChange: openOnly(MENU_RANGE)
+	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "dsh-ai-usage-filters",
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
-				id: MENU_RANGE,
-				ariaLabel: t("filter.rangeLabel"),
-				value: value.range,
-				options: rangeChoices,
-				onChange: (next) => {
-					selectRange(next);
-				},
-				open: openMenu === MENU_RANGE,
-				onOpenChange: openOnly(MENU_RANGE)
-			}),
+			drilldownActive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: "dsh-ai-usage-drilldownRange",
+				children: [rangeMenu, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: "dsh-ai-usage-drilldownClear",
+					"aria-label": t("filter.drilldownBack"),
+					title: t("filter.drilldownBack"),
+					onClick: (event) => {
+						event.stopPropagation();
+						onClearDrilldown();
+					},
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						"aria-hidden": "true",
+						children: "×"
+					})
+				})]
+			}) : rangeMenu,
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectMenu, {
 				id: MENU_GRANULARITY,
 				ariaLabel: t("filter.granularityLabel"),
@@ -3921,6 +3940,7 @@ function RefreshIcon() {
 */
 function UsagePage({ t, connection }) {
 	const [filter, setFilter] = (0, react.useState)(createInitialFilterValue);
+	const [drilldownReturn, setDrilldownReturn] = (0, react.useState)(null);
 	const [metric, setMetric] = (0, react.useState)(() => loadUiPrefs().metric ?? "tokens");
 	const [groupBy, setGroupBy] = (0, react.useState)(() => loadUiPrefs().groupBy ?? "none");
 	const [feedback, setFeedback] = (0, react.useState)("idle");
@@ -4018,15 +4038,55 @@ function UsagePage({ t, connection }) {
 		if (pricingOk) setFeedback("refreshed");
 	};
 	const handleDayDoubleClick = (bucketStartMs) => {
-		const day = formatDateInput(new Date(bucketStartMs));
+		const dayStr = formatDateInput(new Date(bucketStartMs));
+		setDrilldownReturn({
+			range: filter.range,
+			granularity: filter.granularity,
+			startDate: filter.startDate,
+			endDate: filter.endDate,
+			date: dayStr
+		});
 		setFilter((current) => ({
 			...current,
 			range: "custom",
-			startDate: day,
-			endDate: day,
+			startDate: dayStr,
+			endDate: dayStr,
 			granularity: "hour"
 		}));
 	};
+	const handleClearDrilldown = () => {
+		if (drilldownReturn === null) return;
+		const snapshot = drilldownReturn;
+		setFilter((current) => ({
+			...current,
+			range: snapshot.range,
+			granularity: snapshot.granularity,
+			startDate: snapshot.startDate,
+			endDate: snapshot.endDate
+		}));
+		setDrilldownReturn(null);
+	};
+	const handleFilterChange = (next) => {
+		if (next.range !== filter.range || next.startDate !== filter.startDate || next.endDate !== filter.endDate) setDrilldownReturn(null);
+		setFilter(next);
+	};
+	(0, react.useEffect)(() => {
+		if (drilldownReturn === null || typeof window === "undefined") return;
+		const handleKeyDown = (event) => {
+			if (event.key !== "Backspace" && event.key !== "Escape") return;
+			if (event.defaultPrevented) return;
+			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			const target = event.target;
+			const tagName = target?.tagName?.toUpperCase();
+			if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT" || target?.isContentEditable === true) return;
+			event.preventDefault();
+			handleClearDrilldown();
+		};
+		window.addEventListener("keydown", handleKeyDown);
+		return () => {
+			window.removeEventListener("keydown", handleKeyDown);
+		};
+	}, [drilldownReturn]);
 	(0, react.useEffect)(() => {
 		if (feedback !== "refreshed") return;
 		const timer = setTimeout(() => {
@@ -4084,7 +4144,9 @@ function UsagePage({ t, connection }) {
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FilterBar, {
 								value: filter,
 								filters: filterOptions,
-								onChange: setFilter,
+								onChange: handleFilterChange,
+								drilldownDate: drilldownReturn?.date ?? null,
+								onClearDrilldown: handleClearDrilldown,
 								t
 							}), visible === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryPills, {
 								summary: visible.result.summary,
@@ -4196,6 +4258,7 @@ var en_default = {
 	},
 	filter: {
 		"rangeLabel": "Time range",
+		"drilldownBack": "Back to previous view (Esc / Backspace)",
 		"range": {
 			"24h": "24h",
 			"7d": "7d",
@@ -4351,6 +4414,7 @@ var zh_default = {
 	},
 	filter: {
 		"rangeLabel": "时间范围",
+		"drilldownBack": "返回上一次视图 (Esc / Backspace)",
 		"range": {
 			"24h": "24h",
 			"7d": "7d",
@@ -5131,6 +5195,84 @@ const USAGE_PAGE_CSS = `
 .dsh-ai-usage-selectCaret {
   flex: none;
   color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-drilldownRange {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  max-width: 180px;
+  height: 34px;
+  box-sizing: border-box;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-3);
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-drilldownRange:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.dsh-ai-usage-drilldownRange:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-ai-usage-drilldownRange .dsh-ai-usage-selectWrap {
+  height: 100%;
+  max-width: 100%;
+}
+
+.dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger {
+  height: 100%;
+  max-width: 100%;
+  padding-right: 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-md) 0 0 var(--dsw-radius-md);
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger:hover:not(:disabled) {
+    background: transparent;
+  }
+}
+
+.dsh-ai-usage-drilldownRange .dsh-ai-usage-selectTrigger:focus-visible {
+  border-color: transparent;
+}
+
+.dsh-ai-usage-drilldownClear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--dsw-radius-md) var(--dsw-radius-md) 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .dsh-ai-usage-drilldownClear:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dsh-ai-usage-drilldownClear:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
 }
 
 .dsh-ai-usage-selectPanel {

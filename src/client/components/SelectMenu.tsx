@@ -37,6 +37,8 @@ export interface SelectMenuProps {
   align?: 'left' | 'right'
   /** Optional extra class on the inline wrapper. */
   className?: string
+  /** Optional text shown instead of the selected option label (e.g. drill-down date). */
+  displayValue?: string
 }
 
 /**
@@ -55,6 +57,7 @@ export function SelectMenu({
   placement = 'down',
   align = 'left',
   className,
+  displayValue,
 }: SelectMenuProps) {
   const selectedIndex = options.findIndex(option => option.value === value)
   const [activeIndex, setActiveIndex] = useState(() => (selectedIndex >= 0 ? selectedIndex : 0))
@@ -87,7 +90,7 @@ export function SelectMenu({
     ? activeIndex
     : (selectedIndex >= 0 ? selectedIndex : 0)
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined
-  const triggerText = selected === undefined ? value : selected.label
+  const triggerText = displayValue ?? (selected === undefined ? value : selected.label)
   const listboxId = `${id}-listbox`
 
   const openAt = (index: number): void => {
