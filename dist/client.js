@@ -2944,7 +2944,7 @@ function estimateTooltipHeight(groupCount, maxWidth, budget, rows, staticRowCoun
 	return TOOLTIP_FIXED_HEIGHT + visible + hint + staticRows;
 }
 /** Preferred maximum tooltip width in pixels (compact two-line value layout). */
-const TOOLTIP_MAX_WIDTH = 248;
+const TOOLTIP_MAX_WIDTH = 204;
 /** Minimum gap between a tooltip and the chart's left/right edge. */
 const TOOLTIP_EDGE_MARGIN = 8;
 /** Horizontal gap between a bar and the beside-it tooltip. */
@@ -2962,7 +2962,7 @@ function placeSideTooltip(input) {
 	const frameWidth = Math.max(0, input.frameWidth);
 	const side = (input.barLeft + input.barRight) / 2 <= frameWidth / 2 ? "right" : "left";
 	const available = side === "right" ? frameWidth - margin - (input.barRight + gap) : input.barLeft - gap - margin;
-	const maxWidth = input.maxWidth ?? 248;
+	const maxWidth = input.maxWidth ?? 204;
 	const width = Math.max(0, Math.min(maxWidth, available));
 	const unclampedLeft = side === "right" ? input.barRight + gap : input.barLeft - gap - width;
 	const left = Math.min(Math.max(unclampedLeft, margin), Math.max(margin, frameWidth - margin - width));

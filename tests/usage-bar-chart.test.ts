@@ -790,8 +790,8 @@ test('tooltip edges are clamped to the chart width and long source content hides
   assert.equal(tooltip.props.style.left, '126px')
   assert.equal(tooltip.props.style.top, '118px')
   assert.equal(tooltip.props.style.maxHeight, '106px')
-  assert.equal(tooltip.props.style.width, '248px')
-  assert.equal(tooltip.props.style.maxWidth, '248px')
+  assert.equal(tooltip.props.style.width, '204px')
+  assert.equal(tooltip.props.style.maxWidth, '204px')
   assert.equal(tooltip.props.style.minWidth, 0)
   assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
@@ -799,11 +799,11 @@ test('tooltip edges are clamped to the chart width and long source content hides
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   // The rightmost bar is in the right half: the card flips to its left side.
-  assert.equal(tooltip.props.style.left, '394px')
+  assert.equal(tooltip.props.style.left, '438px')
   assert.equal(tooltip.props.style.top, '20.8px')
   assert.equal(tooltip.props.style.maxHeight, '203.2px')
-  assert.equal(tooltip.props.style.width, '248px')
-  assert.equal(tooltip.props.style.maxWidth, '248px')
+  assert.equal(tooltip.props.style.width, '204px')
+  assert.equal(tooltip.props.style.maxWidth, '204px')
   assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
   const autoScrollRules = CHART_CSS.match(/overflow-y\s*:\s*auto/g) ?? []

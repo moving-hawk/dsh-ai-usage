@@ -767,7 +767,7 @@ export function estimateTooltipHeight(
 }
 
 /** Preferred maximum tooltip width in pixels (compact two-line value layout). */
-export const TOOLTIP_MAX_WIDTH = 248
+export const TOOLTIP_MAX_WIDTH = 204
 
 /** Minimum gap between a tooltip and the chart's left/right edge. */
 export const TOOLTIP_EDGE_MARGIN = 8

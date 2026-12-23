@@ -496,16 +496,16 @@ test('fitTooltipSources keeps four desktop sources and folds overflow behind the
 
 test('tooltipLayout clamps its center and width to the real available container width', () => {
   const narrow = tooltipLayout(50, 280)
-  assert.equal(narrow.maxWidth, 248)
-  assert.equal(narrow.x, 132)
+  assert.equal(narrow.maxWidth, 204)
+  assert.equal(narrow.x, 110)
   assert.ok(narrow.x - narrow.maxWidth / 2 >= 8)
   assert.ok(narrow.x + narrow.maxWidth / 2 <= 280 - 8)
 
   const wideLeft = tooltipLayout(0, 720)
-  assert.equal(wideLeft.maxWidth, 248)
-  assert.equal(wideLeft.x, 132)
+  assert.equal(wideLeft.maxWidth, 204)
+  assert.equal(wideLeft.x, 110)
   const wideRight = tooltipLayout(1_000, 720)
-  assert.equal(wideRight.x, 588)
+  assert.equal(wideRight.x, 610)
 
   const tiny = tooltipLayout(500, 100)
   assert.equal(tiny.maxWidth, 84)
@@ -566,11 +566,11 @@ test('sources with zero tokens and zero cost are filtered out of legend, rows, a
 test('placeSideTooltip puts the card beside the bar on the open half and clamps it inside the frame', () => {
   assert.deepEqual(
     placeSideTooltip({ barLeft: 78, barRight: 114, frameWidth: 720 }),
-    { side: 'right', left: 126, width: 248 },
+    { side: 'right', left: 126, width: 204 },
   )
   assert.deepEqual(
     placeSideTooltip({ barLeft: 654, barRight: 690, frameWidth: 720 }),
-    { side: 'left', left: 394, width: 248 },
+    { side: 'left', left: 438, width: 204 },
   )
   // Narrow frame: width shrinks to the available side and both edges stay inside.
   const narrowRight = placeSideTooltip({ barLeft: 100, barRight: 130, frameWidth: 280 })
