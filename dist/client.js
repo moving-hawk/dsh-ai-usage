@@ -2203,8 +2203,9 @@ function buildWorkdirOptions(workdirs, selected, labels) {
 * Compact filter controls: time range, granularity, provider, and model are
 * all custom compact dropdowns (not native selects), and the custom dates use
 * compact numeric input capsules (with a two-digit hour segment and static
-* `:00` suffix in hourly mode). The date/time row is shown below the toolbar
-* for both `custom` ranges and temporary drill-down/zoom views.
+* `:00` suffix in hourly mode). All filter capsules and the custom date inputs
+* share one wrapping row, so the dates follow the metric toggle on wide
+* screens and wrap as a group on narrow ones.
 */
 const RANGES = [
 	"24h",
@@ -2366,7 +2367,8 @@ function FilterBar({ value, filters, onChange, metric, onMetricChange, t, drilld
 		open: openMenu === MENU_RANGE,
 		onOpenChange: openOnly(MENU_RANGE)
 	});
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	const showCustomRange = value.range === "custom" || drilldownActive;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "dsh-ai-usage-filters",
 		children: [
 			capsuleActive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
@@ -2447,49 +2449,51 @@ function FilterBar({ value, filters, onChange, metric, onMetricChange, t, drilld
 					className: "dsh-ai-usage-metricToggleLabel",
 					children: metricLabel
 				}), MetricSwitchIcon()]
-			})
-		]
-	}), value.range === "custom" || drilldownActive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "dsh-ai-usage-customRangeRow",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "dsh-ai-usage-customRange",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DateInput, {
-					id: INPUT_START_DATE,
-					ariaLabel: t("filter.startDate"),
-					hourAriaLabel: t("filter.startHour"),
-					value: value.startDate,
-					granularity: value.granularity,
-					defaultHour: 0,
-					invalid: rangeProblem !== null,
-					onChange: (startDate) => {
-						updateCustomDate({ startDate });
-					}
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "dsh-ai-usage-rangeDash",
-					"aria-hidden": "true",
-					children: "–"
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DateInput, {
-					id: INPUT_END_DATE,
-					ariaLabel: t("filter.endDate"),
-					hourAriaLabel: t("filter.endHour"),
-					value: value.endDate,
-					granularity: value.granularity,
-					defaultHour: 23,
-					invalid: rangeProblem !== null,
-					onChange: (endDate) => {
-						updateCustomDate({ endDate });
-					}
+			}),
+			showCustomRange ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "dsh-ai-usage-customRangeRow",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "dsh-ai-usage-customRange",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DateInput, {
+							id: INPUT_START_DATE,
+							ariaLabel: t("filter.startDate"),
+							hourAriaLabel: t("filter.startHour"),
+							value: value.startDate,
+							granularity: value.granularity,
+							defaultHour: 0,
+							invalid: rangeProblem !== null,
+							onChange: (startDate) => {
+								updateCustomDate({ startDate });
+							}
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "dsh-ai-usage-rangeDash",
+							"aria-hidden": "true",
+							children: "–"
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DateInput, {
+							id: INPUT_END_DATE,
+							ariaLabel: t("filter.endDate"),
+							hourAriaLabel: t("filter.endHour"),
+							value: value.endDate,
+							granularity: value.granularity,
+							defaultHour: 23,
+							invalid: rangeProblem !== null,
+							onChange: (endDate) => {
+								updateCustomDate({ endDate });
+							}
+						})
+					]
 				})
-			]
-		}), rangeProblem === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "dsh-ai-usage-filterHint",
-			role: "alert",
-			children: t(rangeProblemKey)
-		})]
-	}) : null] });
+			}) : null,
+			showCustomRange && rangeProblem !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: "dsh-ai-usage-filterHint",
+				role: "alert",
+				children: t(rangeProblemKey)
+			}) : null
+		]
+	});
 }
 
 // src/client/components/PricingCatalogCard.tsx
@@ -4706,9 +4710,10 @@ function UsageBarChart({ series, granularity, metric, groupBy = "none", breakdow
 
 // src/client/components/UsagePage.tsx
 /**
-* The AI usage dashboard page: one compact toolbar (filters, summary pills,
-* refresh), a two-column trend chart + breakdown layout on wide screens, and
-* one-screen fallback stacking on narrow ones.
+* The AI usage dashboard page: a title row with right-aligned summary pills
+* and refresh action, a full-width filter row, a two-column trend chart +
+* breakdown layout on wide screens, and one-screen fallback stacking on
+* narrow ones.
 */
 /** How long the inline "Refreshed" confirmation stays visible. */
 const REFRESH_FEEDBACK_MS = 1200;
@@ -5094,42 +5099,42 @@ function UsagePage({ t, connection }) {
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 						className: "dsh-ai-usage-heading",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-headingRow",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", { children: t("page.title") }), HintBubble({
-								label: pricingInfo,
-								placement: "bottom",
-								id: REFRESH_HINT_ID,
-								className: "dsh-ai-usage-refreshHint",
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-									type: "button",
-									className: "dsh-ai-usage-button dsh-ai-usage-refreshButton",
-									onClick: () => {
-										handleRefresh();
-									},
-									disabled: refreshDisabled,
-									"aria-busy": refreshing || pending,
-									"aria-describedby": REFRESH_HINT_ID,
-									children: [RefreshIcon(), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: refreshLabel })]
-								})
+							className: "dsh-ai-usage-header",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", { children: t("page.title") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "dsh-ai-usage-headerRight",
+								children: [visible === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryPills, {
+									summary: localSummary ?? visible.result.summary,
+									costCoverage: summaryCostCoverage,
+									t
+								}), HintBubble({
+									label: pricingInfo,
+									placement: "bottom",
+									id: REFRESH_HINT_ID,
+									className: "dsh-ai-usage-refreshHint",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+										type: "button",
+										className: "dsh-ai-usage-button dsh-ai-usage-refreshButton",
+										onClick: () => {
+											handleRefresh();
+										},
+										disabled: refreshDisabled,
+										"aria-busy": refreshing || pending,
+										"aria-describedby": REFRESH_HINT_ID,
+										children: [RefreshIcon(), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: refreshLabel })]
+									})
+								})]
 							})]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dsh-ai-usage-toolbar",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FilterBar, {
-								value: filter,
-								filters: filterOptions,
-								onChange: handleFilterChange,
-								metric,
-								onMetricChange: setMetric,
-								drilldownDate: drilldownReturn?.label ?? null,
-								onClearDrilldown: handleClearDrilldown,
-								brushActive: brushSelection !== null,
-								onClearBrush: clearBrush,
-								t
-							}), visible === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryPills, {
-								summary: localSummary ?? visible.result.summary,
-								costCoverage: summaryCostCoverage,
-								t
-							})]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FilterBar, {
+							value: filter,
+							filters: filterOptions,
+							onChange: handleFilterChange,
+							metric,
+							onMetricChange: setMetric,
+							drilldownDate: drilldownReturn?.label ?? null,
+							onClearDrilldown: handleClearDrilldown,
+							brushActive: brushSelection !== null,
+							onClearBrush: clearBrush,
+							t
 						})]
 					}),
 					loadError === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -5950,11 +5955,20 @@ const USAGE_PAGE_CSS = `
   overflow: visible;
 }
 
-.dsh-ai-usage-headingRow {
+.dsh-ai-usage-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-headerRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -5968,16 +5982,6 @@ const USAGE_PAGE_CSS = `
   white-space: nowrap;
 }
 
-.dsh-ai-usage-toolbar {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 8px 16px;
-  min-width: 0;
-}
-
 .dsh-ai-usage-filters {
   display: flex;
   flex-wrap: wrap;
@@ -5988,12 +5992,10 @@ const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-customRangeRow {
   display: flex;
-  flex: 1 0 100%;
-  order: 10;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  margin-top: -4px;
   min-width: 0;
 }
 
@@ -6480,7 +6482,6 @@ const USAGE_PAGE_CSS = `
   min-height: 34px;
   gap: 6px;
   min-width: 0;
-  margin-left: auto;
 }
 
 .dsh-ai-usage-pillWrap {
@@ -7330,16 +7331,6 @@ const USAGE_PAGE_CSS = `
 @media (max-width: 767px) {
   .dsh-ai-usage-content {
     padding-inline: 20px;
-  }
-
-  .dsh-ai-usage-toolbar {
-    justify-content: flex-start;
-  }
-
-  .dsh-ai-usage-pills {
-    order: -1;
-    width: 100%;
-    margin-left: 0;
   }
 }
 ${CHART_CSS}`;

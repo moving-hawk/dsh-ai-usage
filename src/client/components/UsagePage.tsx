@@ -1,7 +1,8 @@
 /**
- * The AI usage dashboard page: one compact toolbar (filters, summary pills,
- * refresh), a two-column trend chart + breakdown layout on wide screens, and
- * one-screen fallback stacking on narrow ones.
+ * The AI usage dashboard page: a title row with right-aligned summary pills
+ * and refresh action, a full-width filter row, a two-column trend chart +
+ * breakdown layout on wide screens, and one-screen fallback stacking on
+ * narrow ones.
  */
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { UsageBreakdownRow, UsageSummary } from '../../shared/types.ts'
@@ -494,51 +495,51 @@ export function UsagePage({ t, connection }: UsagePageProps) {
       <div className="dsh-ai-usage-scroll">
         <div className="dsh-ai-usage-content">
           <header className="dsh-ai-usage-heading">
-            <div className="dsh-ai-usage-headingRow">
+            <div className="dsh-ai-usage-header">
               <h1>{t('page.title')}</h1>
-              {HintBubble({
-                label: pricingInfo,
-                placement: 'bottom',
-                id: REFRESH_HINT_ID,
-                className: 'dsh-ai-usage-refreshHint',
-                children: (
-                  <button
-                    type="button"
-                    className="dsh-ai-usage-button dsh-ai-usage-refreshButton"
-                    onClick={() => { void handleRefresh() }}
-                    disabled={refreshDisabled}
-                    aria-busy={refreshing || pending}
-                    aria-describedby={REFRESH_HINT_ID}
-                  >
-                    {RefreshIcon()}
-                    <span>{refreshLabel}</span>
-                  </button>
-                ),
-              })}
+              <div className="dsh-ai-usage-headerRight">
+                {visible === null
+                  ? null
+                  : (
+                      <SummaryPills
+                        summary={localSummary ?? visible.result.summary}
+                        costCoverage={summaryCostCoverage}
+                        t={t}
+                      />
+                    )}
+                {HintBubble({
+                  label: pricingInfo,
+                  placement: 'bottom',
+                  id: REFRESH_HINT_ID,
+                  className: 'dsh-ai-usage-refreshHint',
+                  children: (
+                    <button
+                      type="button"
+                      className="dsh-ai-usage-button dsh-ai-usage-refreshButton"
+                      onClick={() => { void handleRefresh() }}
+                      disabled={refreshDisabled}
+                      aria-busy={refreshing || pending}
+                      aria-describedby={REFRESH_HINT_ID}
+                    >
+                      {RefreshIcon()}
+                      <span>{refreshLabel}</span>
+                    </button>
+                  ),
+                })}
+              </div>
             </div>
-            <div className="dsh-ai-usage-toolbar">
-              <FilterBar
-                value={filter}
-                filters={filterOptions}
-                onChange={handleFilterChange}
-                metric={metric}
-                onMetricChange={setMetric}
-                drilldownDate={drilldownReturn?.label ?? null}
-                onClearDrilldown={handleClearDrilldown}
-                brushActive={brushSelection !== null}
-                onClearBrush={clearBrush}
-                t={t}
-              />
-              {visible === null
-                ? null
-                : (
-                    <SummaryPills
-                      summary={localSummary ?? visible.result.summary}
-                      costCoverage={summaryCostCoverage}
-                      t={t}
-                    />
-                  )}
-            </div>
+            <FilterBar
+              value={filter}
+              filters={filterOptions}
+              onChange={handleFilterChange}
+              metric={metric}
+              onMetricChange={setMetric}
+              drilldownDate={drilldownReturn?.label ?? null}
+              onClearDrilldown={handleClearDrilldown}
+              brushActive={brushSelection !== null}
+              onClearBrush={clearBrush}
+              t={t}
+            />
           </header>
 
           {loadError === null

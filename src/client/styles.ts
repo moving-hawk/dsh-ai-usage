@@ -55,11 +55,20 @@ export const USAGE_PAGE_CSS = `
   overflow: visible;
 }
 
-.dsh-ai-usage-headingRow {
+.dsh-ai-usage-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
+  min-width: 0;
+}
+
+.dsh-ai-usage-headerRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -73,16 +82,6 @@ export const USAGE_PAGE_CSS = `
   white-space: nowrap;
 }
 
-.dsh-ai-usage-toolbar {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 8px 16px;
-  min-width: 0;
-}
-
 .dsh-ai-usage-filters {
   display: flex;
   flex-wrap: wrap;
@@ -93,12 +92,10 @@ export const USAGE_PAGE_CSS = `
 
 .dsh-ai-usage-customRangeRow {
   display: flex;
-  flex: 1 0 100%;
-  order: 10;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  margin-top: -4px;
   min-width: 0;
 }
 
@@ -585,7 +582,6 @@ export const USAGE_PAGE_CSS = `
   min-height: 34px;
   gap: 6px;
   min-width: 0;
-  margin-left: auto;
 }
 
 .dsh-ai-usage-pillWrap {
@@ -1435,16 +1431,6 @@ export const USAGE_PAGE_CSS = `
 @media (max-width: 767px) {
   .dsh-ai-usage-content {
     padding-inline: 20px;
-  }
-
-  .dsh-ai-usage-toolbar {
-    justify-content: flex-start;
-  }
-
-  .dsh-ai-usage-pills {
-    order: -1;
-    width: 100%;
-    margin-left: 0;
   }
 }
 ${CHART_CSS}`

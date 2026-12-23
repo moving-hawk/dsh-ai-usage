@@ -2,8 +2,9 @@
  * Compact filter controls: time range, granularity, provider, and model are
  * all custom compact dropdowns (not native selects), and the custom dates use
  * compact numeric input capsules (with a two-digit hour segment and static
- * `:00` suffix in hourly mode). The date/time row is shown below the toolbar
- * for both `custom` ranges and temporary drill-down/zoom views.
+ * `:00` suffix in hourly mode). All filter capsules and the custom date inputs
+ * share one wrapping row, so the dates follow the metric toggle on wide
+ * screens and wrap as a group on narrow ones.
  */
 import { useState } from 'react'
 import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts'
@@ -233,81 +234,81 @@ export function FilterBar({
     />
   )
 
+  const showCustomRange = value.range === 'custom' || drilldownActive
+
   return (
-    <>
-      <div className="dsh-ai-usage-filters">
-        {capsuleActive
-          ? (
-              <span className="dsh-ai-usage-drilldownRange">
-                {rangeMenu}
-                {HintBubble({
-                  id: CAPSULE_CLEAR_HINT_ID,
-                  label: capsuleClearLabel,
-                  placement: 'bottom',
-                  className: 'dsh-ai-usage-capsuleClearHint',
-                  bubbleClassName: 'dsh-ai-usage-capsuleClearBubble',
-                  children: (
-                    <button
-                      type="button"
-                      className="dsh-ai-usage-drilldownClear"
-                      aria-label={capsuleClearLabel}
-                      aria-describedby={CAPSULE_CLEAR_HINT_ID}
-                      onClick={clearCapsule}
-                    >
-                      <span aria-hidden="true">×</span>
-                    </button>
-                  ),
-                })}
-              </span>
-            )
-          : rangeMenu}
-        <SelectMenu
-          id={MENU_GRANULARITY}
-          ariaLabel={t('filter.granularityLabel')}
-          value={value.granularity}
-          options={granularityChoices}
-          onChange={(next) => { selectGranularity(next as UsageGranularity) }}
-          open={openMenu === MENU_GRANULARITY}
-          onOpenChange={openOnly(MENU_GRANULARITY)}
-        />
-        <SelectMenu
-          id={MENU_PROVIDER}
-          ariaLabel={t('filter.providerLabel')}
-          value={value.provider}
-          options={providerOptions}
-          onChange={selectProvider}
-          open={openMenu === MENU_PROVIDER}
-          onOpenChange={openOnly(MENU_PROVIDER)}
-        />
-        <SelectMenu
-          id={MENU_MODEL}
-          ariaLabel={t('filter.modelLabel')}
-          value={value.model}
-          options={modelMenuOptions}
-          onChange={(next) => { onChange({ ...value, model: next }) }}
-          open={openMenu === MENU_MODEL}
-          onOpenChange={openOnly(MENU_MODEL)}
-        />
-        <SelectMenu
-          id={MENU_WORKDIR}
-          ariaLabel={t('filter.workdirLabel')}
-          value={value.workdir ?? ''}
-          options={workdirMenuOptions}
-          onChange={(next) => { onChange({ ...value, workdir: next }) }}
-          open={openMenu === MENU_WORKDIR}
-          onOpenChange={openOnly(MENU_WORKDIR)}
-        />
-        <button
-          type="button"
-          className="dsh-ai-usage-metricToggle"
-          aria-label={t('chart.metricToggleAria', { metric: metricLabel })}
-          onClick={toggleMetric}
-        >
-          <span className="dsh-ai-usage-metricToggleLabel">{metricLabel}</span>
-          {MetricSwitchIcon()}
-        </button>
-      </div>
-      {value.range === 'custom' || drilldownActive
+    <div className="dsh-ai-usage-filters">
+      {capsuleActive
+        ? (
+            <span className="dsh-ai-usage-drilldownRange">
+              {rangeMenu}
+              {HintBubble({
+                id: CAPSULE_CLEAR_HINT_ID,
+                label: capsuleClearLabel,
+                placement: 'bottom',
+                className: 'dsh-ai-usage-capsuleClearHint',
+                bubbleClassName: 'dsh-ai-usage-capsuleClearBubble',
+                children: (
+                  <button
+                    type="button"
+                    className="dsh-ai-usage-drilldownClear"
+                    aria-label={capsuleClearLabel}
+                    aria-describedby={CAPSULE_CLEAR_HINT_ID}
+                    onClick={clearCapsule}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ),
+              })}
+            </span>
+          )
+        : rangeMenu}
+      <SelectMenu
+        id={MENU_GRANULARITY}
+        ariaLabel={t('filter.granularityLabel')}
+        value={value.granularity}
+        options={granularityChoices}
+        onChange={(next) => { selectGranularity(next as UsageGranularity) }}
+        open={openMenu === MENU_GRANULARITY}
+        onOpenChange={openOnly(MENU_GRANULARITY)}
+      />
+      <SelectMenu
+        id={MENU_PROVIDER}
+        ariaLabel={t('filter.providerLabel')}
+        value={value.provider}
+        options={providerOptions}
+        onChange={selectProvider}
+        open={openMenu === MENU_PROVIDER}
+        onOpenChange={openOnly(MENU_PROVIDER)}
+      />
+      <SelectMenu
+        id={MENU_MODEL}
+        ariaLabel={t('filter.modelLabel')}
+        value={value.model}
+        options={modelMenuOptions}
+        onChange={(next) => { onChange({ ...value, model: next }) }}
+        open={openMenu === MENU_MODEL}
+        onOpenChange={openOnly(MENU_MODEL)}
+      />
+      <SelectMenu
+        id={MENU_WORKDIR}
+        ariaLabel={t('filter.workdirLabel')}
+        value={value.workdir ?? ''}
+        options={workdirMenuOptions}
+        onChange={(next) => { onChange({ ...value, workdir: next }) }}
+        open={openMenu === MENU_WORKDIR}
+        onOpenChange={openOnly(MENU_WORKDIR)}
+      />
+      <button
+        type="button"
+        className="dsh-ai-usage-metricToggle"
+        aria-label={t('chart.metricToggleAria', { metric: metricLabel })}
+        onClick={toggleMetric}
+      >
+        <span className="dsh-ai-usage-metricToggleLabel">{metricLabel}</span>
+        {MetricSwitchIcon()}
+      </button>
+      {showCustomRange
         ? (
             <div className="dsh-ai-usage-customRangeRow">
               <div className="dsh-ai-usage-customRange">
@@ -333,16 +334,16 @@ export function FilterBar({
                   onChange={(endDate) => { updateCustomDate({ endDate }) }}
                 />
               </div>
-              {rangeProblem === null
-                ? null
-                : (
-                    <p className="dsh-ai-usage-filterHint" role="alert">
-                      {t(rangeProblemKey)}
-                    </p>
-                  )}
             </div>
           )
         : null}
-    </>
+      {showCustomRange && rangeProblem !== null
+        ? (
+            <p className="dsh-ai-usage-filterHint" role="alert">
+              {t(rangeProblemKey)}
+            </p>
+          )
+        : null}
+    </div>
   )
 }

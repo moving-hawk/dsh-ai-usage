@@ -247,17 +247,35 @@ test('pills are mutually exclusive, toggle closed on second click, and close on 
   assert.deepEqual(byClass(tree, 'dsh-ai-usage-popover').map(node => node.props.hidden), [true, true])
 })
 
-test('styles define the two-row header toolbar, custom select menu, two-column container layout, pill/bubble surfaces, and soft palette', () => {
+test('styles define the title row with right-aligned actions, a full-width wrapping filter row, two-column container layout, pill/bubble surfaces, and soft palette', () => {
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading\s*\{[^}]*display:\s*flex/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading\s*\{[^}]*flex-direction:\s*column/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-heading\s*\{[^}]*overflow:\s*visible/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headingRow\s*\{[^}]*display:\s*flex/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headingRow\s*\{[^}]*align-items:\s*center/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headingRow\s*\{[^}]*justify-content:\s*space-between/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*display:\s*flex/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*flex-wrap:\s*wrap/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-toolbar\s*\{[^}]*align-items:\s*flex-start/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-customRangeRow\s*\{[^}]*margin-top:\s*-4px/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-header\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-header\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-header\s*\{[^}]*align-items:\s*center/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-header\s*\{[^}]*justify-content:\s*space-between/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headerRight\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headerRight\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headerRight\s*\{[^}]*align-items:\s*center/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-headerRight\s*\{[^}]*gap:\s*8px/)
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-headingRow'), false,
+    'the old title/refresh row class is gone')
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-toolbar'), false,
+    'filters and summary pills no longer share a toolbar row')
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-filters\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-filters\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-filters\s*\{[^}]*align-items:\s*center/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-customRangeRow\s*\{[^}]*display:\s*flex/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-customRangeRow\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-customRangeRow\s*\{[^}]*flex:\s*0 1 auto/)
+  const customRangeRowBlock = USAGE_PAGE_CSS.slice(
+    USAGE_PAGE_CSS.indexOf('.dsh-ai-usage-customRangeRow {'),
+    USAGE_PAGE_CSS.indexOf('}', USAGE_PAGE_CSS.indexOf('.dsh-ai-usage-customRangeRow {')) + 1,
+  )
+  assert.doesNotMatch(customRangeRowBlock, /order:\s*10/)
+  assert.doesNotMatch(customRangeRowBlock, /flex-basis:\s*100%/)
+  assert.doesNotMatch(customRangeRowBlock, /margin-top:\s*-4px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateInputGroup\s*\{[^}]*height:\s*34px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateInputGroup\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l4\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-dateInputGroup\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
@@ -281,14 +299,18 @@ test('styles define the two-row header toolbar, custom select menu, two-column c
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-drilldownClear\s*\{[^}]*flex-shrink:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-capsuleClearHint\s*\{[^}]*flex-shrink:\s*0/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-drilldownRange\s+\.dsh-ai-usage-selectWrap\s*\{[^}]*max-width:\s*none/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*auto/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*min-height:\s*34px/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:\s*0/)
+  assert.doesNotMatch(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*margin-left:/,
+    'the pills rely on the right action group instead of pushing themselves with auto margins')
+  assert.doesNotMatch(USAGE_PAGE_CSS, /\.dsh-ai-usage-pills\s*\{[^}]*order:/,
+    'pills keep their DOM order ahead of refresh on narrow screens')
   const mobileStart = USAGE_PAGE_CSS.indexOf('@media (max-width: 767px)')
   assert.ok(mobileStart >= 0, 'narrow-screen media query exists')
   const mobileBlock = USAGE_PAGE_CSS.slice(mobileStart)
-  assert.match(mobileBlock, /\.dsh-ai-usage-pills\s*\{[^}]*order:\s*-1/)
-  assert.match(mobileBlock, /\.dsh-ai-usage-pills\s*\{[^}]*width:\s*100%/)
+  assert.match(mobileBlock, /\.dsh-ai-usage-content\s*\{[^}]*padding-inline:\s*20px/)
+  assert.doesNotMatch(mobileBlock, /\.dsh-ai-usage-pills/,
+    'narrow screens reorder nothing inside the right action group')
+  assert.doesNotMatch(mobileBlock, /\.dsh-ai-usage-toolbar/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pill\s*\{[^}]*border-radius:\s*999px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-pill\s*\{[^}]*background:\s*color-mix\(/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-popover\s*\{[^}]*position:\s*absolute/)

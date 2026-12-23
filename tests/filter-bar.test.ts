@@ -192,7 +192,7 @@ test('only one filter menu can be open at a time', () => {
   assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false, false])
 })
 
-test('selecting all uses daily granularity and selecting custom reveals custom date pickers below', () => {
+test('selecting all uses daily granularity and selecting custom reveals date pickers in the same wrapping filter row', () => {
   const { render, changes } = setup(baseValue())
   const tree = render()
   menus(tree)[0]!.props.onChange('all')
@@ -202,14 +202,28 @@ test('selecting all uses daily granularity and selecting custom reveals custom d
 
   const custom = setup(baseValue({ range: 'custom', startDate: '', endDate: '2025-01-07' }))
   const customTree = custom.render()
+  assert.equal((customTree as JsxElement).type, 'div')
+  assert.equal((customTree as JsxElement).props.className, 'dsh-ai-usage-filters',
+    'FilterBar returns one wrapping row container')
+  assert.equal(byClass(customTree, 'dsh-ai-usage-filters').length, 1)
   const inputs = dateInputs(customTree)
   assert.equal(inputs.length, 2)
   assert.deepEqual(inputs.map(input => input.props.ariaLabel), ['Start date', 'End date'])
   assert.deepEqual(inputs.map(input => input.props.value), ['', '2025-01-07'])
   assert.deepEqual(inputs.map(input => input.props.invalid), [true, true])
+  const metricToggle = byClass(customTree, 'dsh-ai-usage-metricToggle')[0]!
+  const dateRow = byClass(customTree, 'dsh-ai-usage-customRangeRow')[0]!
+  const all = findAllElements(customTree, () => true)
+  assert.ok(all.indexOf(metricToggle) < all.indexOf(dateRow),
+    'the custom date group follows the metric toggle inside the same row')
+  assert.equal(byClass(customTree, 'dsh-ai-usage-customRange').length, 1)
+  assert.equal(dateInputs(dateRow).length, 2, 'the date inputs live inside the date group')
   const hint = findAllElements(customTree, element => element.props.role === 'alert')[0]
   assert.ok(hint)
   assert.equal(collectText(hint!), 'Select both a start date and an end date.')
+  assert.equal(byClass(customTree, 'dsh-ai-usage-filterHint').length, 1)
+  assert.equal(byClass(dateRow, 'dsh-ai-usage-filterHint').length, 0,
+    'the validation hint spans the filter row after the date group')
 })
 
 test('numeric date inputs stay visible during temp ranges and promote edits to formal custom', () => {
