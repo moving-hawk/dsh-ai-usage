@@ -143,10 +143,15 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const [state, dispatch] = useReducer(usageQueryReducer, undefined, createUsageQueryState)
   const [brushSelection, setBrushSelection] = useState<ChartBrushSelection | null>(null)
   const [brushResult, setBrushResult] = useState<{
+    outerQueryKey: string
+    outerReloadTick: number
+    startMs: number
+    endMs: number
     summary: UsageSummary
     breakdown: UsageBreakdownRow[]
   } | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const [outerSnapshotTick, setOuterSnapshotTick] = useState(0)
   const [pricingRefreshTick, setPricingRefreshTick] = useState(0)
   const requestSeq = useRef(0)
   const brushRequestSeq = useRef(0)
@@ -188,40 +193,40 @@ export function UsagePage({ t, connection }: UsagePageProps) {
     const seq = requestSeq.current + 1
     requestSeq.current = seq
     const key = usageQueryKey(filter, tzOffsetMinutes)
+    const requestReloadTick = reloadTick
     const controller = new AbortController()
     dispatch({ type: 'query/start', key, seq })
     queryUsage({ connection }, params, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return
         dispatch({ type: 'query/success', key, seq, params, result })
-        if (filter.range === 'all') {
-          // The `all` preset derives its series bounds from the ledger, so a
-          // provider/model/workdir filter can change the bucket list under a
-          // locked brush. Re-anchor its indexes by timestamp.
-          const current = brushSelectionRef.current
-          if (current !== null) {
-            const aligned = realignBrushSelection(
-              result.series,
-              current,
-              params.granularity ?? filter.granularity,
-            )
-            if (aligned === null) {
+        setOuterSnapshotTick(requestReloadTick)
+        // Rolling presets (e.g. 24h crossing an hour boundary) and `all` can
+        // shift the series buckets under a locked brush. Always re-anchor the
+        // selection by timestamp so chart bars and local stats stay aligned.
+        const current = brushSelectionRef.current
+        if (current !== null) {
+          const aligned = realignBrushSelection(
+            result.series,
+            current,
+            params.granularity ?? filter.granularity,
+          )
+          if (aligned === null) {
+            brushRequestSeq.current += 1
+            brushSelectionRef.current = null
+            setBrushSelection(null)
+            setBrushResult(null)
+          } else if (
+            aligned.startIndex !== current.startIndex
+            || aligned.endIndex !== current.endIndex
+            || aligned.startMs !== current.startMs
+            || aligned.endMs !== current.endMs
+          ) {
+            brushSelectionRef.current = aligned
+            setBrushSelection(aligned)
+            if (aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
               brushRequestSeq.current += 1
-              brushSelectionRef.current = null
-              setBrushSelection(null)
               setBrushResult(null)
-            } else if (
-              aligned.startIndex !== current.startIndex
-              || aligned.endIndex !== current.endIndex
-              || aligned.startMs !== current.startMs
-              || aligned.endMs !== current.endMs
-            ) {
-              brushSelectionRef.current = aligned
-              setBrushSelection(aligned)
-              if (aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
-                brushRequestSeq.current += 1
-                setBrushResult(null)
-              }
             }
           }
         }
@@ -302,13 +307,24 @@ export function UsagePage({ t, connection }: UsagePageProps) {
         : brushSelection.endMs,
     }
     const params = buildBrushQueryParams(filter, innerSelection, tzOffsetMinutes)
+    const outerQueryKey = usageQueryKey(filter, tzOffsetMinutes)
+    const requestReloadTick = reloadTick
+    const targetStartMs = brushSelection.startMs
+    const targetEndMs = brushSelection.endMs
     const seq = brushRequestSeq.current + 1
     brushRequestSeq.current = seq
     const controller = new AbortController()
     queryUsage({ connection }, params, controller.signal)
       .then((result) => {
         if (controller.signal.aborted || seq !== brushRequestSeq.current) return
-        setBrushResult({ summary: result.summary, breakdown: result.breakdown })
+        setBrushResult({
+          outerQueryKey,
+          outerReloadTick: requestReloadTick,
+          startMs: targetStartMs,
+          endMs: targetEndMs,
+          summary: result.summary,
+          breakdown: result.breakdown,
+        })
       })
       .catch(() => {
         // Only the latest local request may roll back. Aborting a superseded
@@ -439,8 +455,15 @@ export function UsagePage({ t, connection }: UsagePageProps) {
   const displayed = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null
   const visible = displayed === null ? null : displayed.snapshot
   const costCoverage = computeCostCoverage(visible === null ? [] : visible.result.breakdown)
-  const localSummary = brushSelection !== null && brushResult !== null ? brushResult.summary : null
-  const localBreakdown = brushSelection !== null && brushResult !== null ? brushResult.breakdown : null
+  const brushMatchesVisible = brushSelection !== null
+    && brushResult !== null
+    && visible !== null
+    && brushResult.outerQueryKey === visible.key
+    && brushResult.outerReloadTick === outerSnapshotTick
+    && brushResult.startMs === brushSelection.startMs
+    && brushResult.endMs === brushSelection.endMs
+  const localSummary = brushMatchesVisible ? brushResult.summary : null
+  const localBreakdown = brushMatchesVisible ? brushResult.breakdown : null
   const summaryCostCoverage = computeCostCoverage(
     localBreakdown ?? (visible === null ? [] : visible.result.breakdown),
   )

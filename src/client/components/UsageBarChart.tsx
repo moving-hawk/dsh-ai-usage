@@ -56,6 +56,7 @@ const BAR_WIDTH_RATIO = 0.72
 const BAR_MAX_WIDTH = 36
 const BAR_MIN_HEIGHT = 1
 const TOOLTIP_ID = 'dsh-ai-usage-bar-tooltip'
+export const TOOLTIP_HOVER_DELAY_MS = 350
 const BRUSH_HANDLE_HIT_WIDTH = 12
 const BRUSH_LABEL_CHAR_WIDTH = 6
 const BRUSH_LABEL_GAP = 8
@@ -129,6 +130,11 @@ function sameBrushSelection(left: ChartBrushSelection, right: ChartBrushSelectio
     && left.endIndex === right.endIndex
     && left.startMs === right.startMs
     && left.endMs === right.endMs
+}
+
+function matchesPointerId(activePointerId: number | null, event: PointerEvent): boolean {
+  if (activePointerId === null || typeof event.pointerId !== 'number') return true
+  return event.pointerId === activePointerId
 }
 
 function brushEdgeTargetIndex(
@@ -241,10 +247,23 @@ export function UsageBarChart({
   const frameRef = useRef<HTMLDivElement>(null)
   const slotRefs = useRef<Array<SVGRectElement | null>>([])
   const brushDragCleanupRef = useRef<(() => void) | null>(null)
+  const activeDragPointerIdRef = useRef<number | null>(null)
+  const handleDraggedRef = useRef(false)
+  const hoverIndexRef = useRef<number | null>(null)
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingHoverIndexRef = useRef<number | null>(null)
   // A plain click that clears an active brush must not let the trailing
   // dblclick of the same gesture also exit the drill-down.
   const suppressNextDblClickRef = useRef(false)
   const suppressDblClickAtRef = useRef(0)
+
+  const cancelHoverTimer = (): void => {
+    if (hoverTimerRef.current !== null) {
+      clearTimeout(hoverTimerRef.current)
+      hoverTimerRef.current = null
+    }
+    pendingHoverIndexRef.current = null
+  }
 
   useEffect(() => {
     const node = frameRef.current
@@ -266,8 +285,15 @@ export function UsageBarChart({
     return () => { observer.disconnect() }
   }, [])
 
+  const setHover = (next: number | null): void => {
+    hoverIndexRef.current = next
+    setHoverIndex(previous => previous === next ? previous : next)
+  }
+
   useEffect(() => {
-    setHoverIndex(null)
+    brushDragCleanupRef.current?.()
+    cancelHoverTimer()
+    setHover(null)
     setFocusIndex(null)
     setPreviewBrush(null)
     setActiveBrushHandle(null)
@@ -275,9 +301,11 @@ export function UsageBarChart({
     setLegendFocusKey(null)
     setRovingIndex(0)
     suppressNextDblClickRef.current = false
-  }, [series, metric, groupBy])
+    handleDraggedRef.current = false
+  }, [series, metric, groupBy, granularity])
 
   useEffect(() => () => {
+    cancelHoverTimer()
     brushDragCleanupRef.current?.()
   }, [])
 
@@ -478,19 +506,39 @@ export function UsageBarChart({
     return (clientX: number): number => (clientX - svgLeft) * viewBoxPerCssPixel
   }
 
+  const clearHover = (index?: number): void => {
+    if (index !== undefined) {
+      if (pendingHoverIndexRef.current === index) cancelHoverTimer()
+      if (hoverIndexRef.current === index) setHover(null)
+      return
+    }
+    cancelHoverTimer()
+    setHover(null)
+  }
+
   const activate = (index: number): void => {
-    setHoverIndex(previous => previous === index ? previous : index)
+    if (previewBrush !== null) return
+    if (hoverIndexRef.current === index) return
+    if (pendingHoverIndexRef.current === index) return
+    cancelHoverTimer()
+    setHover(null)
+    pendingHoverIndexRef.current = index
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null
+      pendingHoverIndexRef.current = null
+      setHover(index)
+    }, TOOLTIP_HOVER_DELAY_MS)
   }
 
   const clearBarSelection = (): void => {
-    setHoverIndex(null)
+    clearHover()
     setFocusIndex(null)
   }
 
   const focusSlot = (index: number): void => {
     // Keyboard navigation must not keep a stale pointer hover active: focus
     // highlight, tooltip, and aria-describedby all follow the same slot.
-    setHoverIndex(null)
+    clearHover()
     setRovingIndex(index)
     setFocusIndex(index)
     const node = slotRefs.current[index]
@@ -546,7 +594,20 @@ export function UsageBarChart({
     event: ReactPointerEvent<SVGRectElement> | undefined,
     index: number,
   ): void => {
-    activate(index)
+    const incomingPointerId = event !== undefined && typeof event.pointerId === 'number'
+      ? event.pointerId
+      : null
+    if (
+      brushDragCleanupRef.current !== null
+      && incomingPointerId !== null
+      && activeDragPointerIdRef.current !== null
+      && incomingPointerId !== activeDragPointerIdRef.current
+    ) {
+      return
+    }
+    if (event?.button === 0) {
+      clearHover()
+    }
     if (event === undefined) return
     if (event.button !== 0) return
     if (onBrushChange === undefined || typeof window === 'undefined' || series.length === 0) return
@@ -554,6 +615,7 @@ export function UsageBarChart({
 
     const toViewBoxX = pointerToViewBoxX(event)
     const startClientX = typeof event.clientX === 'number' ? event.clientX : 0
+    const activePointerId = incomingPointerId
     const anchorIndex = index
     let moved = false
 
@@ -564,12 +626,13 @@ export function UsageBarChart({
     }
 
     const handleMove = (moveEvent: PointerEvent): void => {
+      if (!matchesPointerId(activePointerId, moveEvent)) return
       const clientX = typeof moveEvent.clientX === 'number' ? moveEvent.clientX : startClientX
       if (!moved) {
         if (Math.abs(clientX - startClientX) <= BRUSH_DRAG_THRESHOLD) return
         moved = true
         // Hide the hover tooltip and keyboard focus highlight while brushing.
-        setHoverIndex(null)
+        clearHover()
         setFocusIndex(null)
         if (typeof moveEvent.preventDefault === 'function') moveEvent.preventDefault()
       }
@@ -584,7 +647,10 @@ export function UsageBarChart({
       window.removeEventListener('pointermove', handleMove)
       window.removeEventListener('pointerup', handleUp)
       window.removeEventListener('pointercancel', handleCancel)
-      if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null
+      if (brushDragCleanupRef.current === detach) {
+        brushDragCleanupRef.current = null
+        activeDragPointerIdRef.current = null
+      }
     }
 
     const finish = (upEvent: PointerEvent | null, cancelled: boolean): void => {
@@ -608,9 +674,11 @@ export function UsageBarChart({
     }
 
     const handleUp = (upEvent: PointerEvent): void => {
+      if (!matchesPointerId(activePointerId, upEvent)) return
       finish(upEvent, false)
     }
-    const handleCancel = (): void => {
+    const handleCancel = (cancelEvent: PointerEvent): void => {
+      if (!matchesPointerId(activePointerId, cancelEvent)) return
       finish(null, true)
     }
 
@@ -618,6 +686,7 @@ export function UsageBarChart({
     window.addEventListener('pointerup', handleUp)
     window.addEventListener('pointercancel', handleCancel)
     brushDragCleanupRef.current = detach
+    activeDragPointerIdRef.current = activePointerId
   }
 
   const handleBrushHandlePointerDown = (
@@ -630,13 +699,24 @@ export function UsageBarChart({
     if (event.button !== 0) return
     if (onBrushChange === undefined || typeof window === 'undefined' || series.length === 0) return
     if (brushSelection === null) return
+    const incomingPointerId = typeof event.pointerId === 'number' ? event.pointerId : null
+    if (
+      brushDragCleanupRef.current !== null
+      && incomingPointerId !== null
+      && activeDragPointerIdRef.current !== null
+      && incomingPointerId !== activeDragPointerIdRef.current
+    ) {
+      return
+    }
     if (typeof event.preventDefault === 'function') event.preventDefault()
     brushDragCleanupRef.current?.()
     const lockedSelection = brushSelection
     const anchorIndex = edge === 'start' ? lockedSelection.endIndex : lockedSelection.startIndex
     const toViewBoxX = pointerToViewBoxX(event)
     const startClientX = typeof event.clientX === 'number' ? event.clientX : 0
+    const activePointerId = incomingPointerId
     let moved = false
+    handleDraggedRef.current = false
     setPreviewBrush(null)
     setHoverIndex(null)
     setFocusIndex(null)
@@ -654,7 +734,9 @@ export function UsageBarChart({
     }
 
     const handleMove = (moveEvent: PointerEvent): void => {
+      if (!matchesPointerId(activePointerId, moveEvent)) return
       moved = true
+      handleDraggedRef.current = true
       setActiveBrushHandle(edge)
       if (typeof moveEvent.preventDefault === 'function') moveEvent.preventDefault()
       const clientX = typeof moveEvent.clientX === 'number' ? moveEvent.clientX : startClientX
@@ -669,7 +751,10 @@ export function UsageBarChart({
       window.removeEventListener('pointermove', handleMove)
       window.removeEventListener('pointerup', handleUp)
       window.removeEventListener('pointercancel', handleCancel)
-      if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null
+      if (brushDragCleanupRef.current === detach) {
+        brushDragCleanupRef.current = null
+        activeDragPointerIdRef.current = null
+      }
     }
 
     const finish = (upEvent: PointerEvent | null, cancelled: boolean): void => {
@@ -688,9 +773,11 @@ export function UsageBarChart({
     }
 
     const handleUp = (upEvent: PointerEvent): void => {
+      if (!matchesPointerId(activePointerId, upEvent)) return
       finish(upEvent, false)
     }
-    const handleCancel = (): void => {
+    const handleCancel = (cancelEvent: PointerEvent): void => {
+      if (!matchesPointerId(activePointerId, cancelEvent)) return
       finish(null, true)
     }
 
@@ -698,6 +785,7 @@ export function UsageBarChart({
     window.addEventListener('pointerup', handleUp)
     window.addEventListener('pointercancel', handleCancel)
     brushDragCleanupRef.current = detach
+    activeDragPointerIdRef.current = activePointerId
   }
 
   const renderGroupRow = (group: ChartSourceGroup) => renderSourceRow({
@@ -777,7 +865,10 @@ export function UsageBarChart({
                               clearBarSelection()
                               setLegendHoverKey(entry.key)
                             }}
-                            onPointerDown={() => { setLegendHoverKey(entry.key) }}
+                            onPointerDown={() => {
+                              clearHover()
+                              setLegendHoverKey(entry.key)
+                            }}
                             onPointerLeave={() => {
                               setLegendHoverKey(current => current === entry.key ? null : current)
                             }}
@@ -837,7 +928,7 @@ export function UsageBarChart({
                     width={width}
                     height={svgHeight}
                     viewBox={`0 0 ${width} ${svgHeight}`}
-                    onPointerLeave={() => { setHoverIndex(null) }}
+                    onPointerLeave={() => { clearHover() }}
                   >
                     <g aria-hidden="true">
                       {ticks.map(tick => {
@@ -985,8 +1076,8 @@ export function UsageBarChart({
                           onPointerEnter={() => { activate(index) }}
                           onPointerMove={() => { activate(index) }}
                           onPointerDown={(event) => { handleSlotPointerDown(event, index) }}
-                          onPointerLeave={() => { setHoverIndex(previous => previous === index ? null : previous) }}
-                          onPointerCancel={() => { setHoverIndex(previous => previous === index ? null : previous) }}
+                          onPointerLeave={() => { clearHover(index) }}
+                          onPointerCancel={() => { clearHover(index) }}
                           onDoubleClick={brushSelection !== null
                             || dayDrillDown !== undefined
                             || plotDoubleClick !== undefined
@@ -994,7 +1085,7 @@ export function UsageBarChart({
                             : undefined}
                           style={dayDrillDown === undefined ? undefined : { cursor: 'pointer' }}
                           onFocus={() => {
-                            setHoverIndex(null)
+                            clearHover()
                             setFocusIndex(previous => previous === index ? previous : index)
                             setRovingIndex(index)
                           }}
@@ -1037,6 +1128,16 @@ export function UsageBarChart({
                                         height={plotHeight}
                                         fill="transparent"
                                         onPointerDown={(event) => { handleBrushHandlePointerDown(event, edge) }}
+                                        onDoubleClick={(event) => {
+                                          event?.stopPropagation?.()
+                                          if (handleDraggedRef.current) {
+                                            handleDraggedRef.current = false
+                                            return
+                                          }
+                                          if (brushSelection !== null && onBrushDoubleClick !== undefined) {
+                                            onBrushDoubleClick(brushSelection)
+                                          }
+                                        }}
                                         onPointerEnter={() => { setActiveBrushHandle(edge) }}
                                         onPointerLeave={() => {
                                           setActiveBrushHandle(current => current === edge ? null : current)

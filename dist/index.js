@@ -5603,6 +5603,9 @@ var UsageLedger = class UsageLedger {
 	retryDelayMs;
 	backfilling = false;
 	workdirBackfillPending = false;
+	/** Staging ledger built by a workdir backfill; readable rows stay on `buckets`/`cursors` until commit. */
+	backfillBuckets;
+	backfillCursors;
 	backfillBaseline;
 	backfillCursorSnapshot;
 	backfillDeducted;
@@ -5643,14 +5646,16 @@ var UsageLedger = class UsageLedger {
 	async load() {
 		const snapshot = await this.store.load();
 		this.backfilling = false;
+		this.backfillBuckets = void 0;
+		this.backfillCursors = void 0;
 		this.backfillBaseline = void 0;
 		this.backfillCursorSnapshot = void 0;
 		this.backfillDeducted = void 0;
 		this.previousBucketKeys.clear();
 		this.dirtyBuckets.clear();
 		this.dirtyCursors.clear();
-		this.buckets.clear();
-		this.cursors.clear();
+		this.buckets = /* @__PURE__ */ new Map();
+		this.cursors = /* @__PURE__ */ new Map();
 		for (const bucket of snapshot.buckets) this.buckets.set(hourBucketKey(bucket.hourEpochMs, bucket.provider, bucket.model, bucket.workdir), cloneBucket(bucket));
 		for (const cursor of snapshot.cursors) this.cursors.set(cursor.sessionId, cloneCursor(cursor));
 	}
@@ -5703,7 +5708,9 @@ var UsageLedger = class UsageLedger {
 		const sessionId = cleanLabel(event.sessionId);
 		if (sessionId === void 0) return Promise.resolve({ recorded: false });
 		if (!Number.isFinite(event.seq) || event.seq < 0) return Promise.resolve({ recorded: false });
-		const cursor = this.cursors.get(sessionId);
+		const buckets = this.backfillBuckets ?? this.buckets;
+		const cursors = this.backfillCursors ?? this.cursors;
+		const cursor = cursors.get(sessionId);
 		if (cursor !== void 0 && event.seq <= cursor.lastSeq) return Promise.resolve({ recorded: false });
 		const provider = cleanLabel(event.provider) ?? cursor?.lastProvider ?? "unknown";
 		const model = cleanLabel(event.model) ?? cursor?.lastModel ?? "unknown";
@@ -5712,7 +5719,7 @@ var UsageLedger = class UsageLedger {
 		const time = Number.isFinite(event.time) ? event.time : now;
 		const hourEpochMs = Math.floor(time / HOUR_MS$2) * HOUR_MS$2;
 		const key = hourBucketKey(hourEpochMs, provider, model, workdir);
-		const existing = this.buckets.get(key);
+		const existing = buckets.get(key);
 		const usage = event.usage ?? {};
 		const bucket = {
 			hourEpochMs,
@@ -5736,8 +5743,8 @@ var UsageLedger = class UsageLedger {
 			...cursor?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: cursor.scannedSizeBytes },
 			updatedAt: now
 		};
-		this.buckets.set(key, bucket);
-		this.cursors.set(sessionId, nextCursor);
+		buckets.set(key, bucket);
+		cursors.set(sessionId, nextCursor);
 		const result = {
 			recorded: true,
 			bucketKey: key,
@@ -5770,7 +5777,8 @@ var UsageLedger = class UsageLedger {
 		const nextProvider = cleanLabel(provider);
 		const nextModel = cleanLabel(model);
 		if (id === void 0 || nextProvider === void 0 && nextModel === void 0) return Promise.resolve();
-		const existing = this.cursors.get(id);
+		const cursors = this.backfillCursors ?? this.cursors;
+		const existing = cursors.get(id);
 		if (seq !== void 0 && existing !== void 0 && Number.isFinite(seq) && seq <= existing.lastSeq && (existing.lastProvider !== void 0 || existing.lastModel !== void 0)) return Promise.resolve();
 		const lastProvider = nextProvider ?? existing?.lastProvider;
 		const lastModel = nextModel ?? existing?.lastModel;
@@ -5784,7 +5792,7 @@ var UsageLedger = class UsageLedger {
 			...existing?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: existing.scannedSizeBytes },
 			updatedAt: this.clock()
 		};
-		this.cursors.set(id, cursor);
+		cursors.set(id, cursor);
 		if (this.backfilling) return Promise.resolve();
 		this.dirtyCursors.set(id, cursor);
 		const drained = this.waitForDrain();
@@ -5806,7 +5814,8 @@ var UsageLedger = class UsageLedger {
 		const eventCount = scanWatermarkValue(watermark.eventCount);
 		const sizeBytes = scanWatermarkValue(watermark.sizeBytes);
 		if (eventCount === void 0 && sizeBytes === void 0) return Promise.resolve();
-		const existing = this.cursors.get(id);
+		const cursors = this.backfillCursors ?? this.cursors;
+		const existing = cursors.get(id);
 		const cursor = {
 			sessionId: id,
 			lastSeq: existing?.lastSeq ?? -1,
@@ -5817,7 +5826,7 @@ var UsageLedger = class UsageLedger {
 			updatedAt: this.clock()
 		};
 		if (existing !== void 0 && existing.lastSeq === cursor.lastSeq && existing.lastProvider === cursor.lastProvider && existing.lastModel === cursor.lastModel && existing.scannedEventCount === cursor.scannedEventCount && existing.scannedSizeBytes === cursor.scannedSizeBytes) return Promise.resolve();
-		this.cursors.set(id, cursor);
+		cursors.set(id, cursor);
 		if (this.backfilling) return Promise.resolve();
 		this.dirtyCursors.set(id, cursor);
 		const drained = this.waitForDrain();
@@ -5847,10 +5856,11 @@ var UsageLedger = class UsageLedger {
 	}
 	/**
 	* Begin the one-time workdir backfill: snapshot the current aggregated
-	* buckets as the historical baseline, then clear the in-memory ledger so a
-	* full session rescan can rebuild it with workdir attribution. No durable
-	* write happens until {@link commitWorkdirBackfill} succeeds, so an aborted
-	* or crashed backfill leaves the old ledger untouched.
+	* buckets as the historical baseline, then start a fresh staging ledger for
+	* the full session rescan to rebuild with workdir attribution. The formal
+	* in-memory buckets and cursors stay readable while the scan runs, and no
+	* durable write happens until {@link commitWorkdirBackfill} succeeds, so an
+	* aborted or crashed backfill leaves the old ledger untouched.
 	*/
 	async startWorkdirBackfill() {
 		if (this.backfilling) return;
@@ -5891,25 +5901,27 @@ var UsageLedger = class UsageLedger {
 		for (const cursor of this.cursors.values()) cursorSnapshot.set(cursor.sessionId, cursor.lastSeq);
 		this.backfillCursorSnapshot = cursorSnapshot;
 		this.backfillDeducted = /* @__PURE__ */ new Map();
-		this.buckets.clear();
-		this.cursors.clear();
+		this.backfillBuckets = /* @__PURE__ */ new Map();
+		this.backfillCursors = /* @__PURE__ */ new Map();
 		this.dirtyBuckets.clear();
 		this.dirtyCursors.clear();
 		this.backfilling = true;
 	}
-	/** Discard an incomplete backfill and restore the durable ledger state. */
+	/**
+	* Discard an incomplete backfill staging ledger. The formal in-memory
+	* buckets/cursors were never replaced, so reads keep returning the old
+	* ledger; a durable pending batch left by a failed commit is recovered at
+	* the start of the next backfill attempt.
+	*/
 	async abortWorkdirBackfill() {
 		if (!this.backfilling) return;
 		this.backfilling = false;
+		this.backfillBuckets = void 0;
+		this.backfillCursors = void 0;
 		this.backfillBaseline = void 0;
 		this.backfillCursorSnapshot = void 0;
 		this.backfillDeducted = void 0;
 		this.previousBucketKeys.clear();
-		try {
-			if (this.supportsBatchLog()) await recoverPendingBatch(this.store);
-		} finally {
-			await this.load();
-		}
 	}
 	/**
 	* Finish a backfill: historical usage not covered by any existing session is
@@ -5923,6 +5935,8 @@ var UsageLedger = class UsageLedger {
 		if (!this.backfilling) throw new Error("no workdir backfill in progress");
 		const baseline = this.backfillBaseline ?? /* @__PURE__ */ new Map();
 		const deducted = this.backfillDeducted ?? /* @__PURE__ */ new Map();
+		const rebuiltBuckets = new Map(this.backfillBuckets ?? []);
+		const rebuiltCursors = new Map(this.backfillCursors ?? []);
 		for (const [baseKey, old] of baseline) {
 			const accounted = deducted.get(baseKey);
 			const residual = {
@@ -5939,7 +5953,7 @@ var UsageLedger = class UsageLedger {
 			};
 			if (residual.inputTokens === 0 && residual.outputTokens === 0 && residual.cacheReadTokens === 0 && residual.cacheWriteTokens === 0 && residual.reasoningTokens === 0 && residual.requests === 0) continue;
 			const uncategorizedKey = hourBucketKey(old.hourEpochMs, old.provider, old.model);
-			const existing = this.buckets.get(uncategorizedKey);
+			const existing = rebuiltBuckets.get(uncategorizedKey);
 			const merged = existing === void 0 ? residual : {
 				hourEpochMs: old.hourEpochMs,
 				provider: old.provider,
@@ -5952,10 +5966,10 @@ var UsageLedger = class UsageLedger {
 				requests: existing.requests + residual.requests,
 				updatedAt: Math.max(existing.updatedAt, residual.updatedAt)
 			};
-			this.buckets.set(uncategorizedKey, merged);
+			rebuiltBuckets.set(uncategorizedKey, merged);
 		}
-		const finalBuckets = [...this.buckets.entries()];
-		const finalCursors = [...this.cursors.entries()];
+		const finalBuckets = [...rebuiltBuckets.entries()];
+		const finalCursors = [...rebuiltCursors.entries()];
 		const finalKeys = new Set(finalBuckets.map(([key]) => key));
 		const staleKeys = [...this.previousBucketKeys].filter((key) => !finalKeys.has(key));
 		if (this.supportsBatchLog()) await this.store.putPendingBatch?.({
@@ -5968,7 +5982,11 @@ var UsageLedger = class UsageLedger {
 		if (typeof this.store.deleteBucket === "function") for (const key of staleKeys) await this.store.deleteBucket(key);
 		if (this.supportsBatchLog()) await this.store.clearPendingBatch?.();
 		if (typeof this.store.setSchemaVersion === "function") await this.store.setSchemaVersion(2);
+		this.buckets = rebuiltBuckets;
+		this.cursors = rebuiltCursors;
 		this.backfilling = false;
+		this.backfillBuckets = void 0;
+		this.backfillCursors = void 0;
 		this.backfillBaseline = void 0;
 		this.backfillCursorSnapshot = void 0;
 		this.backfillDeducted = void 0;
@@ -6138,9 +6156,14 @@ var UsageLedger = class UsageLedger {
 *
 * Applies the pure {@link normalizeWorkdir} rules first, then resolves Git
 * worktree checkouts whose `.git` is a file (`gitdir: .../.git/worktrees/...`)
-* to the main repository root. Results are cached in memory, and every
-* filesystem failure falls back to the path-based normalized value.
+* to the main repository root. Only pointers ending in the linked-worktree
+* layout `.git/worktrees/<name>` are folded; submodule pointers such as
+* `.git/modules/<name>` keep the original workdir. Positive results are cached
+* in memory, negative results expire after a short TTL, and every filesystem
+* failure falls back to the path-based normalized value.
 */
+/** How long a non-worktree/read-failure result is cached before re-probing. */
+const DEFAULT_NEGATIVE_CACHE_TTL_MS = 6e4;
 function defaultStat(target) {
 	try {
 		const stats = fs.statSync(target);
@@ -6170,6 +6193,23 @@ function parseGitdirPointer(content) {
 	return target === "" ? void 0 : target;
 }
 /**
+* Extract the main repository root from a linked-worktree gitdir path.
+*
+* A `.git` file pointer is trusted only when the resolved target ends with
+* the linked-worktree layout `.git/worktrees/<name>` (either separator). A
+* Git submodule pointer like `/repo/.git/modules/lib` returns `undefined`.
+* @param gitdir - resolved gitdir path from a `.git` file.
+* @returns the main repository root prefix, or undefined when not a linked worktree.
+*/
+function worktreeMainRootFromGitdir(gitdir) {
+	const trimmed = gitdir.replace(/[\\/]+$/u, "");
+	if (trimmed === "") return void 0;
+	const match = /^(.*[\\/])\.git[\\/]worktrees[\\/][^\\/]+$/u.exec(trimmed);
+	if (match === null) return void 0;
+	const root = normalizeWorkdir(match[1]);
+	return root === "" ? void 0 : root;
+}
+/**
 * Create a cached workdir resolver. The returned function accepts a raw cwd
 * and always returns a normalized string (never throws).
 * @param deps - optional filesystem/cache seams for tests.
@@ -6181,27 +6221,42 @@ function createWorkdirResolver(deps = {}) {
 	const readFile = deps.readFile ?? defaultReadFile;
 	const joinPath = deps.joinPath ?? path.join;
 	const resolvePath = deps.resolvePath ?? path.resolve;
+	const now = deps.now ?? (() => Date.now());
+	const configuredTtl = deps.negativeCacheTtlMs;
+	const negativeCacheTtlMs = typeof configuredTtl === "number" && Number.isFinite(configuredTtl) && configuredTtl >= 0 ? configuredTtl : DEFAULT_NEGATIVE_CACHE_TTL_MS;
+	const negativeExpiry = /* @__PURE__ */ new Map();
 	return (raw) => {
 		const normalized = normalizeWorkdir(raw);
 		if (normalized === "") return "";
 		const cached = cache.get(normalized);
-		if (cached !== void 0) return cached;
+		if (cached !== void 0) {
+			const expiry = negativeExpiry.get(normalized);
+			if (expiry === void 0 || now() < expiry) return cached;
+			cache.delete(normalized);
+			negativeExpiry.delete(normalized);
+		}
 		let result = normalized;
 		try {
 			if (stat(normalized) === "directory" && stat(joinPath(normalized, ".git")) === "file") {
 				const content = readFile(joinPath(normalized, ".git"));
 				const pointer = content === void 0 ? void 0 : parseGitdirPointer(content);
 				if (pointer !== void 0) {
-					const target = resolvePath(normalized, pointer);
-					const main = normalizeWorkdir(target);
-					if (main !== "" && main !== normalized) result = main;
+					const root = worktreeMainRootFromGitdir(resolvePath(normalized, pointer));
+					if (root !== void 0) {
+						const main = normalizeWorkdir(root);
+						if (main !== "" && main !== normalized) result = main;
+					}
 				}
 			}
 		} catch {
 			result = normalized;
 		}
 		cache.set(normalized, result);
-		if (result !== normalized) cache.set(result, result);
+		if (result !== normalized) {
+			negativeExpiry.delete(normalized);
+			negativeExpiry.delete(result);
+			cache.set(result, result);
+		} else negativeExpiry.set(normalized, now() + negativeCacheTtlMs);
 		return result;
 	};
 }
@@ -6237,6 +6292,10 @@ function readUsage(raw) {
 function readScanNumber(value) {
 	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
 	return Math.floor(value);
+}
+function isSessionNotFoundError(error) {
+	if (typeof error !== "object" || error === null) return false;
+	return error.code === "SESSION_QUERY_SESSION_NOT_FOUND";
 }
 function cursorMatchesMeta(cursor, meta) {
 	if (cursor === void 0 || meta === void 0) return false;
@@ -6298,6 +6357,8 @@ function extractUsageFromSessionEvent(event) {
 const DEFAULT_MAX_BUFFERED_EVENTS = 1e4;
 /** Default debounce before syncing a live session's watermark via `stat`. */
 const DEFAULT_WATERMARK_SYNC_DELAY_MS = 2e3;
+/** Maximum full-history rereads attempted for overflowed sessions per scan. */
+const MAX_OVERFLOW_RESCAN_PASSES = 3;
 /**
 * Feeds the ledger from session history and live `session/event` deliveries.
 *
@@ -6313,6 +6374,13 @@ var UsageIndexer = class {
 	abortController = new AbortController();
 	buffer = [];
 	failedSessionIds = /* @__PURE__ */ new Set();
+	/**
+	* Sessions whose buffered live events were dropped, mapped to the highest
+	* dropped event `seq`. Live accounting stays paused until a reread covers it.
+	*/
+	overflowedSessions = /* @__PURE__ */ new Map();
+	/** Monotonic drop counter per overflowed session, used to detect drops during a reread. */
+	overflowGenerations = /* @__PURE__ */ new Map();
 	watermarkTimers = /* @__PURE__ */ new Map();
 	latestWatermarkRequest = /* @__PURE__ */ new Map();
 	sessionWorkdirs = /* @__PURE__ */ new Map();
@@ -6370,7 +6438,7 @@ var UsageIndexer = class {
 	onSessionEvent(session, event) {
 		if (this.stopped) return;
 		this.rememberSessionWorkdir(session);
-		if (this.scanning || this.listFailed || this.failedSessionIds.has(session.id)) {
+		if (this.scanning || this.listFailed || this.failedSessionIds.has(session.id) || this.overflowedSessions.has(session.id) || this.ledger.needsWorkdirBackfill) {
 			this.bufferEvent(session.id, event);
 			return;
 		}
@@ -6378,12 +6446,24 @@ var UsageIndexer = class {
 		if (this.scanCompleted) this.scheduleWatermarkSync(session.id);
 	}
 	bufferEvent(sessionId, event) {
-		if (this.maxBufferedEvents <= 0) return;
-		while (this.buffer.length >= this.maxBufferedEvents) this.buffer.shift();
+		if (this.maxBufferedEvents <= 0) {
+			this.markSessionOverflow(sessionId, event.seq);
+			return;
+		}
+		while (this.buffer.length >= this.maxBufferedEvents) {
+			const dropped = this.buffer.shift();
+			if (dropped !== void 0) this.markSessionOverflow(dropped.sessionId, dropped.event.seq);
+		}
 		this.buffer.push({
 			sessionId,
 			event
 		});
+	}
+	markSessionOverflow(sessionId, droppedSeq) {
+		const prev = this.overflowedSessions.get(sessionId);
+		const nextMax = Number.isFinite(droppedSeq) ? prev === void 0 ? droppedSeq : Math.max(prev, droppedSeq) : prev ?? -Infinity;
+		this.overflowedSessions.set(sessionId, nextMax);
+		this.overflowGenerations.set(sessionId, (this.overflowGenerations.get(sessionId) ?? 0) + 1);
 	}
 	/**
 	* Cold-scan every persisted/live session once, skipping events already
@@ -6405,6 +6485,7 @@ var UsageIndexer = class {
 		const workdirBackfill = this.ledger.needsWorkdirBackfill;
 		let backfillStarted = false;
 		let backfillFailed = false;
+		let backfillCommitted = false;
 		try {
 			let records = [];
 			try {
@@ -6438,20 +6519,10 @@ var UsageIndexer = class {
 						this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(headerCwd));
 						if (!workdirBackfill && !this.failedSessionIds.has(sessionId) && !record.live && record.persisted !== false && cursorMatchesMeta(cursor, meta)) continue;
 						try {
-							const snapshot = await source.readSession(sessionId);
-							if (this.abortController.signal.aborted) break;
-							if (headerCwd === void 0) {
-								const snapshotCwd = this.cwdFromHeader(snapshot.session);
-								if (snapshotCwd !== void 0) this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotCwd));
-							}
-							const events = [...snapshot.events].sort((left, right) => left.seq - right.seq);
-							for (const event of events) {
-								if (this.abortController.signal.aborted) break;
-								this.dispatch(sessionId, event);
-							}
+							await this.readAndRecordHistory(source, sessionId, headerCwd);
 							if (this.abortController.signal.aborted) break;
 							this.failedSessionIds.delete(sessionId);
-							if (meta !== void 0) pendingWatermarks.push(this.ledger.markSessionScanned(sessionId, meta).catch((error) => {
+							if (meta !== void 0 && !this.overflowedSessions.has(sessionId)) pendingWatermarks.push(this.ledger.markSessionScanned(sessionId, meta).catch((error) => {
 								if (!this.abortController.signal.aborted) this.onError?.(error);
 							}));
 						} catch (error) {
@@ -6461,12 +6532,12 @@ var UsageIndexer = class {
 							}
 						}
 					}
-					if (!this.abortController.signal.aborted) {
-						for (const failedId of [...this.failedSessionIds]) if (!listedSessionIds.has(failedId)) this.failedSessionIds.delete(failedId);
-					}
+					if (!this.abortController.signal.aborted) await this.rescanOverflowedSessions(source);
+					if (!this.abortController.signal.aborted) this.pruneMissingSessions(listedSessionIds);
 					await Promise.all(pendingWatermarks);
-					if (backfillStarted && !this.abortController.signal.aborted && !this.listFailed && this.failedSessionIds.size === 0) try {
+					if (backfillStarted && !this.abortController.signal.aborted && !this.listFailed && this.failedSessionIds.size === 0 && this.overflowedSessions.size === 0) try {
 						await this.ledger.commitWorkdirBackfill();
+						backfillCommitted = true;
 					} catch (error) {
 						backfillFailed = true;
 						this.onError?.(error);
@@ -6479,11 +6550,70 @@ var UsageIndexer = class {
 			} catch (error) {
 				if (!this.abortController.signal.aborted) this.onError?.(error);
 			}
-			if (!this.abortController.signal.aborted && !this.listFailed && !backfillFailed) this.drainBuffer();
+			const backfillHold = backfillStarted ? !backfillCommitted : this.ledger.needsWorkdirBackfill;
+			if (!this.abortController.signal.aborted && !this.listFailed && !backfillFailed && !backfillHold) this.drainBuffer();
 			this.scanning = false;
 			this.invalidateWatermarks();
-			this.scanCompleted = !this.abortController.signal.aborted && !this.listFailed && !backfillFailed && this.failedSessionIds.size === 0;
+			this.scanCompleted = !this.abortController.signal.aborted && !this.listFailed && !backfillFailed && this.failedSessionIds.size === 0 && this.overflowedSessions.size === 0 && !this.ledger.needsWorkdirBackfill;
 		}
+	}
+	async readAndRecordHistory(source, sessionId, headerCwd) {
+		const snapshot = await source.readSession(sessionId);
+		if (this.abortController.signal.aborted) return void 0;
+		if (headerCwd === void 0) {
+			const snapshotCwd = this.cwdFromHeader(snapshot.session);
+			if (snapshotCwd !== void 0) this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotCwd));
+		}
+		const events = [...snapshot.events].sort((left, right) => left.seq - right.seq);
+		let maxReadSeq;
+		for (const event of events) {
+			if (this.abortController.signal.aborted) break;
+			if (Number.isFinite(event.seq)) maxReadSeq = maxReadSeq === void 0 ? event.seq : Math.max(maxReadSeq, event.seq);
+			this.dispatch(sessionId, event);
+		}
+		return maxReadSeq;
+	}
+	/**
+	* Reread and account the full persisted history of every overflowed session.
+	* A session leaves the overflow map only after a complete reread that both
+	* covers its highest dropped `seq` and saw no newer drop, or when the history
+	* source explicitly confirms the session no longer exists.
+	*/
+	async rescanOverflowedSessions(source) {
+		for (let pass = 0; pass < MAX_OVERFLOW_RESCAN_PASSES; pass += 1) {
+			if (this.overflowedSessions.size === 0 || this.abortController.signal.aborted) return;
+			for (const sessionId of [...this.overflowedSessions.keys()]) {
+				if (this.abortController.signal.aborted) return;
+				if (this.failedSessionIds.has(sessionId)) continue;
+				const droppedMaxSeq = this.overflowedSessions.get(sessionId);
+				if (droppedMaxSeq === void 0) continue;
+				const generation = this.overflowGenerations.get(sessionId) ?? 0;
+				try {
+					const maxReadSeq = await this.readAndRecordHistory(source, sessionId, void 0);
+					if (this.abortController.signal.aborted) return;
+					if ((this.overflowGenerations.get(sessionId) ?? 0) === generation && (maxReadSeq !== void 0 ? maxReadSeq >= droppedMaxSeq : droppedMaxSeq === -Infinity)) {
+						this.overflowedSessions.delete(sessionId);
+						this.overflowGenerations.delete(sessionId);
+						this.failedSessionIds.delete(sessionId);
+					}
+				} catch (error) {
+					if (!this.abortController.signal.aborted) {
+						if (isSessionNotFoundError(error) && (this.overflowGenerations.get(sessionId) ?? 0) === generation) {
+							this.overflowedSessions.delete(sessionId);
+							this.overflowGenerations.delete(sessionId);
+							this.failedSessionIds.delete(sessionId);
+						} else {
+							this.failedSessionIds.add(sessionId);
+							this.onError?.(error);
+						}
+					}
+				}
+			}
+			if (![...this.overflowedSessions.keys()].some((sessionId) => !this.failedSessionIds.has(sessionId))) return;
+		}
+	}
+	pruneMissingSessions(listedSessionIds) {
+		for (const failedId of [...this.failedSessionIds]) if (!listedSessionIds.has(failedId)) this.failedSessionIds.delete(failedId);
 	}
 	drainBuffer() {
 		if (this.stopped) return;
@@ -6495,7 +6625,7 @@ var UsageIndexer = class {
 				preserved.push(...batch.slice(index));
 				break;
 			}
-			if (this.failedSessionIds.has(item.sessionId)) {
+			if (this.failedSessionIds.has(item.sessionId) || this.overflowedSessions.has(item.sessionId)) {
 				preserved.push(item);
 				continue;
 			}
@@ -6549,7 +6679,7 @@ var UsageIndexer = class {
 		this.latestWatermarkRequest.clear();
 	}
 	canSyncWatermark(sessionId) {
-		return !this.stopped && !this.scanning && !this.listFailed && !this.failedSessionIds.has(sessionId);
+		return !this.stopped && !this.scanning && !this.listFailed && !this.failedSessionIds.has(sessionId) && !this.overflowedSessions.has(sessionId);
 	}
 	async syncWatermark(sessionId) {
 		if (!this.canSyncWatermark(sessionId)) return;

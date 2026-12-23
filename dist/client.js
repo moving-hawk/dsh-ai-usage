@@ -1368,6 +1368,7 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 	const [activeIndex, setActiveIndex] = (0, react.useState)(() => selectedIndex >= 0 ? selectedIndex : 0);
 	const rootRef = (0, react.useRef)(null);
 	const triggerRef = (0, react.useRef)(null);
+	const optionRefs = (0, react.useRef)([]);
 	(0, react.useEffect)(() => {
 		if (!open || typeof document === "undefined") return;
 		const handlePointerDown = (event) => {
@@ -1390,6 +1391,15 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 		};
 	}, [open, onOpenChange]);
 	const active = activeIndex >= 0 && activeIndex < options.length ? activeIndex : selectedIndex >= 0 ? selectedIndex : 0;
+	(0, react.useEffect)(() => {
+		if (!open) return;
+		optionRefs.current.length = options.length;
+		optionRefs.current[active]?.scrollIntoView?.({ block: "nearest" });
+	}, [
+		open,
+		active,
+		options.length
+	]);
 	const selected = selectedIndex >= 0 ? options[selectedIndex] : void 0;
 	const triggerText = displayValue ?? (selected === void 0 ? value : selected.label);
 	const listboxId = `${id}-listbox`;
@@ -1502,6 +1512,9 @@ function SelectMenu({ id, ariaLabel, value, options, onChange, open, onOpenChang
 					const isActive = index === active;
 					const isSelected = option.value === value;
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+						ref: (node) => {
+							optionRefs.current[index] = node;
+						},
 						type: "button",
 						id: `${id}-option-${index}`,
 						role: "option",
@@ -3728,6 +3741,7 @@ const BAR_WIDTH_RATIO = .72;
 const BAR_MAX_WIDTH = 36;
 const BAR_MIN_HEIGHT = 1;
 const TOOLTIP_ID = "dsh-ai-usage-bar-tooltip";
+const TOOLTIP_HOVER_DELAY_MS = 350;
 const BRUSH_HANDLE_HIT_WIDTH = 12;
 const BRUSH_LABEL_CHAR_WIDTH = 6;
 const BRUSH_LABEL_GAP = 8;
@@ -3762,6 +3776,10 @@ function brushContainsIndex(selection, index) {
 }
 function sameBrushSelection(left, right) {
 	return left.startIndex === right.startIndex && left.endIndex === right.endIndex && left.startMs === right.startMs && left.endMs === right.endMs;
+}
+function matchesPointerId(activePointerId, event) {
+	if (activePointerId === null || typeof event.pointerId !== "number") return true;
+	return event.pointerId === activePointerId;
 }
 function brushEdgeTargetIndex(viewBoxX, plotLeft, slotWidth, count, edge) {
 	if (count <= 0 || !(slotWidth > 0)) return 0;
@@ -3837,8 +3855,20 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const frameRef = (0, react.useRef)(null);
 	const slotRefs = (0, react.useRef)([]);
 	const brushDragCleanupRef = (0, react.useRef)(null);
+	const activeDragPointerIdRef = (0, react.useRef)(null);
+	const handleDraggedRef = (0, react.useRef)(false);
+	const hoverIndexRef = (0, react.useRef)(null);
+	const hoverTimerRef = (0, react.useRef)(null);
+	const pendingHoverIndexRef = (0, react.useRef)(null);
 	const suppressNextDblClickRef = (0, react.useRef)(false);
 	const suppressDblClickAtRef = (0, react.useRef)(0);
+	const cancelHoverTimer = () => {
+		if (hoverTimerRef.current !== null) {
+			clearTimeout(hoverTimerRef.current);
+			hoverTimerRef.current = null;
+		}
+		pendingHoverIndexRef.current = null;
+	};
 	(0, react.useEffect)(() => {
 		const node = frameRef.current;
 		if (node === null) return;
@@ -3862,8 +3892,14 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			observer.disconnect();
 		};
 	}, []);
+	const setHover = (next) => {
+		hoverIndexRef.current = next;
+		setHoverIndex((previous) => previous === next ? previous : next);
+	};
 	(0, react.useEffect)(() => {
-		setHoverIndex(null);
+		brushDragCleanupRef.current?.();
+		cancelHoverTimer();
+		setHover(null);
 		setFocusIndex(null);
 		setPreviewBrush(null);
 		setActiveBrushHandle(null);
@@ -3871,12 +3907,15 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		setLegendFocusKey(null);
 		setRovingIndex(0);
 		suppressNextDblClickRef.current = false;
+		handleDraggedRef.current = false;
 	}, [
 		series,
 		metric,
-		groupBy
+		groupBy,
+		granularity
 	]);
 	(0, react.useEffect)(() => () => {
+		cancelHoverTimer();
 		brushDragCleanupRef.current?.();
 	}, []);
 	const values = series.map((point) => metric === "tokens" ? point.totalTokens : point.costUsd);
@@ -4016,15 +4055,34 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		const svgLeft = rect?.left ?? 0;
 		return (clientX) => (clientX - svgLeft) * viewBoxPerCssPixel;
 	};
+	const clearHover = (index) => {
+		if (index !== void 0) {
+			if (pendingHoverIndexRef.current === index) cancelHoverTimer();
+			if (hoverIndexRef.current === index) setHover(null);
+			return;
+		}
+		cancelHoverTimer();
+		setHover(null);
+	};
 	const activate = (index) => {
-		setHoverIndex((previous) => previous === index ? previous : index);
+		if (previewBrush !== null) return;
+		if (hoverIndexRef.current === index) return;
+		if (pendingHoverIndexRef.current === index) return;
+		cancelHoverTimer();
+		setHover(null);
+		pendingHoverIndexRef.current = index;
+		hoverTimerRef.current = setTimeout(() => {
+			hoverTimerRef.current = null;
+			pendingHoverIndexRef.current = null;
+			setHover(index);
+		}, 350);
 	};
 	const clearBarSelection = () => {
-		setHoverIndex(null);
+		clearHover();
 		setFocusIndex(null);
 	};
 	const focusSlot = (index) => {
-		setHoverIndex(null);
+		clearHover();
 		setRovingIndex(index);
 		setFocusIndex(index);
 		const node = slotRefs.current[index];
@@ -4069,13 +4127,16 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 		plotDoubleClick?.();
 	};
 	const handleSlotPointerDown = (event, index) => {
-		activate(index);
+		const incomingPointerId = event !== void 0 && typeof event.pointerId === "number" ? event.pointerId : null;
+		if (brushDragCleanupRef.current !== null && incomingPointerId !== null && activeDragPointerIdRef.current !== null && incomingPointerId !== activeDragPointerIdRef.current) return;
+		if (event?.button === 0) clearHover();
 		if (event === void 0) return;
 		if (event.button !== 0) return;
 		if (onBrushChange === void 0 || typeof window === "undefined" || series.length === 0) return;
 		brushDragCleanupRef.current?.();
 		const toViewBoxX = pointerToViewBoxX(event);
 		const startClientX = typeof event.clientX === "number" ? event.clientX : 0;
+		const activePointerId = incomingPointerId;
 		const anchorIndex = index;
 		let moved = false;
 		const computeSelection = (clientX) => {
@@ -4084,11 +4145,12 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			return buildBrushSelection(series, anchorIndex, targetIndex, granularity);
 		};
 		const handleMove = (moveEvent) => {
+			if (!matchesPointerId(activePointerId, moveEvent)) return;
 			const clientX = typeof moveEvent.clientX === "number" ? moveEvent.clientX : startClientX;
 			if (!moved) {
 				if (Math.abs(clientX - startClientX) <= 6) return;
 				moved = true;
-				setHoverIndex(null);
+				clearHover();
 				setFocusIndex(null);
 				if (typeof moveEvent.preventDefault === "function") moveEvent.preventDefault();
 			}
@@ -4100,7 +4162,10 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			window.removeEventListener("pointermove", handleMove);
 			window.removeEventListener("pointerup", handleUp);
 			window.removeEventListener("pointercancel", handleCancel);
-			if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null;
+			if (brushDragCleanupRef.current === detach) {
+				brushDragCleanupRef.current = null;
+				activeDragPointerIdRef.current = null;
+			}
 		};
 		const finish = (upEvent, cancelled) => {
 			detach();
@@ -4119,28 +4184,35 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			}
 		};
 		const handleUp = (upEvent) => {
+			if (!matchesPointerId(activePointerId, upEvent)) return;
 			finish(upEvent, false);
 		};
-		const handleCancel = () => {
+		const handleCancel = (cancelEvent) => {
+			if (!matchesPointerId(activePointerId, cancelEvent)) return;
 			finish(null, true);
 		};
 		window.addEventListener("pointermove", handleMove);
 		window.addEventListener("pointerup", handleUp);
 		window.addEventListener("pointercancel", handleCancel);
 		brushDragCleanupRef.current = detach;
+		activeDragPointerIdRef.current = activePointerId;
 	};
 	const handleBrushHandlePointerDown = (event, edge) => {
 		event.stopPropagation();
 		if (event.button !== 0) return;
 		if (onBrushChange === void 0 || typeof window === "undefined" || series.length === 0) return;
 		if (brushSelection === null) return;
+		const incomingPointerId = typeof event.pointerId === "number" ? event.pointerId : null;
+		if (brushDragCleanupRef.current !== null && incomingPointerId !== null && activeDragPointerIdRef.current !== null && incomingPointerId !== activeDragPointerIdRef.current) return;
 		if (typeof event.preventDefault === "function") event.preventDefault();
 		brushDragCleanupRef.current?.();
 		const lockedSelection = brushSelection;
 		const anchorIndex = edge === "start" ? lockedSelection.endIndex : lockedSelection.startIndex;
 		const toViewBoxX = pointerToViewBoxX(event);
 		const startClientX = typeof event.clientX === "number" ? event.clientX : 0;
+		const activePointerId = incomingPointerId;
 		let moved = false;
+		handleDraggedRef.current = false;
 		setPreviewBrush(null);
 		setHoverIndex(null);
 		setFocusIndex(null);
@@ -4150,7 +4222,9 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			return buildBrushSelection(series, anchorIndex, targetIndex, granularity);
 		};
 		const handleMove = (moveEvent) => {
+			if (!matchesPointerId(activePointerId, moveEvent)) return;
 			moved = true;
+			handleDraggedRef.current = true;
 			setActiveBrushHandle(edge);
 			if (typeof moveEvent.preventDefault === "function") moveEvent.preventDefault();
 			const clientX = typeof moveEvent.clientX === "number" ? moveEvent.clientX : startClientX;
@@ -4162,7 +4236,10 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			window.removeEventListener("pointermove", handleMove);
 			window.removeEventListener("pointerup", handleUp);
 			window.removeEventListener("pointercancel", handleCancel);
-			if (brushDragCleanupRef.current === detach) brushDragCleanupRef.current = null;
+			if (brushDragCleanupRef.current === detach) {
+				brushDragCleanupRef.current = null;
+				activeDragPointerIdRef.current = null;
+			}
 		};
 		const finish = (upEvent, cancelled) => {
 			detach();
@@ -4177,15 +4254,18 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 			onBrushChange(selection);
 		};
 		const handleUp = (upEvent) => {
+			if (!matchesPointerId(activePointerId, upEvent)) return;
 			finish(upEvent, false);
 		};
-		const handleCancel = () => {
+		const handleCancel = (cancelEvent) => {
+			if (!matchesPointerId(activePointerId, cancelEvent)) return;
 			finish(null, true);
 		};
 		window.addEventListener("pointermove", handleMove);
 		window.addEventListener("pointerup", handleUp);
 		window.addEventListener("pointercancel", handleCancel);
 		brushDragCleanupRef.current = detach;
+		activeDragPointerIdRef.current = activePointerId;
 	};
 	const renderGroupRow = (group) => renderSourceRow({
 		rowKey: group.key,
@@ -4248,6 +4328,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 									setLegendHoverKey(entry.key);
 								},
 								onPointerDown: () => {
+									clearHover();
 									setLegendHoverKey(entry.key);
 								},
 								onPointerLeave: () => {
@@ -4300,7 +4381,7 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 						height: svgHeight,
 						viewBox: `0 0 ${width} ${svgHeight}`,
 						onPointerLeave: () => {
-							setHoverIndex(null);
+							clearHover();
 						},
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("g", {
@@ -4430,17 +4511,17 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 										handleSlotPointerDown(event, index);
 									},
 									onPointerLeave: () => {
-										setHoverIndex((previous) => previous === index ? null : previous);
+										clearHover(index);
 									},
 									onPointerCancel: () => {
-										setHoverIndex((previous) => previous === index ? null : previous);
+										clearHover(index);
 									},
 									onDoubleClick: brushSelection !== null || dayDrillDown !== void 0 || plotDoubleClick !== void 0 ? () => {
 										handleSlotDoubleClick(index, point.bucketMs);
 									} : void 0,
 									style: dayDrillDown === void 0 ? void 0 : { cursor: "pointer" },
 									onFocus: () => {
-										setHoverIndex(null);
+										clearHover();
 										setFocusIndex((previous) => previous === index ? previous : index);
 										setRovingIndex(index);
 									},
@@ -4481,6 +4562,14 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 										fill: "transparent",
 										onPointerDown: (event) => {
 											handleBrushHandlePointerDown(event, edge);
+										},
+										onDoubleClick: (event) => {
+											event?.stopPropagation?.();
+											if (handleDraggedRef.current) {
+												handleDraggedRef.current = false;
+												return;
+											}
+											if (brushSelection !== null && onBrushDoubleClick !== void 0) onBrushDoubleClick(brushSelection);
 										},
 										onPointerEnter: () => {
 											setActiveBrushHandle(edge);
@@ -4666,6 +4755,7 @@ function UsagePage({ t, connection }) {
 	const [brushSelection, setBrushSelection] = (0, react.useState)(null);
 	const [brushResult, setBrushResult] = (0, react.useState)(null);
 	const [reloadTick, setReloadTick] = (0, react.useState)(0);
+	const [outerSnapshotTick, setOuterSnapshotTick] = (0, react.useState)(0);
 	const [pricingRefreshTick, setPricingRefreshTick] = (0, react.useState)(0);
 	const requestSeq = (0, react.useRef)(0);
 	const brushRequestSeq = (0, react.useRef)(0);
@@ -4706,6 +4796,7 @@ function UsagePage({ t, connection }) {
 		const seq = requestSeq.current + 1;
 		requestSeq.current = seq;
 		const key = usageQueryKey(filter, tzOffsetMinutes);
+		const requestReloadTick = reloadTick;
 		const controller = new AbortController();
 		dispatch({
 			type: "query/start",
@@ -4721,22 +4812,21 @@ function UsagePage({ t, connection }) {
 				params,
 				result
 			});
-			if (filter.range === "all") {
-				const current = brushSelectionRef.current;
-				if (current !== null) {
-					const aligned = realignBrushSelection(result.series, current, params.granularity ?? filter.granularity);
-					if (aligned === null) {
+			setOuterSnapshotTick(requestReloadTick);
+			const current = brushSelectionRef.current;
+			if (current !== null) {
+				const aligned = realignBrushSelection(result.series, current, params.granularity ?? filter.granularity);
+				if (aligned === null) {
+					brushRequestSeq.current += 1;
+					brushSelectionRef.current = null;
+					setBrushSelection(null);
+					setBrushResult(null);
+				} else if (aligned.startIndex !== current.startIndex || aligned.endIndex !== current.endIndex || aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
+					brushSelectionRef.current = aligned;
+					setBrushSelection(aligned);
+					if (aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
 						brushRequestSeq.current += 1;
-						brushSelectionRef.current = null;
-						setBrushSelection(null);
 						setBrushResult(null);
-					} else if (aligned.startIndex !== current.startIndex || aligned.endIndex !== current.endIndex || aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
-						brushSelectionRef.current = aligned;
-						setBrushSelection(aligned);
-						if (aligned.startMs !== current.startMs || aligned.endMs !== current.endMs) {
-							brushRequestSeq.current += 1;
-							setBrushResult(null);
-						}
 					}
 				}
 			}
@@ -4807,12 +4897,20 @@ function UsagePage({ t, connection }) {
 			endMs: outerBounds?.endMs !== void 0 ? Math.min(brushSelection.endMs, outerBounds.endMs) : brushSelection.endMs
 		};
 		const params = buildBrushQueryParams(filter, innerSelection, tzOffsetMinutes);
+		const outerQueryKey = usageQueryKey(filter, tzOffsetMinutes);
+		const requestReloadTick = reloadTick;
+		const targetStartMs = brushSelection.startMs;
+		const targetEndMs = brushSelection.endMs;
 		const seq = brushRequestSeq.current + 1;
 		brushRequestSeq.current = seq;
 		const controller = new AbortController();
 		queryUsage({ connection }, params, controller.signal).then((result) => {
 			if (controller.signal.aborted || seq !== brushRequestSeq.current) return;
 			setBrushResult({
+				outerQueryKey,
+				outerReloadTick: requestReloadTick,
+				startMs: targetStartMs,
+				endMs: targetEndMs,
 				summary: result.summary,
 				breakdown: result.breakdown
 			});
@@ -4948,8 +5046,9 @@ function UsagePage({ t, connection }) {
 	const displayed = rangeProblem === null ? selectVisibleSnapshot(state, currentKey) : null;
 	const visible = displayed === null ? null : displayed.snapshot;
 	const costCoverage = computeCostCoverage(visible === null ? [] : visible.result.breakdown);
-	const localSummary = brushSelection !== null && brushResult !== null ? brushResult.summary : null;
-	const localBreakdown = brushSelection !== null && brushResult !== null ? brushResult.breakdown : null;
+	const brushMatchesVisible = brushSelection !== null && brushResult !== null && visible !== null && brushResult.outerQueryKey === visible.key && brushResult.outerReloadTick === outerSnapshotTick && brushResult.startMs === brushSelection.startMs && brushResult.endMs === brushSelection.endMs;
+	const localSummary = brushMatchesVisible ? brushResult.summary : null;
+	const localBreakdown = brushMatchesVisible ? brushResult.breakdown : null;
 	const summaryCostCoverage = computeCostCoverage(localBreakdown ?? (visible === null ? [] : visible.result.breakdown));
 	const filterOptions = selectFilterOptions(state);
 	const pending = rangeProblem === null && selectPending(state, currentKey);

@@ -271,6 +271,124 @@ test('a brush updates the summary and table from a local query while the chart k
   }
 })
 
+test('a local brush result from a newer filter never pairs with a stale outer snapshot when the outer query fails', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const page = setupPage()
+    const outerA = resultOf({
+      totalTokens: 1000,
+      provider: 'provider-a',
+      bucketMs: [0, HOUR_MS, 2 * HOUR_MS, 3 * HOUR_MS],
+      seriesTokens: 250,
+    })
+    page.render()
+    await resolveCall(page, 0, outerA)
+    let tree = page.render()
+
+    const selection = brushSelectionOf(outerA.series, 1, 2)
+    const localA = resultOf({ totalTokens: 500, provider: 'provider-a' })
+    tree = await applyBrush(page, selection, localA)
+    assert.deepEqual(summaryPillsOf(tree).props.summary, localA.summary)
+    assert.deepEqual(breakdownTableOf(tree).props.rows, localA.breakdown)
+
+    // Switch provider: both a new outer request and a new local brush request fire.
+    const callsBeforeSwitch = page.calls.length
+    filterBarOf(tree).props.onChange({
+      ...filterBarOf(tree).props.value,
+      provider: 'provider-b',
+    })
+    tree = page.render()
+    assert.equal(page.calls.length, callsBeforeSwitch + 2)
+    const outerBCall = page.calls[callsBeforeSwitch]!
+    const localBCall = page.calls[callsBeforeSwitch + 1]!
+
+    // The new local request succeeds first, while the new outer request fails.
+    const localB = resultOf({ totalTokens: 88, provider: 'provider-b' })
+    localBCall.resolve({ ok: true, value: localB })
+    outerBCall.reject(new Error('network error'))
+    await page.flush()
+    tree = page.render()
+
+    // Because the chart still renders the stale provider-a outer snapshot,
+    // summary and breakdown must NOT display provider-b's local data.
+    assert.deepEqual(summaryPillsOf(tree).props.summary, outerA.summary)
+    assert.deepEqual(breakdownTableOf(tree).props.rows, outerA.breakdown)
+    page.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('24h refresh realigns a locked brush by bucketMs when the rolling series shifts forward', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const page = setupPage()
+    const base = new Date(2026, 11, 22, 10, 0, 0, 0).getTime()
+    const initialBuckets = Array.from({ length: 8 }, (_, index) => base + index * HOUR_MS)
+    const initialOuter = resultOf({
+      totalTokens: 800,
+      provider: 'provider-a',
+      bucketMs: initialBuckets,
+      seriesTokens: 100,
+    })
+    page.render()
+    await resolveCall(page, 0, initialOuter)
+    let tree = page.render()
+
+    // Lock bucket index 5 (base + 5h).
+    const selection = brushSelectionOf(initialOuter.series, 5, 5)
+    tree = await applyBrush(page, selection, resultOf({ totalTokens: 100, provider: 'provider-a' }))
+    assert.equal(chartOf(tree).props.brushSelection.startIndex, 5)
+
+    // Refresh returns a rolling window shifted forward by 1 hour: the same bucket
+    // now lives at index 4.
+    filterBarOf(tree).props.onChange({ ...filterBarOf(tree).props.value, provider: 'provider-a' })
+    tree = page.render()
+    const shiftedBuckets = Array.from({ length: 8 }, (_, index) => base + (index + 1) * HOUR_MS)
+    const outerCall = page.calls.at(-2)!
+    const localCall = page.calls.at(-1)!
+    outerCall.resolve({
+      ok: true,
+      value: resultOf({
+        totalTokens: 700,
+        provider: 'provider-a',
+        bucketMs: shiftedBuckets,
+        seriesTokens: 100,
+      }),
+    })
+    localCall.resolve({ ok: true, value: resultOf({ totalTokens: 100, provider: 'provider-a' }) })
+    await page.flush()
+    tree = page.render()
+
+    assert.equal(chartOf(tree).props.brushSelection.startIndex, 4)
+    assert.equal(chartOf(tree).props.brushSelection.endIndex, 4)
+    assert.equal(chartOf(tree).props.brushSelection.startMs, selection.startMs)
+    assert.equal(chartOf(tree).props.brushSelection.endMs, selection.endMs)
+
+    // If a later outer series no longer contains that bucket at all, clear the brush.
+    filterBarOf(tree).props.onChange({ ...filterBarOf(tree).props.value, provider: 'provider-b' })
+    tree = page.render()
+    const farBuckets = Array.from({ length: 8 }, (_, index) => base + (index + 24) * HOUR_MS)
+    page.calls.at(-2)!.resolve({
+      ok: true,
+      value: resultOf({
+        totalTokens: 500,
+        provider: 'provider-b',
+        bucketMs: farBuckets,
+        seriesTokens: 50,
+      }),
+    })
+    page.calls.at(-1)!.resolve({ ok: true, value: resultOf({ totalTokens: 50, provider: 'provider-b' }) })
+    await page.flush()
+    tree = page.render()
+    assert.equal(chartOf(tree).props.brushSelection, null)
+    assert.equal(filterBarOf(tree).props.brushActive, false)
+    page.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
 test('stale local responses cannot overwrite a newer selection or an already cleared brush', async () => {
   const browser = installFakeBrowser()
   try {
@@ -853,6 +971,56 @@ test('inside a drill-down clearing the brush only clears that layer and the char
     page.calls.at(-1)!.resolve({ ok: true, value: dayOuter })
     await page.flush()
     page.render()
+    page.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('a same-key manual refresh keeps the old snapshot when local succeeds and outer fails', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const page = setupPage()
+    const outerInitial = resultOf({
+      totalTokens: 1000,
+      provider: 'provider-a',
+      bucketMs: [0, HOUR_MS, 2 * HOUR_MS, 3 * HOUR_MS],
+      seriesTokens: 250,
+    })
+    page.render()
+    await resolveCall(page, 0, outerInitial)
+    let tree = page.render()
+
+    const selection = brushSelectionOf(outerInitial.series, 1, 2)
+    const localInitial = resultOf({ totalTokens: 500, provider: 'provider-a' })
+    tree = await applyBrush(page, selection, localInitial)
+    assert.deepEqual(summaryPillsOf(tree).props.summary, localInitial.summary)
+
+    // Trigger a manual refresh with the exact same query key.
+    const callsBeforeRefresh = page.calls.length
+    refreshButtonOf(tree).props.onClick()
+    tree = page.render()
+    page.calls[callsBeforeRefresh]!.resolve({
+      ok: true,
+      value: { ok: true, modelCount: 1, fetchedAt: 200, fromCache: false },
+    })
+    await page.flush()
+    tree = page.render()
+    assert.equal(page.calls.length, callsBeforeRefresh + 3)
+
+    // The new local request succeeds while the same-key outer refresh fails.
+    const outerRefreshCall = page.calls[callsBeforeRefresh + 1]!
+    const localRefreshCall = page.calls[callsBeforeRefresh + 2]!
+    const localRefreshed = resultOf({ totalTokens: 999, provider: 'provider-a-fresh' })
+    localRefreshCall.resolve({ ok: true, value: localRefreshed })
+    outerRefreshCall.reject(new Error('timeout'))
+    await page.flush()
+    tree = page.render()
+
+    // Summary and breakdown must fall back to the displayed outer snapshot
+    // instead of mixing the newer refreshTick local result onto the old chart.
+    assert.deepEqual(summaryPillsOf(tree).props.summary, outerInitial.summary)
+    assert.deepEqual(breakdownTableOf(tree).props.rows, outerInitial.breakdown)
     page.dispose()
   } finally {
     browser.restore()

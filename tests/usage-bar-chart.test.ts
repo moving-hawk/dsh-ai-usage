@@ -11,6 +11,7 @@ import {
   type JsxElement,
 } from './support/tsx-harness.ts'
 import { installFakeBrowser } from './support/fake-browser.ts'
+import { installFakeTimers } from './support/fake-timers.ts'
 import { CHART_CSS } from '../src/client/chart-styles.ts'
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -105,8 +106,9 @@ function headerValues(tooltip: JsxElement): { main: string; sub: string } {
 function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
   const hooks = createHooks()
   const load = createLoader(hooks.react, createJsxRuntime())
-  const { UsageBarChart } = load(path.join(projectRoot, 'src/client/components/UsageBarChart.tsx')).exports as {
+  const { UsageBarChart, TOOLTIP_HOVER_DELAY_MS } = load(path.join(projectRoot, 'src/client/components/UsageBarChart.tsx')).exports as {
     UsageBarChart: (props: unknown) => unknown
+    TOOLTIP_HOVER_DELAY_MS: number
   }
   const metricChanges: unknown[] = []
   const props = {
@@ -121,9 +123,20 @@ function setup(series: unknown[], overrides: Record<string, unknown> = {}) {
   return {
     hooks,
     UsageBarChart,
+    TOOLTIP_HOVER_DELAY_MS,
     props,
     metricChanges,
     render: () => hooks.render(UsageBarChart, props),
+  }
+}
+
+function hoverSlot(slot: JsxElement): void {
+  const timers = installFakeTimers()
+  try {
+    slot.props.onPointerEnter()
+    timers.tick(350)
+  } finally {
+    timers.restore()
   }
 }
 
@@ -182,7 +195,7 @@ test('single bucket renders one full-slot bar, focus shows the detail tooltip, a
   assert.equal(byClass(blurredTree, 'dsh-ai-usage-tooltip').length, 0)
   assert.equal(byClass(blurredTree, 'dsh-ai-usage-barActive').length, 0)
 
-  byClass(blurredTree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(blurredTree, 'dsh-ai-usage-barSlot')[0]!)
   assert.equal(byClass(render(), 'dsh-ai-usage-tooltip').length, 1)
 
   const buttons = findAllElements(tree, element => element.type === 'button')
@@ -289,7 +302,7 @@ test('hover A then keyboard right to B clears stale hover and keeps highlight, t
 
   let tree = render()
   let slots = byClass(tree, 'dsh-ai-usage-barSlot')
-  slots[0]!.props.onPointerEnter()
+  hoverSlot(slots[0]!)
   tree = render()
   assert.equal(activeBarIndex(tree), 0)
   assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]), /111/)
@@ -315,7 +328,13 @@ test('hover A then keyboard right to B clears stale hover and keeps highlight, t
   assert.deepEqual(describedSlots(tree), [1])
 
   // Moving the pointer after keyboard navigation restores hover selection.
-  slots[2]!.props.onPointerMove()
+  const moveTimers = installFakeTimers()
+  try {
+    slots[2]!.props.onPointerMove()
+    moveTimers.tick(350)
+  } finally {
+    moveTimers.restore()
+  }
   tree = render()
   assert.equal(activeBarIndex(tree), 2)
   assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]), /333/)
@@ -471,7 +490,7 @@ test('hover and keyboard focus expose bucket sources in the tooltip without pinn
     byClass(node, 'dsh-ai-usage-sourceModel').map(element => collectText(element))
 
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.equal(tooltip.props.role, 'tooltip')
@@ -551,7 +570,7 @@ test('legend order follows the active metric while shared sources keep their anc
     tokenSwatchByModel.get('m-cost-heavy'),
   )
 
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.deepEqual(
@@ -701,23 +720,23 @@ test('zero-usage buckets hide the tooltip and aria-describedby on hover and focu
       .filter(index => index >= 0)
 
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
   assert.deepEqual(describedSlots(tree), [])
 
   // Token-only and cost-only buckets both count as usage.
-  byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[1]!)
   tree = render()
   assert.ok(byClass(tree, 'dsh-ai-usage-tooltip')[0])
   assert.deepEqual(describedSlots(tree), [1])
-  byClass(tree, 'dsh-ai-usage-barSlot')[2]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[2]!)
   tree = render()
   assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /\$2\.00/)
   assert.deepEqual(describedSlots(tree), [2])
 
   // Hovering back onto the zero-usage bucket clears the tooltip and its description link.
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
   assert.deepEqual(describedSlots(tree), [])
@@ -742,7 +761,7 @@ test('tooltip source rows show swatch + model/provider on the left and right-ali
   ])
   const { render } = setup([point])
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   const rows = byClass(tooltip, 'dsh-ai-usage-sourceRow')
@@ -781,7 +800,7 @@ test('over-budget tooltip hides overflowing source rows without a click-through 
   const point = makeSourcePoint(0, [makeSource('openrouter', longModel, 100, 1)])
   const { render } = setup([point])
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.equal(byClass(tooltip, 'dsh-ai-usage-sourceRow').length, 0)
@@ -801,7 +820,7 @@ test('tooltip edges are clamped to the chart width and long source content hides
   ]))
   const { render } = setup(series)
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   // First bar sits in the left half: the card is placed beside it on the right.
@@ -813,7 +832,7 @@ test('tooltip edges are clamped to the chart width and long source content hides
   assert.equal(tooltip.props.style.minWidth, 0)
   assert.equal(tooltip.props.style.boxSizing, 'border-box')
 
-  byClass(tree, 'dsh-ai-usage-barSlot')[9]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[9]!)
   tree = render()
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   // The rightmost bar is in the right half: the card flips to its left side.
@@ -841,7 +860,7 @@ test('short-bar tooltips rest above the X-axis baseline and never cover time lab
     makePoint(1, 1, 1),
   ])
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[1]!)
   tree = render()
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   const top = parseFloat(String(tooltip.props.style.top))
@@ -911,7 +930,7 @@ test('tooltip source values stack main and sub lines on the right and flip with 
   ])
   const { render, hooks, UsageBarChart, props } = setup([point])
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
 
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
@@ -926,7 +945,7 @@ test('tooltip source values stack main and sub lines on the right and flip with 
   assert.equal(collectText(values), '1,000$2.00', 'tokens are the main (first) line under the token metric')
 
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   rows = byClass(tooltip, 'dsh-ai-usage-sourceRow')
@@ -945,7 +964,7 @@ test('tooltip header is a two-line date/total summary whose main and sub values 
   const point = makeSourcePoint(0, [makeSource('openai', 'vendor/gpt-4o', 1_000, 2)])
   const { render, hooks, UsageBarChart, props } = setup([point])
   let tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.equal(byClass(tooltip, 'dsh-ai-usage-tooltipTitle').length, 0)
@@ -960,7 +979,7 @@ test('tooltip header is a two-line date/total summary whose main and sub values 
     'sources replace the old three-line title and summary rows')
 
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.deepEqual(headerValues(tooltip), { main: '$2.00', sub: '1,000' })
@@ -1004,7 +1023,7 @@ test('chart model grouping merges aligned cross-provider sources and keeps color
   assert.equal(byClass(tree, 'dsh-ai-usage-barSegment').length, 3,
     'each aligned model group is one stacked segment in the bucket')
 
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   let tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.deepEqual(
@@ -1030,7 +1049,7 @@ test('chart model grouping merges aligned cross-provider sources and keeps color
   assert.equal(costSwatches[0], swatches[0])
   assert.equal(costSwatches[1], swatches[1], 'models shared with the token top four keep their colors')
   assert.ok(costSwatches[2]!.includes('dsh-ai-usage-sourceOther'))
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = hooks.render(UsageBarChart, { ...props, metric: 'cost' })
   tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.deepEqual(
@@ -1062,7 +1081,7 @@ test('chart provider grouping folds models per provider and shows model count su
   assert.equal(byClass(tree, 'dsh-ai-usage-barSegment').length, 2)
   const swatches = byClass(tree, 'dsh-ai-usage-chartLegendSwatch').map(element => String(element.props.className))
 
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   const tooltip = byClass(tree, 'dsh-ai-usage-tooltip')[0]!
   assert.deepEqual(
@@ -1266,7 +1285,7 @@ test('hovering or focusing a legend item hides a bar tooltip left active by focu
   // Leaving the legend keeps the bar tooltip hidden; focusing it clears the bar focus state too.
   byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onPointerLeave()
   tree = render()
-  byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+  hoverSlot(byClass(tree, 'dsh-ai-usage-barSlot')[0]!)
   tree = render()
   assert.equal(barTooltipCount(tree), 1)
 
@@ -1521,4 +1540,84 @@ test('cross-day hourly X-axis ticks stack date over time while single-line ticks
   assert.equal(findAllElements(dailyTree, child => child.type === 'tspan').length, 0)
   assert.ok(byClass(dailyTree, 'dsh-ai-usage-axisText').some(node => collectText(node) === '12-17'))
   daily.hooks.dispose()
+})
+
+test('hover tooltip waits TOOLTIP_HOVER_DELAY_MS (350ms), resets when switching bars, and cancels on leave/press/legend/unmount', () => {
+  const timers = installFakeTimers()
+  try {
+    const series = [
+      makeSourcePoint(0, [makeSource('pa', 'vendor/model-a', 111, 1)]),
+      makeSourcePoint(1, [makeSource('pa', 'vendor/model-a', 222, 2)]),
+    ]
+    const breakdown = [breakdownRow('pa', 'vendor/model-a', { input: 111 }, 1)]
+    const { render, hooks, TOOLTIP_HOVER_DELAY_MS } = setup(series, { breakdown })
+    assert.equal(TOOLTIP_HOVER_DELAY_MS, 350)
+
+    let tree = render()
+    // Entering bar 0 does not show the tooltip before 350ms.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+    timers.tick(TOOLTIP_HOVER_DELAY_MS - 1)
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+
+    // Pointer jitter within the same bar does not reset the pending delay.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerMove()
+    timers.tick(1)
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 1)
+    assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /111/)
+
+    // Moving to bar 1 hides bar 0 immediately and restarts a fresh 350ms delay.
+    byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+    timers.tick(TOOLTIP_HOVER_DELAY_MS - 1)
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+    timers.tick(1)
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 1)
+    assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /222/)
+
+    // Leaving before the timer expires cancels it completely.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    timers.tick(100)
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerLeave()
+    assert.equal(timers.pendingCount(), 0)
+    timers.tick(TOOLTIP_HOVER_DELAY_MS)
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
+
+    // Leaving the plot SVG, pressing left mouse, or hovering a legend cancels pending hover.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    findAllElements(tree, element => element.type === 'svg')[0]!.props.onPointerLeave()
+    assert.equal(timers.pendingCount(), 0)
+
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerDown({ button: 0 })
+    assert.equal(timers.pendingCount(), 0)
+
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onPointerEnter()
+    assert.equal(timers.pendingCount(), 0)
+    byClass(tree, 'dsh-ai-usage-chartLegendTrigger')[0]!.props.onPointerLeave()
+
+    // Keyboard focus still opens the tooltip immediately and cancels any pending hover.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onFocus()
+    assert.equal(timers.pendingCount(), 0)
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 1)
+    assert.match(collectText(byClass(tree, 'dsh-ai-usage-tooltip')[0]!), /222/)
+
+    // Unmounting clears any pending timer.
+    byClass(tree, 'dsh-ai-usage-barSlot')[0]!.props.onPointerEnter()
+    assert.equal(timers.pendingCount(), 1)
+    hooks.dispose()
+    assert.equal(timers.pendingCount(), 0)
+  } finally {
+    timers.restore()
+  }
 })

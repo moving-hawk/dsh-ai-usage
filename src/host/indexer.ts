@@ -91,6 +91,11 @@ function readScanNumber(value: unknown): number | undefined {
   return Math.floor(value)
 }
 
+function isSessionNotFoundError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  return (error as { code?: unknown }).code === 'SESSION_QUERY_SESSION_NOT_FOUND'
+}
+
 function cursorMatchesMeta(
   cursor: ReturnType<UsageLedger['getCursor']>,
   meta: SessionScanMeta | undefined,
@@ -159,8 +164,9 @@ export interface UsageIndexerOptions {
   onError?: (error: unknown) => void
   /**
    * Maximum number of live events kept while history scanning is unavailable.
-   * Oldest events are dropped past the cap; a later successful rescan re-reads
-   * persisted history. Defaults to {@link DEFAULT_MAX_BUFFERED_EVENTS}.
+   * Oldest events are dropped past the cap, marking their session as
+   * overflowed so its complete persisted history is re-read after the scan.
+   * Defaults to {@link DEFAULT_MAX_BUFFERED_EVENTS}.
    */
   maxBufferedEvents?: number
   /**
@@ -190,6 +196,9 @@ export const DEFAULT_MAX_BUFFERED_EVENTS = 10_000
 /** Default debounce before syncing a live session's watermark via `stat`. */
 export const DEFAULT_WATERMARK_SYNC_DELAY_MS = 2_000
 
+/** Maximum full-history rereads attempted for overflowed sessions per scan. */
+const MAX_OVERFLOW_RESCAN_PASSES = 3
+
 /** Options for {@link UsageIndexer.scanHistory}. */
 export interface ScanHistoryOptions {
   /**
@@ -217,6 +226,13 @@ export class UsageIndexer {
   private readonly abortController = new AbortController()
   private readonly buffer: BufferedEvent[] = []
   private readonly failedSessionIds = new Set<string>()
+  /**
+   * Sessions whose buffered live events were dropped, mapped to the highest
+   * dropped event `seq`. Live accounting stays paused until a reread covers it.
+   */
+  private readonly overflowedSessions = new Map<string, number>()
+  /** Monotonic drop counter per overflowed session, used to detect drops during a reread. */
+  private readonly overflowGenerations = new Map<string, number>()
   private readonly watermarkTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly latestWatermarkRequest = new Map<string, number>()
   private readonly sessionWorkdirs = new Map<string, string>()
@@ -285,7 +301,15 @@ export class UsageIndexer {
   onSessionEvent(session: SessionLike, event: SessionEventLike): void {
     if (this.stopped) return
     this.rememberSessionWorkdir(session)
-    if (this.scanning || this.listFailed || this.failedSessionIds.has(session.id)) {
+    if (
+      this.scanning
+      || this.listFailed
+      || this.failedSessionIds.has(session.id)
+      || this.overflowedSessions.has(session.id)
+      // A legacy ledger waiting for its workdir backfill must not let live
+      // events advance the old cursors; they drain only after the commit.
+      || this.ledger.needsWorkdirBackfill
+    ) {
       this.bufferEvent(session.id, event)
       return
     }
@@ -294,11 +318,24 @@ export class UsageIndexer {
   }
 
   private bufferEvent(sessionId: string, event: SessionEventLike): void {
-    if (this.maxBufferedEvents <= 0) return
+    if (this.maxBufferedEvents <= 0) {
+      this.markSessionOverflow(sessionId, event.seq)
+      return
+    }
     while (this.buffer.length >= this.maxBufferedEvents) {
-      this.buffer.shift()
+      const dropped = this.buffer.shift()
+      if (dropped !== undefined) this.markSessionOverflow(dropped.sessionId, dropped.event.seq)
     }
     this.buffer.push({ sessionId, event })
+  }
+
+  private markSessionOverflow(sessionId: string, droppedSeq: number): void {
+    const prev = this.overflowedSessions.get(sessionId)
+    const nextMax = Number.isFinite(droppedSeq)
+      ? (prev === undefined ? droppedSeq : Math.max(prev, droppedSeq))
+      : (prev ?? -Infinity)
+    this.overflowedSessions.set(sessionId, nextMax)
+    this.overflowGenerations.set(sessionId, (this.overflowGenerations.get(sessionId) ?? 0) + 1)
   }
 
   /**
@@ -325,6 +362,7 @@ export class UsageIndexer {
     const workdirBackfill = this.ledger.needsWorkdirBackfill
     let backfillStarted = false
     let backfillFailed = false
+    let backfillCommitted = false
     try {
       let records: Awaited<ReturnType<HistorySource['listSessions']>> = []
       try {
@@ -368,22 +406,10 @@ export class UsageIndexer {
               continue
             }
             try {
-              const snapshot = await source.readSession(sessionId)
-              if (this.abortController.signal.aborted) break
-              if (headerCwd === undefined) {
-                const snapshotCwd = this.cwdFromHeader((snapshot as { session?: unknown }).session)
-                if (snapshotCwd !== undefined) {
-                  this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotCwd))
-                }
-              }
-              const events = [...snapshot.events].sort((left, right) => left.seq - right.seq)
-              for (const event of events) {
-                if (this.abortController.signal.aborted) break
-                this.dispatch(sessionId, event)
-              }
+              await this.readAndRecordHistory(source, sessionId, headerCwd)
               if (this.abortController.signal.aborted) break
               this.failedSessionIds.delete(sessionId)
-              if (meta !== undefined) {
+              if (meta !== undefined && !this.overflowedSessions.has(sessionId)) {
                 pendingWatermarks.push(
                   this.ledger.markSessionScanned(sessionId, meta).catch((error: unknown) => {
                     if (!this.abortController.signal.aborted) this.onError?.(error)
@@ -397,12 +423,16 @@ export class UsageIndexer {
               }
             }
           }
+          // Overflowed sessions dropped live events that now exist in persisted
+          // history: reread their full log and account every event in order
+          // before resuming live accounting.
+          if (!this.abortController.signal.aborted) {
+            await this.rescanOverflowedSessions(source)
+          }
           // A session deleted since its failed read is no longer listed: drop its
           // failure mark so any buffered live events for it can drain.
           if (!this.abortController.signal.aborted) {
-            for (const failedId of [...this.failedSessionIds]) {
-              if (!listedSessionIds.has(failedId)) this.failedSessionIds.delete(failedId)
-            }
+            this.pruneMissingSessions(listedSessionIds)
           }
           await Promise.all(pendingWatermarks)
           if (
@@ -410,9 +440,11 @@ export class UsageIndexer {
             && !this.abortController.signal.aborted
             && !this.listFailed
             && this.failedSessionIds.size === 0
+            && this.overflowedSessions.size === 0
           ) {
             try {
               await this.ledger.commitWorkdirBackfill()
+              backfillCommitted = true
             } catch (error) {
               backfillFailed = true
               this.onError?.(error)
@@ -428,10 +460,16 @@ export class UsageIndexer {
           if (!this.abortController.signal.aborted) this.onError?.(error)
         }
       }
-      // Only drain buffered live events when the listing succeeded; sessions
-      // whose history could not be read keep their events buffered so their
-      // cursors never advance past unread history.
-      if (!this.abortController.signal.aborted && !this.listFailed && !backfillFailed) {
+      // Never drain live events into the old ledger while a workdir backfill
+      // is uncommitted: doing so advances old cursors and makes the next retry
+      // deduct events that belong to the rebuilt ledger. After a successful
+      // commit (or when no backfill is pending), buffered events drain; events
+      // of failed or still-overflowed sessions stay buffered so their cursors
+      // never advance past unread history.
+      const backfillHold = backfillStarted
+        ? !backfillCommitted
+        : this.ledger.needsWorkdirBackfill
+      if (!this.abortController.signal.aborted && !this.listFailed && !backfillFailed && !backfillHold) {
         this.drainBuffer()
       }
       this.scanning = false
@@ -440,7 +478,93 @@ export class UsageIndexer {
         && !this.listFailed
         && !backfillFailed
         && this.failedSessionIds.size === 0
+        && this.overflowedSessions.size === 0
+        && !this.ledger.needsWorkdirBackfill
     }
+  }
+
+  private async readAndRecordHistory(
+    source: HistorySource,
+    sessionId: string,
+    headerCwd: string | undefined,
+  ): Promise<number | undefined> {
+    // Live-buffered ids are plain strings; the history source brands its ids.
+    const snapshot = await source.readSession(sessionId as Parameters<HistorySource['readSession']>[0])
+    if (this.abortController.signal.aborted) return undefined
+    if (headerCwd === undefined) {
+      const snapshotCwd = this.cwdFromHeader((snapshot as { session?: unknown }).session)
+      if (snapshotCwd !== undefined) {
+        this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotCwd))
+      }
+    }
+    const events = [...snapshot.events].sort((left, right) => left.seq - right.seq)
+    let maxReadSeq: number | undefined
+    for (const event of events) {
+      if (this.abortController.signal.aborted) break
+      if (Number.isFinite(event.seq)) {
+        maxReadSeq = maxReadSeq === undefined ? event.seq : Math.max(maxReadSeq, event.seq)
+      }
+      this.dispatch(sessionId, event)
+    }
+    return maxReadSeq
+  }
+
+  /**
+   * Reread and account the full persisted history of every overflowed session.
+   * A session leaves the overflow map only after a complete reread that both
+   * covers its highest dropped `seq` and saw no newer drop, or when the history
+   * source explicitly confirms the session no longer exists.
+   */
+  private async rescanOverflowedSessions(source: HistorySource): Promise<void> {
+    for (let pass = 0; pass < MAX_OVERFLOW_RESCAN_PASSES; pass += 1) {
+      if (this.overflowedSessions.size === 0 || this.abortController.signal.aborted) return
+      for (const sessionId of [...this.overflowedSessions.keys()]) {
+        if (this.abortController.signal.aborted) return
+        if (this.failedSessionIds.has(sessionId)) continue
+        // Read both watermark and generation right before awaiting this session,
+        // so drops recorded while rereading an earlier session cannot pair a
+        // stale droppedMaxSeq with the newer generation.
+        const droppedMaxSeq = this.overflowedSessions.get(sessionId)
+        if (droppedMaxSeq === undefined) continue
+        const generation = this.overflowGenerations.get(sessionId) ?? 0
+        try {
+          const maxReadSeq = await this.readAndRecordHistory(source, sessionId, undefined)
+          if (this.abortController.signal.aborted) return
+          const unchanged = (this.overflowGenerations.get(sessionId) ?? 0) === generation
+          const covered = maxReadSeq !== undefined
+            ? maxReadSeq >= droppedMaxSeq
+            : droppedMaxSeq === -Infinity
+          if (unchanged && covered) {
+            this.overflowedSessions.delete(sessionId)
+            this.overflowGenerations.delete(sessionId)
+            this.failedSessionIds.delete(sessionId)
+          }
+        } catch (error) {
+          if (!this.abortController.signal.aborted) {
+            if (isSessionNotFoundError(error) && (this.overflowGenerations.get(sessionId) ?? 0) === generation) {
+              this.overflowedSessions.delete(sessionId)
+              this.overflowGenerations.delete(sessionId)
+              this.failedSessionIds.delete(sessionId)
+            } else {
+              this.failedSessionIds.add(sessionId)
+              this.onError?.(error)
+            }
+          }
+        }
+      }
+      const retryable = [...this.overflowedSessions.keys()].some(sessionId => !this.failedSessionIds.has(sessionId))
+      if (!retryable) return
+    }
+  }
+
+  private pruneMissingSessions(listedSessionIds: Set<string>): void {
+    for (const failedId of [...this.failedSessionIds]) {
+      if (!listedSessionIds.has(failedId)) this.failedSessionIds.delete(failedId)
+    }
+    // Do not prune `overflowedSessions` from the scan-start `listSessions()`
+    // snapshot: a brand-new session created mid-scan may overflow while absent
+    // from that stale list. Overflow marks are cleared only after a reread
+    // covers `droppedMaxSeq` or confirms `SESSION_QUERY_SESSION_NOT_FOUND`.
   }
 
   private drainBuffer(): void {
@@ -453,7 +577,7 @@ export class UsageIndexer {
         preserved.push(...batch.slice(index))
         break
       }
-      if (this.failedSessionIds.has(item.sessionId)) {
+      if (this.failedSessionIds.has(item.sessionId) || this.overflowedSessions.has(item.sessionId)) {
         preserved.push(item)
         continue
       }
@@ -516,7 +640,13 @@ export class UsageIndexer {
   }
 
   private canSyncWatermark(sessionId: string): boolean {
-    return !this.stopped && !this.scanning && !this.listFailed && !this.failedSessionIds.has(sessionId)
+    return (
+      !this.stopped
+      && !this.scanning
+      && !this.listFailed
+      && !this.failedSessionIds.has(sessionId)
+      && !this.overflowedSessions.has(sessionId)
+    )
   }
 
   private async syncWatermark(sessionId: string): Promise<void> {

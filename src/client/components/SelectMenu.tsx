@@ -66,6 +66,7 @@ export function SelectMenu({
   const [activeIndex, setActiveIndex] = useState(() => (selectedIndex >= 0 ? selectedIndex : 0))
   const rootRef = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return
@@ -92,6 +93,13 @@ export function SelectMenu({
   const active = activeIndex >= 0 && activeIndex < options.length
     ? activeIndex
     : (selectedIndex >= 0 ? selectedIndex : 0)
+
+  useEffect(() => {
+    if (!open) return
+    optionRefs.current.length = options.length
+    const node = optionRefs.current[active]
+    node?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, active, options.length])
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined
   const triggerText = displayValue ?? (selected === undefined ? value : selected.label)
   const listboxId = `${id}-listbox`
@@ -228,6 +236,7 @@ export function SelectMenu({
                 return (
                   <button
                     key={option.value}
+                    ref={(node) => { optionRefs.current[index] = node }}
                     type="button"
                     id={`${id}-option-${index}`}
                     role="option"

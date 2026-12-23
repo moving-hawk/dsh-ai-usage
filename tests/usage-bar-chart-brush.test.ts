@@ -11,6 +11,7 @@ import {
   type JsxElement,
 } from './support/tsx-harness.ts'
 import { installFakeBrowser } from './support/fake-browser.ts'
+import { installFakeTimers } from './support/fake-timers.ts'
 import { CHART_CSS } from '../src/client/chart-styles.ts'
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -133,6 +134,7 @@ function pointerEvent(clientX: number) {
 
 test('dragging past the threshold previews the brush, hides the tooltip, and commits on release', () => {
   const browser = installFakeBrowser()
+  const timers = installFakeTimers()
   try {
     const series = Array.from({ length: 8 }, (_, index) => makePoint(index))
     const changes: unknown[] = []
@@ -144,8 +146,9 @@ test('dragging past the threshold previews the brush, hides the tooltip, and com
     const centerOf = (index: number): number => 64 + (index + 0.5) * slotWidth
     const startX = centerOf(1)
 
-    // Hover a bar first: its tooltip is visible before the drag starts.
+    // Hover a bar past the delay: its tooltip is visible before the drag starts.
     byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerEnter()
+    timers.tick(350)
     tree = render()
     assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 1)
 
@@ -154,12 +157,13 @@ test('dragging past the threshold previews the brush, hides the tooltip, and com
     assert.equal(browser.windowListeners.bubble.get('pointerup')?.size, 1)
     assert.equal(browser.windowListeners.bubble.get('pointercancel')?.size, 1)
 
-    // Movement within the 6px threshold keeps the hover tooltip and shows no brush.
+    // Pressing left mouse cancels the tooltip immediately while movement within
+    // the 6px threshold shows no brush yet.
     browser.dispatch('pointermove', pointerEvent(startX + 6))
     tree = render()
     assert.equal(byClass(tree, 'dsh-ai-usage-brushLine').length, 0)
     assert.equal(byClass(tree, 'dsh-ai-usage-brushOverlay').length, 0)
-    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 1)
+    assert.equal(byClass(tree, 'dsh-ai-usage-tooltip').length, 0)
 
     // Moving onto bucket 2 enters brush mode: preview lines/overlay appear, the
     // tooltip is hidden, and every bar outside the preview range is dimmed.
@@ -198,6 +202,7 @@ test('dragging past the threshold previews the brush, hides the tooltip, and com
     assert.equal(byClass(tree, 'dsh-ai-usage-barSlotDimmed').length, 0)
     hooks.dispose()
   } finally {
+    timers.restore()
     browser.restore()
   }
 })
@@ -945,6 +950,153 @@ test('handle presses refine without the 6px threshold while clicks and cancels k
       endMs: denseSeries[150]!.bucketMs + HOUR_MS - 1,
     })
     denseSetup.hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('dense 168h single-bucket brush handles forward double-click zoom without firing after a drag', () => {
+  const browser = installFakeBrowser()
+  try {
+    const series = Array.from({ length: 168 }, (_, index) => makePoint(index))
+    const zooms: unknown[] = []
+    const locked = {
+      startIndex: 42,
+      endIndex: 42,
+      startMs: series[42]!.bucketMs,
+      endMs: series[42]!.bucketMs + HOUR_MS - 1,
+    }
+    const { render, hooks } = setup(series, {
+      brushSelection: locked,
+      onBrushChange: () => {},
+      onBrushDoubleClick: (selection: unknown) => { zooms.push(selection) },
+    })
+    let tree = render()
+    const handles = byClass(tree, 'dsh-ai-usage-brushHandle')
+    assert.equal(handles.length, 2)
+
+    let stopped = 0
+    handles[0]!.props.onDoubleClick({ stopPropagation: () => { stopped += 1 } })
+    assert.equal(stopped, 1)
+    assert.deepEqual([...zooms], [locked])
+
+    // Right handle also forwards double-click zoom.
+    handles[1]!.props.onDoubleClick({ stopPropagation: () => { stopped += 1 } })
+    assert.equal(stopped, 2)
+    assert.deepEqual([...zooms], [locked, locked])
+
+    // After dragging a handle, a trailing double-click is suppressed.
+    const slotWidth = 640 / 168
+    const handleX = 64 + 42 * slotWidth
+    handles[0]!.props.onPointerDown({
+      ...pointerDownEvent(handleX),
+      pointerId: 1,
+      stopPropagation: () => {},
+    })
+    browser.dispatch('pointermove', { ...pointerEvent(handleX + 10), pointerId: 1 })
+    browser.dispatch('pointerup', { ...pointerEvent(handleX + 10), pointerId: 1 })
+    tree = render()
+    byClass(tree, 'dsh-ai-usage-brushHandle')[0]!.props.onDoubleClick({ stopPropagation: () => {} })
+    assert.equal(zooms.length, 2, 'dragging a handle suppresses the trailing double-click')
+    hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
+test('brush drags ignore foreign pointerIds and clean up when series or granularity changes', () => {
+  const browser = installFakeBrowser()
+  try {
+    const series = Array.from({ length: 8 }, (_, index) => makePoint(index))
+    const changes: unknown[] = []
+    const { render, rerender, hooks } = setup(series, {
+      onBrushChange: (selection: unknown) => { changes.push(selection) },
+    })
+    let tree = render()
+    const slotWidth = 640 / 8
+    const centerOf = (index: number): number => 64 + (index + 0.5) * slotWidth
+
+    // Start dragging with pointerId 1; events from pointerId 2 are ignored.
+    byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerDown({
+      ...pointerDownEvent(centerOf(1)),
+      pointerId: 1,
+    })
+    browser.dispatch('pointermove', { ...pointerEvent(centerOf(5)), pointerId: 2 })
+    browser.dispatch('pointerup', { ...pointerEvent(centerOf(5)), pointerId: 2 })
+    assert.deepEqual([...changes], [])
+    assert.equal(browser.windowListeners.bubble.get('pointermove')?.size, 1, 'drag stays active for pointerId 1')
+
+    // Foreign cancel does not abort pointerId 1 either.
+    browser.dispatch('pointercancel', { ...pointerEvent(centerOf(5)), pointerId: 2 })
+    assert.equal(browser.windowListeners.bubble.get('pointermove')?.size, 1)
+
+    // Dragging with matching pointerId previews normally.
+    browser.dispatch('pointermove', { ...pointerEvent(centerOf(3)), pointerId: 1 })
+    tree = render()
+    assert.equal(byClass(tree, 'dsh-ai-usage-brushLine').length, 2)
+
+    // Changing granularity cancels the active drag and removes global listeners.
+    rerender({ granularity: 'day' })
+    tree = render()
+    assert.equal(browser.windowListeners.bubble.get('pointermove')?.size, 0)
+    assert.equal(browser.windowListeners.bubble.get('pointerup')?.size, 0)
+    assert.equal(browser.windowListeners.bubble.get('pointercancel')?.size, 0)
+    assert.equal(byClass(tree, 'dsh-ai-usage-brushLine').length, 0)
+
+    // A late release from pointerId 1 cannot commit a stale selection.
+    browser.dispatch('pointerup', { ...pointerEvent(centerOf(3)), pointerId: 1 })
+    assert.deepEqual([...changes], [])
+
+    // Changing series also cleans up an in-flight drag.
+    byClass(tree, 'dsh-ai-usage-barSlot')[1]!.props.onPointerDown({
+      ...pointerDownEvent(centerOf(1)),
+      pointerId: 7,
+    })
+    assert.equal(browser.windowListeners.bubble.get('pointermove')?.size, 1)
+    const nextSeries = Array.from({ length: 6 }, (_, index) => makePoint(index + 10))
+    rerender({ series: nextSeries })
+    render()
+    assert.equal(browser.windowListeners.bubble.get('pointermove')?.size, 0)
+
+    // A second finger pressing down never preempts or detaches the first drag.
+    const multiChanges: Array<Record<string, number>> = []
+    const multi = setup(series, {
+      brushSelection: {
+        startIndex: 1,
+        endIndex: 2,
+        startMs: series[1]!.bucketMs,
+        endMs: series[2]!.bucketMs + HOUR_MS - 1,
+      },
+      onBrushChange: (selection: Record<string, number> | null) => {
+        if (selection !== null) multiChanges.push(selection)
+      },
+    })
+    tree = multi.render()
+    const slot1 = byClass(tree, 'dsh-ai-usage-barSlot')[1]!
+    const slot5 = byClass(tree, 'dsh-ai-usage-barSlot')[5]!
+    const handle0 = byClass(tree, 'dsh-ai-usage-brushHandle')[0]!
+    slot1.props.onPointerDown({ ...pointerDownEvent(centerOf(1)), pointerId: 1 })
+    const originalMoveListener = [...(browser.windowListeners.bubble.get('pointermove') ?? [])][0]
+    // Second finger presses another slot AND a brush handle.
+    slot5.props.onPointerDown({ ...pointerDownEvent(centerOf(5)), pointerId: 2 })
+    handle0.props.onPointerDown({
+      ...pointerDownEvent(64 + 1 * slotWidth),
+      pointerId: 2,
+      stopPropagation: () => {},
+    })
+    assert.equal(browser.windowListeners.bubble.get('pointermove')?.size, 1)
+    assert.equal([...(browser.windowListeners.bubble.get('pointermove') ?? [])][0], originalMoveListener,
+      'the first pointer listener stays attached and unpreempted')
+    browser.dispatch('pointermove', { ...pointerEvent(centerOf(4)), pointerId: 1 })
+    browser.dispatch('pointerup', { ...pointerEvent(centerOf(4)), pointerId: 1 })
+    assert.deepEqual(multiChanges.at(-1), {
+      startIndex: 1,
+      endIndex: 4,
+      startMs: series[1]!.bucketMs,
+      endMs: series[4]!.bucketMs + HOUR_MS - 1,
+    })
+    multi.hooks.dispose()
+    hooks.dispose()
   } finally {
     browser.restore()
   }

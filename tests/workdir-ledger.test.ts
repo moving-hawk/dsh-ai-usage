@@ -11,6 +11,8 @@ import {
   type HistorySource,
   type SessionEventLike,
 } from '../src/host/indexer.ts'
+import { ModelMatcher } from '../src/host/matcher.ts'
+import { queryUsage } from '../src/host/query.ts'
 import type { HourBucket, SessionCursor } from '../src/shared/types.ts'
 
 const HOUR_10 = Date.UTC(2025, 0, 1, 10, 0, 0)
@@ -453,4 +455,119 @@ test('a session without an old cursor adds its events without deducting the base
   const all = ledger.listBuckets()
   assert.equal(all.reduce((sum, bucket) => sum + bucket.inputTokens, 0), 100)
   assert.equal(all.reduce((sum, bucket) => sum + bucket.requests, 0), 2)
+})
+
+test('a failed backfill keeps live events out of the old ledger until the retry commits', async () => {
+  const store = new MemoryLedgerStore(1)
+  // Old ledger only holds the deleted session's residual: 10 input tokens, 1 request.
+  await store.putBucket(oldBucket({ inputTokens: 10, outputTokens: 0, requests: 1, updatedAt: 500 }))
+  const ledger = await UsageLedger.create(store)
+  const errors: unknown[] = []
+  const indexer = new UsageIndexer({ ledger, onError: error => errors.push(error) })
+  const source = new FakeHistorySource(
+    [record('S', '/repo'), record('B', '/repo')],
+    new Map([['S', [usageEvent(1, 1)]], ['B', []]]),
+  )
+  source.failRead.add('B')
+  const firstScan = indexer.scanHistory(source.asSource())
+  // S receives live seq 2 (2 tokens) while the backfill scan is running.
+  indexer.onSessionEvent({ id: 'S', header: { cwd: '/repo' } }, usageEvent(2, 2))
+  await firstScan
+
+  assert.equal(errors.length, 1)
+  assert.equal(indexer.status.ready, false)
+  assert.equal(ledger.needsWorkdirBackfill, true)
+  // The old ledger is untouched: no rebuilt /repo bucket and no cursor for S.
+  assert.equal(ledger.getCursor('S'), undefined)
+  assert.equal(ledger.getBucket(HOUR_10, 'openai', 'gpt-4o', '/repo'), undefined)
+  assert.equal(ledger.getBucket(HOUR_10, 'openai', 'gpt-4o')?.inputTokens, 10)
+
+  // A live event arriving between the failed scan and the retry must also
+  // stay out of the old ledger.
+  indexer.onSessionEvent({ id: 'S' }, usageEvent(2, 2))
+  assert.equal(ledger.getCursor('S'), undefined)
+  assert.equal(ledger.getBucket(HOUR_10, 'openai', 'gpt-4o', '/repo'), undefined)
+
+  source.failRead.delete('B')
+  source.sessions.set('S', [usageEvent(1, 1), usageEvent(2, 2)])
+  await indexer.scanHistory(source.asSource())
+  await ledger.flush()
+
+  assert.equal(indexer.status.ready, true)
+  assert.equal(ledger.needsWorkdirBackfill, false)
+  const sBucket = ledger.getBucket(HOUR_10, 'openai', 'gpt-4o', '/repo')
+  assert.equal(sBucket?.inputTokens, 3, 'S keeps history seq 1 plus live seq 2 exactly once')
+  assert.equal(sBucket?.requests, 2)
+  const residual = ledger.getBucket(HOUR_10, 'openai', 'gpt-4o')
+  assert.equal(residual?.inputTokens, 10, 'the deleted session residual stays whole')
+  assert.equal(residual?.requests, 1)
+  const totalInput = ledger.listBuckets().reduce((sum, bucket) => sum + bucket.inputTokens, 0)
+  assert.equal(totalInput, 13)
+})
+
+test('backfill builds in a staging ledger and keeps old buckets readable until commit', async () => {
+  const store = new MemoryLedgerStore(1)
+  await store.putBucket(oldBucket({ inputTokens: 10, outputTokens: 1, requests: 1, updatedAt: 500 }))
+  await store.putCursor({
+    sessionId: 's1',
+    lastSeq: 1,
+    lastProvider: 'openai',
+    lastModel: 'gpt-4o',
+    updatedAt: 100,
+  })
+  const ledger = await UsageLedger.create(store)
+  const before = ledger.listBuckets()
+  const queryParams = {
+    startMs: HOUR_10,
+    endMs: HOUR_10 + 3_600_000 - 1,
+    granularity: 'hour' as const,
+    tzOffsetMinutes: 0,
+  }
+  await ledger.startWorkdirBackfill()
+  assert.equal(ledger.isBackfilling, true)
+  await ledger.recordEvent({
+    sessionId: 's1',
+    seq: 1,
+    time: HOUR_10,
+    provider: 'openai',
+    model: 'gpt-4o',
+    workdir: '/repo',
+    usage: usage(10),
+  })
+
+  // Rebuilt rows stay staged: reads and queries still see the whole old ledger.
+  assert.deepEqual(ledger.listBuckets(), before)
+  assert.equal(ledger.getBucket(HOUR_10, 'openai', 'gpt-4o')?.inputTokens, 10)
+  assert.equal(ledger.getBucket(HOUR_10, 'openai', 'gpt-4o', '/repo'), undefined)
+  assert.equal(ledger.getCursor('s1')?.lastSeq, 1)
+  const during = queryUsage(
+    ledger.listBuckets(),
+    new ModelMatcher([]),
+    { fetchedAt: 0, modelCount: 0 },
+    queryParams,
+  )
+  assert.equal(during.summary.inputTokens, 10, 'query does not observe an empty or partial rebuild')
+
+  // An aborted backfill discards the staging ledger without touching the formal one.
+  await ledger.abortWorkdirBackfill()
+  assert.equal(ledger.isBackfilling, false)
+  assert.deepEqual(ledger.listBuckets(), before)
+  assert.equal(ledger.getCursor('s1')?.lastSeq, 1)
+
+  // A successful backfill commits and atomically swaps in the rebuilt rows.
+  await ledger.startWorkdirBackfill()
+  await ledger.recordEvent({
+    sessionId: 's1',
+    seq: 1,
+    time: HOUR_10,
+    provider: 'openai',
+    model: 'gpt-4o',
+    workdir: '/repo',
+    usage: usage(10),
+  })
+  await ledger.commitWorkdirBackfill()
+  assert.equal(ledger.isBackfilling, false)
+  assert.equal(ledger.getBucket(HOUR_10, 'openai', 'gpt-4o', '/repo')?.inputTokens, 10)
+  assert.equal(ledger.getBucket(HOUR_10, 'openai', 'gpt-4o'), undefined)
+  assert.equal(ledger.getCursor('s1')?.lastSeq, 1)
 })

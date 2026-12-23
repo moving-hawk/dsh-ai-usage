@@ -10,8 +10,10 @@ import {
   workdirBasename,
 } from '../src/shared/workdir.ts'
 import {
+  DEFAULT_NEGATIVE_CACHE_TTL_MS,
   createWorkdirResolver,
   parseGitdirPointer,
+  worktreeMainRootFromGitdir,
 } from '../src/host/workdir.ts'
 import { buildWorkdirOptions } from '../src/client/workdir-options.ts'
 
@@ -119,6 +121,19 @@ test('parseGitdirPointer reads the gitdir line and rejects non-pointers', () => 
   assert.equal(parseGitdirPointer(''), undefined)
 })
 
+test('worktreeMainRootFromGitdir accepts only linked-worktree gitdir layouts', () => {
+  assert.equal(worktreeMainRootFromGitdir('/repo/.git/worktrees/feat'), '/repo')
+  assert.equal(worktreeMainRootFromGitdir('/repo/.git/worktrees/feat/'), '/repo')
+  assert.equal(worktreeMainRootFromGitdir('C:\\repo\\.git\\worktrees\\feat'), 'C:\\repo')
+  assert.equal(worktreeMainRootFromGitdir('C:\\repo\\.git\\worktrees\\feat\\'), 'C:\\repo')
+  assert.equal(worktreeMainRootFromGitdir('/.git/worktrees/foo'), '/')
+  assert.equal(worktreeMainRootFromGitdir('C:\\.git\\worktrees\\foo'), 'C:\\')
+  assert.equal(worktreeMainRootFromGitdir('/repo/.git/modules/lib'), undefined)
+  assert.equal(worktreeMainRootFromGitdir('/repo/.git/worktrees/feat/sub'), undefined)
+  assert.equal(worktreeMainRootFromGitdir('/repo/.git/worktrees/'), undefined)
+  assert.equal(worktreeMainRootFromGitdir(''), undefined)
+})
+
 test('createWorkdirResolver resolves a .git worktree file, caches results, and falls back safely', () => {
   const files = new Map<string, string>([
     ['/wt/.git', 'gitdir: /main/.git/worktrees/feat'],
@@ -153,6 +168,67 @@ test('createWorkdirResolver resolves a .git worktree file, caches results, and f
   assert.equal(resolve(''), '')
   // Path-based worktree folding still applies before any filesystem lookup.
   assert.equal(resolve('/repo/.agents/worktrees/feat'), '/repo')
+})
+
+test('createWorkdirResolver keeps a submodule .git pointer on the original workdir', () => {
+  const files = new Map<string, string>([
+    ['/repo/lib/.git', 'gitdir: /repo/.git/modules/lib'],
+    ['/repo/sub/.git', 'gitdir: ../.git/modules/sub'],
+  ])
+  const stats = new Map<string, 'file' | 'directory' | 'missing'>([
+    ['/repo/lib', 'directory'],
+    ['/repo/lib/.git', 'file'],
+    ['/repo/sub', 'directory'],
+    ['/repo/sub/.git', 'file'],
+  ])
+  const resolve = createWorkdirResolver({
+    stat: target => stats.get(target) ?? 'missing',
+    readFile: target => files.get(target),
+  })
+  assert.equal(resolve('/repo/lib'), '/repo/lib', 'gitdir: /repo/.git/modules/lib is not a linked worktree')
+  assert.equal(resolve('/repo/sub/'), '/repo/sub', 'a relative submodule pointer is not a linked worktree')
+})
+
+test('negative workdir cache entries expire while positive worktree results stay cached', () => {
+  let now = 1_000
+  let statCalls = 0
+  let readCalls = 0
+  const files = new Map<string, string>()
+  const stats = new Map<string, 'file' | 'directory' | 'missing'>([
+    ['/wt', 'directory'],
+    ['/wt/.git', 'missing'],
+  ])
+  const resolve = createWorkdirResolver({
+    stat(target) {
+      statCalls += 1
+      return stats.get(target) ?? 'missing'
+    },
+    readFile(target) {
+      readCalls += 1
+      return files.get(target)
+    },
+    now: () => now,
+  })
+
+  assert.equal(resolve('/wt'), '/wt')
+  const callsAfterFirstProbe = statCalls
+  assert.equal(resolve('/wt'), '/wt')
+  assert.equal(statCalls, callsAfterFirstProbe, 'a negative result is cached briefly')
+
+  // The directory later gains a linked-worktree .git pointer; after the TTL
+  // the resolver re-probes instead of serving the stale negative forever.
+  stats.set('/wt/.git', 'file')
+  files.set('/wt/.git', 'gitdir: /main/.git/worktrees/feat')
+  now += DEFAULT_NEGATIVE_CACHE_TTL_MS
+  assert.equal(resolve('/wt'), '/main')
+  assert.equal(readCalls, 1)
+
+  // Positive results (the worktree and its resolved main root) never expire.
+  now += DEFAULT_NEGATIVE_CACHE_TTL_MS * 10
+  const callsAfterResolution = statCalls
+  assert.equal(resolve('/wt'), '/main')
+  assert.equal(resolve('/main'), '/main')
+  assert.equal(statCalls, callsAfterResolution)
 })
 
 test('default workdir resolver reads a real git worktree .git file', () => {

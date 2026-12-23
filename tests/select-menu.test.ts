@@ -269,3 +269,46 @@ test('an open menu registers outside-click and Escape listeners on the document 
     else (globalThis as { document?: unknown }).document = original
   }
 })
+
+test('keyboard navigation calls scrollIntoView({ block: "nearest" }) on the active option', () => {
+  const manyOptions = Array.from({ length: 30 }, (_, index) => ({
+    value: `opt-${index}`,
+    label: `Option ${index}`,
+  }))
+  const menu = setupMenu({
+    options: manyOptions,
+    value: 'opt-0',
+    open: true,
+  })
+  const scrolled: Array<{ index: number; arg: unknown }> = []
+  const attachRefs = (tree: unknown): void => {
+    const options = findAllElements(tree, element => element.props.role === 'option')
+    options.forEach((option, index) => {
+      option.props.ref?.({
+        scrollIntoView: (arg: unknown) => { scrolled.push({ index, arg }) },
+      })
+    })
+  }
+
+  let tree = menu.render()
+  attachRefs(tree)
+  // First effect ran before mock refs attached; move via End to exercise scrollIntoView.
+  triggerOf(tree).props.onKeyDown(keyEvent('End'))
+  tree = menu.render()
+  attachRefs(tree)
+  menu.render()
+  assert.deepEqual(scrolled.at(-1), { index: 29, arg: { block: 'nearest' } })
+
+  triggerOf(tree).props.onKeyDown(keyEvent('Home'))
+  tree = menu.render()
+  attachRefs(tree)
+  menu.render()
+  assert.deepEqual(scrolled.at(-1), { index: 0, arg: { block: 'nearest' } })
+
+  triggerOf(tree).props.onKeyDown(keyEvent('ArrowDown'))
+  tree = menu.render()
+  attachRefs(tree)
+  menu.render()
+  assert.deepEqual(scrolled.at(-1), { index: 1, arg: { block: 'nearest' } })
+  menu.hooks.dispose()
+})
