@@ -3629,8 +3629,8 @@ function UsageBarChart({ series, granularity, metric, onMetricChange, groupBy = 
 	const activeIndex = hoverIndex ?? focusIndex;
 	const activePoint = activeIndex !== null ? series[activeIndex] : void 0;
 	const showTooltip = activeLegendKey === null && activePoint !== void 0 && !isZeroUsage(activePoint) && previewBrush === null;
-	const dayDrillDown = granularity === "day" ? onDayDoubleClick : void 0;
-	const plotDoubleClick = onDrilldownBack !== void 0 && granularity !== "day" ? onDrilldownBack : void 0;
+	const dayDrillDown = granularity === "day" && onDrilldownBack === void 0 ? onDayDoubleClick : void 0;
+	const plotDoubleClick = onDrilldownBack;
 	const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : void 0;
 	const activeCoverage = activeBucket?.coverage ?? costCoverage;
 	const frameHeight = actualWidth > 0 && width > 0 ? svgHeight * (actualWidth / width) : svgHeight;

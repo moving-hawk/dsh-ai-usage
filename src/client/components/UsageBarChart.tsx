@@ -328,10 +328,10 @@ export function UsageBarChart({
     && activePoint !== undefined
     && !isZeroUsage(activePoint)
     && previewBrush === null
-  const dayDrillDown = granularity === 'day' ? onDayDoubleClick : undefined
-  const plotDoubleClick = onDrilldownBack !== undefined && granularity !== 'day'
-    ? onDrilldownBack
+  const dayDrillDown = granularity === 'day' && onDrilldownBack === undefined
+    ? onDayDoubleClick
     : undefined
+  const plotDoubleClick = onDrilldownBack
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
   const frameHeight = actualWidth > 0 && width > 0

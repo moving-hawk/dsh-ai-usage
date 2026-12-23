@@ -1324,10 +1324,11 @@ function pointerEvent(clientX: number) {
   return { clientX, preventDefault() {} }
 }
 
-test('double-clicking the hourly plot exits a drill-down only when a back handler is provided', () => {
+test('double-clicking without a brush exits any temp range before falling back to day drill-down', () => {
   const series = [makePoint(0, 100, 1), makePoint(1, 200, 2)]
   const backs: string[] = []
   const drills: number[] = []
+  const zooms: unknown[] = []
 
   const hour = setup(series, {
     granularity: 'hour',
@@ -1337,7 +1338,7 @@ test('double-clicking the hourly plot exits a drill-down only when a back handle
   let slots = byClass(tree, 'dsh-ai-usage-barSlot')
   assert.equal(typeof slots[0]!.props.onDoubleClick, 'function')
   slots[0]!.props.onDoubleClick()
-  assert.deepEqual(backs, ['back'])
+  assert.deepEqual([...backs], ['back'])
 
   // Without a drill-down handler (the normal 24h view) the plot ignores double-clicks.
   const plain = setup(series, { granularity: 'hour' })
@@ -1345,21 +1346,61 @@ test('double-clicking the hourly plot exits a drill-down only when a back handle
   slots = byClass(tree, 'dsh-ai-usage-barSlot')
   assert.equal(slots[0]!.props.onDoubleClick, undefined)
 
-  // In day granularity a double-click still only drills into that day.
-  const day = setup(series, {
+  // In a temporary daily range (onDrilldownBack set), double-clicking with no
+  // selection exits back instead of drilling into that single day.
+  const tempDay = setup(series, {
     granularity: 'day',
     onDayDoubleClick: (bucketStartMs: number) => { drills.push(bucketStartMs) },
     onDrilldownBack: () => { backs.push('day-back') },
   })
+  tree = tempDay.render()
+  slots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(typeof slots[1]!.props.onDoubleClick, 'function')
+  assert.equal(slots[1]!.props.style, undefined)
+  slots[1]!.props.onDoubleClick()
+  assert.deepEqual([...drills], [])
+  assert.deepEqual([...backs], ['back', 'day-back'])
+
+  // In a normal daily view (no onDrilldownBack), double-clicking still drills into that day.
+  const day = setup(series, {
+    granularity: 'day',
+    onDayDoubleClick: (bucketStartMs: number) => { drills.push(bucketStartMs) },
+  })
   tree = day.render()
   slots = byClass(tree, 'dsh-ai-usage-barSlot')
   assert.equal(typeof slots[1]!.props.onDoubleClick, 'function')
+  assert.deepEqual(slots[1]!.props.style, { cursor: 'pointer' })
   slots[1]!.props.onDoubleClick()
-  assert.deepEqual(drills, [series[1]!.bucketMs])
-  assert.deepEqual(backs, ['back'], 'day double-click never also fires the drill-down back')
+  assert.deepEqual([...drills], [series[1]!.bucketMs])
+  assert.deepEqual([...backs], ['back', 'day-back'])
+
+  // Inside a temporary daily range, an active selection still zooms on double-click first.
+  const locked = {
+    startIndex: 0,
+    endIndex: 0,
+    startMs: series[0]!.bucketMs,
+    endMs: series[0]!.bucketMs + 86_400_000 - 1,
+  }
+  const tempDayBrushed = setup(series, {
+    granularity: 'day',
+    brushSelection: locked,
+    onDayDoubleClick: (bucketStartMs: number) => { drills.push(bucketStartMs) },
+    onDrilldownBack: () => { backs.push('should-not-fire') },
+    onBrushDoubleClick: (selection: unknown) => { zooms.push(selection) },
+  })
+  tree = tempDayBrushed.render()
+  const brushedSlots = byClass(tree, 'dsh-ai-usage-barSlot')
+  assert.equal(typeof brushedSlots[0]!.props.onDoubleClick, 'function')
+  brushedSlots[0]!.props.onDoubleClick()
+  assert.deepEqual([...zooms], [locked])
+  assert.deepEqual([...backs], ['back', 'day-back'])
+  assert.deepEqual([...drills], [series[1]!.bucketMs])
+
   hour.hooks.dispose()
   plain.hooks.dispose()
+  tempDay.hooks.dispose()
   day.hooks.dispose()
+  tempDayBrushed.hooks.dispose()
 })
 
 test('with a locked brush, clicks inside keep it, clicks outside clear it, and double-clicking inside zooms', () => {

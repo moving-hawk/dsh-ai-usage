@@ -270,6 +270,54 @@ test('double-clicking a single-day daily brush zooms into its 24 hours and chart
   }
 })
 
+test('double-clicking a temp multi-day daily view with no selection restores the original view', async () => {
+  const browser = installFakeBrowser()
+  try {
+    const { page, tree: dailyTree, dailyBuckets } = await mountDailyOuter()
+    const subset = {
+      startIndex: 1,
+      endIndex: 2,
+      startMs: dailyBuckets[1]!,
+      endMs: new Date(2026, 0, 16, 23, 59, 59, 999).getTime(),
+    }
+    let tree = await applyBrush(page, dailyTree, subset, resultOf({ totalTokens: 300, provider: 'brush' }))
+    chartOf(tree).props.onBrushDoubleClick(subset)
+    tree = page.render()
+    assert.equal(filterBarOf(tree).props.value.startDate, '2026-01-15')
+    assert.equal(filterBarOf(tree).props.value.endDate, '2026-01-16')
+    assert.equal(filterBarOf(tree).props.value.granularity, 'day')
+    assert.equal(filterBarOf(tree).props.drilldownDate, '01-15~01-16')
+    tree = await resolveLatest(page, resultOf({ totalTokens: 300, provider: 'subset', bucketMs: dailyBuckets.slice(1) }))
+
+    const chart = chartOf(tree)
+    assert.equal(chart.props.granularity, 'day')
+    assert.equal(chart.props.brushSelection, null)
+    assert.equal(typeof chart.props.onDrilldownBack, 'function')
+
+    // Double-clicking a day slot inside the temp multi-day range restores the
+    // original 2026-01-14..2026-01-16 daily view instead of drilling to 24h.
+    const callsBeforeBack = page.calls.length
+    doubleClickChartSlot(chart)
+    tree = page.render()
+    const bar = filterBarOf(tree)
+    assert.equal(bar.props.drilldownDate, null)
+    assert.equal(bar.props.value.range, 'custom')
+    assert.equal(bar.props.value.startDate, '2026-01-14')
+    assert.equal(bar.props.value.endDate, '2026-01-16')
+    assert.equal(bar.props.value.granularity, 'day')
+    assert.equal(chartOf(tree).props.onDrilldownBack, undefined)
+    assert.equal(page.calls.length, callsBeforeBack + 1)
+    const backPayload = page.calls.at(-1)!.payload as { startMs: number; endMs: number; granularity: string }
+    assert.equal(backPayload.startMs, DAILY_OUTER_START)
+    assert.equal(backPayload.endMs, DAILY_OUTER_END)
+    assert.equal(backPayload.granularity, 'day')
+    await resolveLatest(page, resultOf({ totalTokens: 1000, provider: 'daily', bucketMs: dailyBuckets }))
+    page.hooks.dispose()
+  } finally {
+    browser.restore()
+  }
+})
+
 test('double-clicking a multi-day daily brush zooms to a custom daily range with a range label', async () => {
   const browser = installFakeBrowser()
   try {
