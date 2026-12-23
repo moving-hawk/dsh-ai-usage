@@ -434,7 +434,7 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*height:\s*auto/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*max-height:\s*360px/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*min-height:\s*0/)
-  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*overflow:\s*hidden/)
+  assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tablePanel\s*\{[^}]*overflow:\s*visible/)
   assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tablePanel'), /height:\s*380px/)
   // The chart card is tightened to fit its actual content instead of leaving a large void.
   assert.match(ruleBlock('.dsh-ai-usage-barChartPanel'), /(?:^|[^-])height:\s*330px/)
@@ -450,6 +450,14 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*min-height:\s*0;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-x:\s*auto;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*overflow-y:\s*auto;/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableWrap\s*\{[^}]*border-top-left-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,
+  )
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableWrap\s*\{[^}]*border-top-right-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,
+  )
   assert.doesNotMatch(ruleBlock('.dsh-ai-usage-tableWrap'), /max-height:/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap\s*\{[^}]*scrollbar-width:\s*thin;/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableWrap::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px/)
@@ -493,6 +501,14 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
     /\.dsh-ai-usage-tableSearch\s*\{[^}]*border-top:\s*1px solid var\(--dsw-alias-border-l2,\s*var\(--dsw-alias-border-l3\)\)/,
   )
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearch\s*\{[^}]*border-bottom:\s*none/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableSearch\s*\{[^}]*border-bottom-left-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,
+  )
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableSearch\s*\{[^}]*border-bottom-right-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,
+  )
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchField\s*\{[^}]*border:\s*0\.5px solid var\(--dsw-alias-border-l3\)/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchField\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\)/)
   assert.match(ruleBlock('.dsh-ai-usage-tableSearchField'), /flex:\s*1;/)
@@ -504,6 +520,14 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   )
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableEmpty\s*\{[^}]*flex:\s*1/)
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableEmpty\s*\{[^}]*min-height:\s*0/)
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableEmpty\s*\{[^}]*border-top-left-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,
+  )
+  assert.match(
+    USAGE_PAGE_CSS,
+    /\.dsh-ai-usage-tableEmpty\s*\{[^}]*border-top-right-radius:\s*calc\(var\(--dsw-radius-xl,\s*20px\)\s*-\s*1px\)/,
+  )
   assert.match(USAGE_PAGE_CSS, /\.dsh-ai-usage-tableSearchClear\s*\{[^}]*border-radius:\s*50%/)
   assert.match(
     USAGE_PAGE_CSS,
@@ -517,8 +541,6 @@ test('chart and breakdown cards are compact, equal height only in dual columns, 
   assert.match(groupTriggerBlock, /height:\s*28px/)
   assert.match(groupTriggerBlock, /border:\s*0\.5px solid var\(--dsw-alias-border-l3\)/)
   assert.match(groupTriggerBlock, /border-radius:\s*var\(--dsw-radius-md\)/)
-  assert.match(
-    USAGE_PAGE_CSS,
-    /\.dsh-ai-usage-tablePanel\.dsh-ai-usage-menuOpen\s*\{[^}]*overflow:\s*visible/,
-  )
+  assert.equal(USAGE_PAGE_CSS.includes('.dsh-ai-usage-menuOpen'), false,
+    'the table card never toggles overflow while the grouping menu opens')
 })

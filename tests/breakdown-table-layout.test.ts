@@ -424,17 +424,19 @@ test('bottom bar pairs the search field with an upward right-aligned grouping me
   tree = render()
   menu = selectMenus(tree)[0]!
   assert.equal(menu.props.open, true)
-  assert.match(
-    String(byClass(tree, 'dsh-ai-usage-tablePanel')[0]!.props.className),
+  const openPanelClass = String(byClass(tree, 'dsh-ai-usage-tablePanel')[0]!.props.className)
+  assert.doesNotMatch(
+    openPanelClass,
     /\bdsh-ai-usage-menuOpen\b/,
-    'the panel lets the upward menu escape its rounded clip while open',
+    'opening the menu never toggles the card overflow state',
   )
   menu.props.onOpenChange(false)
   tree = render()
   assert.equal(selectMenus(tree)[0]!.props.open, false)
-  assert.doesNotMatch(
+  assert.equal(
     String(byClass(tree, 'dsh-ai-usage-tablePanel')[0]!.props.className),
-    /\bdsh-ai-usage-menuOpen\b/,
+    openPanelClass,
+    'the card keeps the same classes while the menu opens and closes',
   )
 })
 

@@ -168,7 +168,7 @@ export function BreakdownTable({ rows, t }: BreakdownTableProps) {
   }))
   return (
     <section
-      className={`dsh-ai-usage-panel dsh-ai-usage-tablePanel${groupMenuOpen ? ' dsh-ai-usage-menuOpen' : ''}`}
+      className="dsh-ai-usage-panel dsh-ai-usage-tablePanel"
     >
       {orderedRows.length === 0
         ? <div className="dsh-ai-usage-empty">{t('table.empty')}</div>

@@ -829,10 +829,8 @@ export const USAGE_PAGE_CSS = `
   height: auto;
   max-height: 360px;
   min-height: 0;
-  overflow: hidden;
-}
-
-.dsh-ai-usage-tablePanel.dsh-ai-usage-menuOpen {
+  /* Keep the card surface rounded while letting dropdown menus and hint
+     bubbles escape upward; the inner regions paint their own matching radii. */
   overflow: visible;
 }
 
@@ -985,6 +983,8 @@ export const USAGE_PAGE_CSS = `
   padding: 8px 10px;
   border-top: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
   border-bottom: none;
+  border-bottom-left-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
+  border-bottom-right-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   background: transparent;
 }
 
@@ -1083,6 +1083,8 @@ export const USAGE_PAGE_CSS = `
   flex: 1;
   min-height: 0;
   padding: 28px 20px;
+  border-top-left-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
+  border-top-right-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
 }
 
 .dsh-ai-usage-tableWrap {
@@ -1090,6 +1092,8 @@ export const USAGE_PAGE_CSS = `
   min-height: 0;
   overflow-x: auto;
   overflow-y: auto;
+  border-top-left-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
+  border-top-right-radius: calc(var(--dsw-radius-xl, 20px) - 1px);
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 55%, transparent) transparent;
 }
