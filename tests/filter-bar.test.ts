@@ -15,6 +15,7 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url))
 
 const MESSAGES: Record<string, string> = {
   'filter.rangeLabel': 'Time range',
+  'filter.tempRange': 'Temp range',
   'filter.drilldownBack': 'Back to previous view (Double-click chart)',
   'filter.range.24h': '24h',
   'filter.range.7d': '7d',
@@ -36,13 +37,6 @@ const MESSAGES: Record<string, string> = {
   'filter.customRangeMissing': 'Select both a start date and an end date.',
   'filter.customRangeOrder': 'The start date must not be after the end date.',
   'filter.customRangeInvalid': 'Select valid start and end dates.',
-  'datePicker.monthLabel': '{month} {year}',
-  'datePicker.monthNames': 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
-  'datePicker.weekdays': 'Su,Mo,Tu,We,Th,Fr,Sa',
-  'datePicker.placeholder': 'YYYY-MM-DD',
-  'datePicker.previousMonth': 'Previous month',
-  'datePicker.nextMonth': 'Next month',
-  'datePicker.selectDate': 'Select {date}',
 }
 
 function t(key: string): string {
@@ -93,8 +87,8 @@ function menus(tree: unknown): JsxElement[] {
   return findAllElements(tree, element => typeof element.type === 'function' && element.type.name === 'SelectMenu')
 }
 
-function datePickers(tree: unknown): JsxElement[] {
-  return findAllElements(tree, element => typeof element.type === 'function' && element.type.name === 'DatePickerMenu')
+function dateInputs(tree: unknown): JsxElement[] {
+  return findAllElements(tree, element => typeof element.type === 'function' && element.type.name === 'DateInput')
 }
 
 function clearButtonOf(tree: unknown): JsxElement | undefined {
@@ -166,50 +160,38 @@ test('selecting all uses daily granularity and selecting custom reveals custom d
 
   const custom = setup(baseValue({ range: 'custom', startDate: '', endDate: '2025-01-07' }))
   const customTree = custom.render()
-  assert.equal(findAllElements(customTree, element => element.type === 'input').length, 0,
-    'custom dates no longer use native date inputs')
-  const pickers = datePickers(customTree)
-  assert.equal(pickers.length, 2)
-  assert.deepEqual(pickers.map(picker => picker.props.ariaLabel), ['Start date', 'End date'])
-  assert.deepEqual(pickers.map(picker => picker.props.value), ['', '2025-01-07'])
-  assert.deepEqual(pickers.map(picker => picker.props.invalid), [true, true])
-  assert.deepEqual(pickers.map(picker => picker.props.open), [false, false])
+  const inputs = dateInputs(customTree)
+  assert.equal(inputs.length, 2)
+  assert.deepEqual(inputs.map(input => input.props.ariaLabel), ['Start date', 'End date'])
+  assert.deepEqual(inputs.map(input => input.props.value), ['', '2025-01-07'])
+  assert.deepEqual(inputs.map(input => input.props.invalid), [true, true])
   const hint = findAllElements(customTree, element => element.props.role === 'alert')[0]
   assert.ok(hint)
   assert.equal(collectText(hint!), 'Select both a start date and an end date.')
 })
 
-test('date pickers update the custom range and stay mutually exclusive with the other dropdowns', () => {
+test('numeric date inputs update each side of the custom range and hide during drill-down', () => {
   const { render, changes } = setup(baseValue({ range: 'custom' }))
   let tree = render()
-  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [false, false])
-
-  // Opening a date picker closes any open select menu.
-  menus(tree)[0]!.props.onOpenChange(true)
-  tree = render()
-  assert.deepEqual(menus(tree).map(menu => menu.props.open), [true, false, false, false, false])
-  datePickers(tree)[0]!.props.onOpenChange(true)
-  tree = render()
-  assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false, false])
-  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [true, false])
-
-  // The two date pickers close each other, and a select menu closes them too.
-  datePickers(tree)[1]!.props.onOpenChange(true)
-  tree = render()
-  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [false, true])
-  menus(tree)[2]!.props.onOpenChange(true)
-  tree = render()
-  assert.deepEqual(datePickers(tree).map(picker => picker.props.open), [false, false])
-  assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, true, false, false])
-  datePickers(tree)[0]!.props.onOpenChange(true)
-  tree = render()
-  assert.deepEqual(menus(tree).map(menu => menu.props.open), [false, false, false, false, false])
-
-  // Picking a day updates only that side of the custom range.
-  datePickers(tree)[0]!.props.onChange('2025-02-03')
+  const inputs = dateInputs(tree)
+  assert.equal(inputs.length, 2)
+  inputs[0]!.props.onChange('2025-02-03')
   assert.deepEqual(changes.at(-1), baseValue({ range: 'custom', startDate: '2025-02-03' }))
-  datePickers(tree)[1]!.props.onChange('2025-02-09')
+  inputs[1]!.props.onChange('2025-02-09')
   assert.deepEqual(changes.at(-1), baseValue({ range: 'custom', endDate: '2025-02-09' }))
+
+  // Temporary drill-down/zoom views already show the range inside the capsule,
+  // so the custom date input row stays hidden to keep the toolbar single-row.
+  const zoomed = setup(
+    baseValue({ range: 'custom', startDate: '2026-12-17', endDate: '2026-12-23' }),
+    {},
+    { drilldownDate: '12-19~12-21', onClearDrilldown: () => {} },
+  )
+  tree = zoomed.render()
+  assert.equal(dateInputs(tree).length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-customRangeRow').length, 0)
+  assert.equal(byClass(tree, 'dsh-ai-usage-drilldownRange').length, 1)
+  assert.equal(menus(tree)[0]!.props.displayValue, 'Temp range')
 })
 
 test('provider selection clears a model that is not available for that provider', () => {
@@ -278,7 +260,7 @@ test('drilldown capsule shows the date with a clear button that does not open th
   const capsule = findAllElements(tree, element => element.props.className === 'dsh-ai-usage-drilldownRange')[0]
   assert.ok(capsule, 'the range control sits in a drilldown capsule')
   const rangeMenu = menus(tree)[0]!
-  assert.equal(rangeMenu.props.displayValue, '2026-12-20', 'the capsule shows the drilled date')
+  assert.equal(rangeMenu.props.displayValue, 'Temp range', 'the capsule shows the fixed temp range label')
   assert.equal(rangeMenu.props.hideCaret, true, 'the drilled capsule hides the dropdown caret')
   assert.equal((rangeMenu.props.options as Array<{ label: string }>).length, 5,
     'the range menu stays available inside the capsule')
@@ -322,7 +304,7 @@ test('drilldown capsule shows the date with a clear button that does not open th
     && typeof element.props.className === 'string'
     && element.props.className.split(/\s+/).includes('dsh-ai-usage-selectTrigger'))[0]
   assert.ok(rangeTrigger)
-  assert.equal(collectText(rangeTrigger!), '2026-12-20')
+  assert.equal(collectText(rangeTrigger!), 'Temp range')
   assert.equal(findAllElements(rangeTrigger!, element => element.props.className === 'dsh-ai-usage-selectCaret').length, 0,
     'the trigger renders the date only, without the dropdown caret')
   assert.equal(findAllElements(rangeTree, element => element.props.className === 'dsh-ai-usage-selectCaret').length, 0)

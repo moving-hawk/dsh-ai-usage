@@ -227,9 +227,10 @@ test('dense buckets keep 72% equal-width non-overlapping slots and sparse x labe
   assert.equal(slots[0]!.props.tabIndex, 0)
   assert.equal(slots.filter(slot => slot.props.tabIndex === -1).length, count - 1)
 
-  const xLabels = findAllElements(tree, element => element.type === 'text' && element.props.y === 252)
+  const xLabels = findAllElements(tree, element => element.type === 'text' && element.props.y === 246)
   assert.ok(xLabels.length > 0)
   assert.ok(xLabels.length <= Math.floor(plotWidth / 90))
+  assert.equal(findAllElements(xLabels[0]!, child => child.type === 'tspan').length, 2)
 })
 
 test('roving tabindex moves one tabbable slot with arrows, Home, and End', () => {
@@ -1428,4 +1429,55 @@ test('with a locked brush, clicks inside keep it, clicks outside clear it, and d
   } finally {
     browser.restore()
   }
+})
+
+test('cross-day hourly X-axis ticks stack date over time while single-line ticks stay unchanged', () => {
+  const hourMs = 3_600_000
+  const base = new Date(2026, 11, 17, 20, 0, 0, 0).getTime()
+  const crossDaySeries = Array.from({ length: 30 }, (_, index) => ({
+    ...makePoint(index, 100 + index, 1),
+    bucketMs: base + index * hourMs,
+  }))
+  const cross = setup(crossDaySeries, { granularity: 'hour' })
+  const crossTree = cross.render()
+  const crossSvg = findAllElements(crossTree, element => element.type === 'svg')[0]!
+  assert.equal(crossSvg.props.height, 272)
+  assert.equal(crossSvg.props.viewBox, '0 0 720 272')
+  const crossTicks = byClass(crossTree, 'dsh-ai-usage-axisText')
+    .filter(node => node.props.textAnchor !== 'end' || findAllElements(node, child => child.type === 'tspan').length > 0)
+  const firstTickSpans = findAllElements(crossTicks[0]!, child => child.type === 'tspan')
+  assert.equal(firstTickSpans.length, 2, 'cross-day hourly tick uses two tspans')
+  assert.equal(collectText(firstTickSpans[0]!), '12-17')
+  assert.equal(collectText(firstTickSpans[1]!), '20:00')
+  assert.equal(firstTickSpans[0]!.props.x, crossTicks[0]!.props.x)
+  assert.equal(firstTickSpans[1]!.props.x, crossTicks[0]!.props.x)
+  assert.equal(Number(crossTicks[0]!.props.y) + Number(firstTickSpans[1]!.props.dy), 259)
+  assert.ok(259 + 8 <= Number(crossSvg.props.height), 'bottom margin prevents clipping')
+  cross.hooks.dispose()
+
+  // Same-day hourly (<= 24h span) stays single-line with the original 260px height.
+  const sameDaySeries = Array.from({ length: 6 }, (_, index) => ({
+    ...makePoint(index, 100, 1),
+    bucketMs: new Date(2026, 11, 17, 8 + index, 0, 0, 0).getTime(),
+  }))
+  const same = setup(sameDaySeries, { granularity: 'hour' })
+  const sameTree = same.render()
+  const sameSvg = findAllElements(sameTree, element => element.type === 'svg')[0]!
+  assert.equal(sameSvg.props.height, 260)
+  assert.equal(findAllElements(sameTree, child => child.type === 'tspan').length, 0)
+  assert.ok(byClass(sameTree, 'dsh-ai-usage-axisText').some(node => collectText(node) === '08:00'))
+  same.hooks.dispose()
+
+  // Daily granularity also stays single-line with the original 260px height.
+  const daySeries = [17, 18, 19, 20].map((day, index) => ({
+    ...makePoint(index, 100, 1),
+    bucketMs: new Date(2026, 11, day, 0, 0, 0, 0).getTime(),
+  }))
+  const daily = setup(daySeries, { granularity: 'day' })
+  const dailyTree = daily.render()
+  const dailySvg = findAllElements(dailyTree, element => element.type === 'svg')[0]!
+  assert.equal(dailySvg.props.height, 260)
+  assert.equal(findAllElements(dailyTree, child => child.type === 'tspan').length, 0)
+  assert.ok(byClass(dailyTree, 'dsh-ai-usage-axisText').some(node => collectText(node) === '12-17'))
+  daily.hooks.dispose()
 })

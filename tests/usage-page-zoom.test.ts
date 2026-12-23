@@ -415,7 +415,7 @@ test('double-clicking an hourly brush uses exact zoom bounds and compact same-da
     chartOf(tree).props.onBrushDoubleClick(crossDay)
     tree = page.render()
     bar = filterBarOf(tree)
-    assert.equal(bar.props.drilldownDate, '01-15 21:00~01-16 01:00')
+    assert.equal(bar.props.drilldownDate, '01-15~01-16')
     assert.deepEqual(bar.props.value.zoomBounds, { startMs: crossDay.startMs, endMs: crossDay.endMs })
     const crossCall = page.calls.at(-1)!
     assert.deepEqual(crossCall.payload, {

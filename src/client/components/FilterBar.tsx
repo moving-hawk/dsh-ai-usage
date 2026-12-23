@@ -1,15 +1,16 @@
 /**
  * Compact filter controls: time range, granularity, provider, and model are
  * all custom compact dropdowns (not native selects), and the custom dates use
- * a custom calendar panel instead of native date inputs. The date pickers are
- * only revealed below the toolbar while the custom range is selected.
+ * compact numeric input capsules instead of native date inputs or calendar
+ * popovers. The date row is only revealed below the toolbar while the custom
+ * range is active outside a temporary drill-down or brush zoom.
  */
 import { useState } from 'react'
 import type { UsageFilterOptions, UsageGranularity } from '../../shared/types.ts'
 import type { Translate } from '../locales.ts'
 import { customRangeProblem, defaultGranularity, type QuickRange } from '../range.ts'
 import type { UsageZoomBounds } from '../usage-state.ts'
-import { DatePickerMenu } from './DatePickerMenu.tsx'
+import { DateInput } from './DateInput.tsx'
 import { HintBubble } from './HintBubble.tsx'
 import { SelectMenu } from './SelectMenu.tsx'
 import { buildWorkdirOptions } from '../workdir-options.ts'
@@ -50,8 +51,8 @@ const MENU_GRANULARITY = 'dsh-ai-usage-filter-granularity'
 const MENU_PROVIDER = 'dsh-ai-usage-filter-provider'
 const MENU_MODEL = 'dsh-ai-usage-filter-model'
 const MENU_WORKDIR = 'dsh-ai-usage-filter-workdir'
-const MENU_START_DATE = 'dsh-ai-usage-filter-start-date'
-const MENU_END_DATE = 'dsh-ai-usage-filter-end-date'
+const INPUT_START_DATE = 'dsh-ai-usage-filter-start-date'
+const INPUT_END_DATE = 'dsh-ai-usage-filter-end-date'
 const CAPSULE_CLEAR_HINT_ID = 'dsh-ai-usage-capsule-clear-hint'
 
 /**
@@ -127,11 +128,11 @@ export function FilterBar({
   const brushCapsuleActive = brushActive && onClearBrush !== undefined
   const capsuleActive = drilldownActive || brushCapsuleActive
   const rangeLabel = t(`filter.range.${value.range}`)
-  const capsuleLabel = drilldownActive ? (drilldownDate ?? '') : rangeLabel
+  const capsuleLabel = drilldownActive ? t('filter.tempRange') : rangeLabel
   const rangeDisplay = brushCapsuleActive
     ? `<${capsuleLabel}`
     : drilldownActive
-      ? (drilldownDate ?? undefined)
+      ? capsuleLabel
       : undefined
   const capsuleClearLabel = brushCapsuleActive ? t('filter.brushClear') : t('filter.drilldownBack')
   const clearCapsule = (event: { stopPropagation: () => void }): void => {
@@ -218,30 +219,24 @@ export function FilterBar({
           onOpenChange={openOnly(MENU_WORKDIR)}
         />
       </div>
-      {value.range === 'custom'
+      {value.range === 'custom' && !drilldownActive
         ? (
             <div className="dsh-ai-usage-customRangeRow">
               <div className="dsh-ai-usage-customRange">
-                <DatePickerMenu
-                  id={MENU_START_DATE}
+                <DateInput
+                  id={INPUT_START_DATE}
                   ariaLabel={t('filter.startDate')}
                   value={value.startDate}
                   invalid={rangeProblem !== null}
                   onChange={(startDate) => { onChange({ ...value, startDate }) }}
-                  open={openMenu === MENU_START_DATE}
-                  onOpenChange={openOnly(MENU_START_DATE)}
-                  t={t}
                 />
                 <span className="dsh-ai-usage-rangeDash" aria-hidden="true">–</span>
-                <DatePickerMenu
-                  id={MENU_END_DATE}
+                <DateInput
+                  id={INPUT_END_DATE}
                   ariaLabel={t('filter.endDate')}
                   value={value.endDate}
                   invalid={rangeProblem !== null}
                   onChange={(endDate) => { onChange({ ...value, endDate }) }}
-                  open={openMenu === MENU_END_DATE}
-                  onOpenChange={openOnly(MENU_END_DATE)}
-                  t={t}
                 />
               </div>
               {rangeProblem === null

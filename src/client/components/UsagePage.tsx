@@ -77,7 +77,7 @@ function formatHourZoomLabel(selection: { startMs: number; endMs: number }): str
   if (start.getFullYear() === end.getFullYear() && day(start) === day(end)) {
     return `${time(start)}~${time(end)}`
   }
-  return `${day(start)} ${time(start)}~${day(end)} ${time(end)}`
+  return `${day(start)}~${day(end)}`
 }
 
 function createInitialFilterValue(): FilterBarValue {

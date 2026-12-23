@@ -18,6 +18,7 @@ const MESSAGES: Record<string, string> = {
   'filter.drilldownBack': 'Back to previous view (Double-click chart)',
   'filter.brushClear': 'Clear brush selection',
   'filter.rangeLabel': 'Time range',
+  'filter.tempRange': 'Temp range',
   'filter.range.24h': '24h',
   'filter.range.7d': '7d',
   'filter.range.30d': '30d',
@@ -38,13 +39,6 @@ const MESSAGES: Record<string, string> = {
   'filter.customRangeMissing': 'Select both a start date and an end date.',
   'filter.customRangeOrder': 'The start date must not be after the end date.',
   'filter.customRangeInvalid': 'Select valid start and end dates.',
-  'datePicker.monthLabel': '{month} {year}',
-  'datePicker.monthNames': 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
-  'datePicker.weekdays': 'Su,Mo,Tu,We,Th,Fr,Sa',
-  'datePicker.placeholder': 'YYYY-MM-DD',
-  'datePicker.previousMonth': 'Previous month',
-  'datePicker.nextMonth': 'Next month',
-  'datePicker.selectDate': 'Select {date}',
 }
 
 function t(key: string): string {
@@ -146,7 +140,7 @@ test('an active brush turns the range control into a prefixed capsule for every 
   }
 })
 
-test('inside a drill-down the brush capsule shows the date prefixed and its × clears only the brush first', () => {
+test('inside a drill-down the brush capsule shows the temp range prefixed and its × clears only the brush first', () => {
   const cleared: number[] = []
   const drillCleared: number[] = []
   const value = baseValue({
@@ -162,7 +156,7 @@ test('inside a drill-down the brush capsule shows the date prefixed and its × c
     onClearBrush: () => { cleared.push(1) },
   })
   let tree = brushed.render()
-  assert.equal(menus(tree)[0]!.props.displayValue, '<2026-12-20')
+  assert.equal(menus(tree)[0]!.props.displayValue, '<Temp range')
   assert.equal(menus(tree)[0]!.props.hideCaret, true)
   let clear = clearButtonOf(tree)!
   assert.equal(clear.props['aria-label'], 'Clear brush selection')
@@ -170,7 +164,7 @@ test('inside a drill-down the brush capsule shows the date prefixed and its × c
   assert.deepEqual(cleared, [1])
   assert.equal(drillCleared.length, 0, 'the first × clears the brush, not the drill-down')
 
-  // After the brush is cleared only the drill-down capsule (date, no prefix) remains.
+  // After the brush is cleared only the temp-range capsule (no prefix) remains.
   const drillOnly = setup(value, {
     drilldownDate: '2026-12-20',
     onClearDrilldown: () => { drillCleared.push(1) },
@@ -178,7 +172,7 @@ test('inside a drill-down the brush capsule shows the date prefixed and its × c
     onClearBrush: () => { cleared.push(1) },
   })
   tree = drillOnly.render()
-  assert.equal(menus(tree)[0]!.props.displayValue, '2026-12-20')
+  assert.equal(menus(tree)[0]!.props.displayValue, 'Temp range')
   clear = clearButtonOf(tree)!
   assert.equal(clear.props['aria-label'], 'Back to previous view (Double-click chart)')
   clear.props.onClick({ stopPropagation: () => {} })
@@ -204,13 +198,15 @@ test('brushActive without a matching clear handler leaves the plain range menu',
 
 test('locale files carry the brush-clear copy in both languages', () => {
   const zh = JSON.parse(fs.readFileSync(path.join(projectRoot, 'locale/zh.json'), 'utf8')) as {
-    filter: { brushClear: string; drilldownBack: string }
+    filter: { brushClear: string; drilldownBack: string; tempRange: string }
   }
   const en = JSON.parse(fs.readFileSync(path.join(projectRoot, 'locale/en.json'), 'utf8')) as {
-    filter: { brushClear: string; drilldownBack: string }
+    filter: { brushClear: string; drilldownBack: string; tempRange: string }
   }
   assert.equal(zh.filter.brushClear, '清除局部选中')
   assert.equal(en.filter.brushClear, 'Clear brush selection')
   assert.equal(zh.filter.drilldownBack, '返回上一次视图 (双击图表)')
   assert.equal(en.filter.drilldownBack, 'Back to previous view (Double-click chart)')
+  assert.equal(zh.filter.tempRange, '临时区间')
+  assert.equal(en.filter.tempRange, 'Temp range')
 })

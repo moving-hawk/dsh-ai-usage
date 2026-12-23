@@ -81,6 +81,56 @@ export function parseLocalDate(value: string, endOfDay: boolean): number | undef
 }
 
 /**
+ * Parse a flexibly typed date string and normalize it to `YYYY-MM-DD`.
+ *
+ * Supports `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYYMMDD`, and
+ * month-day shorthands (`MM-DD`, `M-D`, `MM/DD`, `M/D`, `MM.DD`, `M.D`) using
+ * `fallbackYear`. Valid months (`1..12`) with a day past the month's actual
+ * end are clamped to the last day of that month (respecting leap years).
+ * Years outside `1970..9999`, invalid months, days `< 1`, or unrecognized
+ * text return `null`.
+ * @param raw - user-entered text.
+ * @param fallbackYear - 4-digit year used when the input omits the year.
+ * @returns normalized `YYYY-MM-DD` string, or `null` when unparseable.
+ */
+export function parseFlexibleDateInput(raw: string, fallbackYear: number): string | null {
+  const text = raw.trim()
+  if (text === '') return null
+
+  let year: number
+  let month: number
+  let day: number
+
+  const compactMatch = /^(\d{4})(\d{2})(\d{2})$/.exec(text)
+  if (compactMatch !== null) {
+    year = Number(compactMatch[1])
+    month = Number(compactMatch[2])
+    day = Number(compactMatch[3])
+  } else {
+    const fullMatch = /^(\d{4})([-/\.])(\d{1,2})\2(\d{1,2})$/.exec(text)
+    if (fullMatch !== null) {
+      year = Number(fullMatch[1])
+      month = Number(fullMatch[3])
+      day = Number(fullMatch[4])
+    } else {
+      const shortMatch = /^(\d{1,2})([-/\.])(\d{1,2})$/.exec(text)
+      if (shortMatch === null) return null
+      year = fallbackYear
+      month = Number(shortMatch[1])
+      day = Number(shortMatch[3])
+    }
+  }
+
+  if (!Number.isInteger(year) || year < 1970 || year > 9999) return null
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null
+  if (!Number.isInteger(day) || day < 1) return null
+
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  const clampedDay = Math.min(day, maxDay)
+  return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(clampedDay)}`
+}
+
+/**
  * Validate the custom range inputs. Missing or reversed dates must not issue
  * a query: the controls would otherwise disagree with the displayed data.
  * @param input - selected range and custom date strings.

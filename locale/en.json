@@ -21,6 +21,7 @@
   },
   "filter": {
     "rangeLabel": "Time range",
+    "tempRange": "Temp range",
     "drilldownBack": "Back to previous view (Double-click chart)",
     "brushClear": "Clear brush selection",
     "range": {
@@ -47,15 +48,6 @@
     "customRangeMissing": "Select both a start date and an end date.",
     "customRangeInvalid": "Select valid start and end dates.",
     "customRangeOrder": "The start date must not be after the end date."
-  },
-  "datePicker": {
-    "monthLabel": "{month} {year}",
-    "monthNames": "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec",
-    "weekdays": "Su,Mo,Tu,We,Th,Fr,Sa",
-    "placeholder": "YYYY-MM-DD",
-    "previousMonth": "Previous month",
-    "nextMonth": "Next month",
-    "selectDate": "Select {date}"
   },
   "summary": {
     "tokensTitle": "Token usage",

@@ -51,6 +51,7 @@ const CHART_HEIGHT = 260
 const DEFAULT_CHART_WIDTH = 720
 const MIN_CHART_WIDTH = 280
 const PADDING = { top: 16, right: 16, bottom: 28, left: 64 } as const
+const MULTILINE_AXIS_EXTRA_HEIGHT = 12
 const BAR_WIDTH_RATIO = 0.72
 const BAR_MAX_WIDTH = 36
 const BAR_MIN_HEIGHT = 1
@@ -90,11 +91,12 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0')
 }
 
-function formatAxisTime(ms: number, granularity: UsageGranularity, spanMs: number): string {
+function formatAxisTimeLines(ms: number, granularity: UsageGranularity, spanMs: number): [string] | [string, string] {
   const date = new Date(ms)
-  if (granularity === 'day') return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+  const day = `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+  if (granularity === 'day') return [day]
   const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
-  return spanMs > 24 * 3_600_000 ? `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}` : time
+  return spanMs > 24 * 3_600_000 ? [day, time] : [time]
 }
 
 function formatPointLabel(ms: number, granularity: UsageGranularity): string {
@@ -317,6 +319,8 @@ export function UsageBarChart({
   const spanMs = series.length > 1 && firstPoint !== undefined && lastPoint !== undefined
     ? lastPoint.bucketMs - firstPoint.bucketMs
     : 0
+  const twoLineAxis = granularity === 'hour' && spanMs > 24 * 3_600_000
+  const svgHeight = twoLineAxis ? CHART_HEIGHT + MULTILINE_AXIS_EXTRA_HEIGHT : CHART_HEIGHT
   const xTicks = buildXTicks(series.length, plotWidth)
   const activeIndex = hoverIndex ?? focusIndex
   const activePoint = activeIndex !== null ? series[activeIndex] : undefined
@@ -331,8 +335,8 @@ export function UsageBarChart({
   const activeBucket = activeIndex !== null ? sourcePlan.buckets[activeIndex] : undefined
   const activeCoverage = activeBucket?.coverage ?? costCoverage
   const frameHeight = actualWidth > 0 && width > 0
-    ? CHART_HEIGHT * (actualWidth / width)
-    : CHART_HEIGHT
+    ? svgHeight * (actualWidth / width)
+    : svgHeight
   const scale = width > 0 ? actualWidth / width : 1
   const activeBarLeft = activeIndex !== null ? barX(activeIndex) * scale : 0
   const activeBarRight = activeIndex !== null ? (barX(activeIndex) + barWidth) * scale : 0
@@ -831,8 +835,8 @@ export function UsageBarChart({
                     role="group"
                     aria-label={t('chart.ariaLabel')}
                     width={width}
-                    height={CHART_HEIGHT}
-                    viewBox={`0 0 ${width} ${CHART_HEIGHT}`}
+                    height={svgHeight}
+                    viewBox={`0 0 ${width} ${svgHeight}`}
                     onPointerLeave={() => { setHoverIndex(null) }}
                   >
                     <g aria-hidden="true">
@@ -864,6 +868,21 @@ export function UsageBarChart({
                         if (point === undefined) return null
                         const x = PADDING.left + (index + 0.5) * slotWidth
                         const anchor = index === 0 ? 'start' : index === series.length - 1 ? 'end' : 'middle'
+                        const axisLines = formatAxisTimeLines(point.bucketMs, granularity, spanMs)
+                        if (axisLines.length === 2) {
+                          return (
+                            <text
+                              key={point.bucketMs}
+                              className="dsh-ai-usage-axisText"
+                              x={x}
+                              y={baseY + 14}
+                              textAnchor={anchor}
+                            >
+                              <tspan x={x}>{axisLines[0]}</tspan>
+                              <tspan x={x} dy={13}>{axisLines[1]}</tspan>
+                            </text>
+                          )
+                        }
                         return (
                           <text
                             key={point.bucketMs}
@@ -872,7 +891,7 @@ export function UsageBarChart({
                             y={CHART_HEIGHT - 8}
                             textAnchor={anchor}
                           >
-                            {formatAxisTime(point.bucketMs, granularity, spanMs)}
+                            {axisLines[0]}
                           </text>
                         )
                       })}

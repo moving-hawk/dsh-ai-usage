@@ -4,6 +4,7 @@ import {
   customRangeProblem,
   defaultGranularity,
   initialRangeDates,
+  parseFlexibleDateInput,
   parseLocalDate,
   resolveQueryRange,
 } from '../src/client/range.ts'
@@ -80,4 +81,48 @@ test('all history has no client-side bounds; the Host resolves it from the ledge
   assert.equal(customRangeProblem({ range: 'all', startDate: '', endDate: '' }), null)
   const resolved = resolveQueryRange({ range: 'all', startDate: '', endDate: '' }, 12345)
   assert.deepEqual(resolved, { ok: true, startMs: 0, endMs: 12345 })
+})
+
+test('parseFlexibleDateInput accepts separators, compact digits, and month-day shorthands', () => {
+  assert.equal(parseFlexibleDateInput('2026-12-17', 2025), '2026-12-17')
+  assert.equal(parseFlexibleDateInput('2026/12/17', 2025), '2026-12-17')
+  assert.equal(parseFlexibleDateInput('2026.12.17', 2025), '2026-12-17')
+  assert.equal(parseFlexibleDateInput('2026-4-5', 2025), '2026-04-05')
+  assert.equal(parseFlexibleDateInput('  20261217  ', 2025), '2026-12-17')
+  assert.equal(parseFlexibleDateInput('12-17', 2026), '2026-12-17')
+  assert.equal(parseFlexibleDateInput('1-5', 2026), '2026-01-05')
+  assert.equal(parseFlexibleDateInput('12/17', 2026), '2026-12-17')
+  assert.equal(parseFlexibleDateInput('12.17', 2026), '2026-12-17')
+})
+
+test('parseFlexibleDateInput clamps overflow days to the month end and respects leap years', () => {
+  assert.equal(parseFlexibleDateInput('2026-04-31', 2026), '2026-04-30')
+  assert.equal(parseFlexibleDateInput('04-31', 2026), '2026-04-30')
+  assert.equal(parseFlexibleDateInput('2026-02-29', 2026), '2026-02-28')
+  assert.equal(parseFlexibleDateInput('2026-02-31', 2026), '2026-02-28')
+  assert.equal(parseFlexibleDateInput('02-29', 2026), '2026-02-28')
+  assert.equal(parseFlexibleDateInput('02-31', 2026), '2026-02-28')
+  assert.equal(parseFlexibleDateInput('2024-02-30', 2026), '2024-02-29')
+  assert.equal(parseFlexibleDateInput('02-30', 2024), '2024-02-29')
+  assert.equal(parseFlexibleDateInput('20260231', 2026), '2026-02-28')
+})
+
+test('parseFlexibleDateInput rejects out-of-range years, invalid months, zero days, and junk', () => {
+  for (const raw of [
+    '',
+    '   ',
+    'abc',
+    '13-01',
+    '00-10',
+    '2026-13-01',
+    '2026-00-10',
+    '2026-02-00',
+    '1969-12-31',
+    '20260015',
+    '2026-01/02',
+    '2026-01-02-03',
+  ]) {
+    assert.equal(parseFlexibleDateInput(raw, 2026), null, `${JSON.stringify(raw)} is rejected`)
+  }
+  assert.equal(parseFlexibleDateInput('12-17', 1969), null)
 })
