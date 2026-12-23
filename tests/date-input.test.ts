@@ -22,6 +22,22 @@ function keyEvent(key: string, onBlur?: () => void) {
   }
 }
 
+function mockInputNode(name: string, events: string[], onBlur?: () => void) {
+  return {
+    name,
+    focus() { events.push(`focus:${name}`) },
+    select() { events.push(`select:${name}`) },
+    blur() {
+      events.push(`blur:${name}`)
+      onBlur?.()
+    },
+  }
+}
+
+function segmentInputs(group: JsxElement): JsxElement[] {
+  return findAllElements(group, element => element.type === 'input')
+}
+
 function setupInput(overrides: Record<string, unknown> = {}) {
   const hooks = createHooks()
   const load = createLoader(hooks.react, createJsxRuntime())
@@ -47,144 +63,224 @@ function setupInput(overrides: Record<string, unknown> = {}) {
   }
 }
 
-test('DateInput renders a pure numeric text capsule without icons or calendar popovers', () => {
+test('DateInput renders daily YYYY-MM-DD segments without icons, popovers, or :00 suffix', () => {
   const { render, hooks } = setupInput({ invalid: true })
-  const input = render()
-  assert.equal(input.type, 'input')
-  assert.equal(input.props.type, 'text')
-  assert.equal(input.props.inputMode, 'numeric')
-  assert.equal(input.props.id, 'dsh-ai-usage-filter-start-date')
-  assert.equal(input.props.className, 'dsh-ai-usage-dateInput')
-  assert.equal(input.props.value, '2026-12-19')
-  assert.equal(input.props.placeholder, 'YYYY-MM-DD')
-  assert.equal(input.props.autoComplete, 'off')
-  assert.equal(input.props.spellCheck, false)
-  assert.equal(input.props['aria-label'], 'Start date')
-  assert.equal(input.props['aria-invalid'], true)
-  assert.equal(findAllElements(input, element => element.type === 'svg').length, 0)
-  assert.equal(findAllElements(input, element => element.type === 'button').length, 0)
-  assert.equal(findAllElements(input, element => element.props.role === 'dialog').length, 0)
+  const group = render()
+  assert.equal(group.type, 'span')
+  assert.equal(group.props.className, 'dsh-ai-usage-dateInputGroup')
+  assert.equal(group.props['data-invalid'], 'true')
+
+  const inputs = segmentInputs(group)
+  assert.equal(inputs.length, 3)
+  assert.deepEqual(inputs.map(node => node.props.value), ['2026', '12', '19'])
+  assert.deepEqual(inputs.map(node => node.props.maxLength), [4, 2, 2])
+  assert.deepEqual(inputs.map(node => node.props.placeholder), ['YYYY', 'MM', 'DD'])
+  assert.deepEqual(inputs.map(node => node.props.inputMode), ['numeric', 'numeric', 'numeric'])
+  assert.equal(inputs[0]!.props.id, 'dsh-ai-usage-filter-start-date')
+  assert.equal(inputs[0]!.props['aria-label'], 'Start date')
+  assert.equal(inputs[0]!.props['aria-invalid'], true)
+
+  const seps = findAllElements(group, element => element.props.className === 'dsh-ai-usage-dateSep')
+  assert.equal(seps.length, 2)
+  assert.deepEqual(seps.map(node => node.props['aria-hidden']), ['true', 'true'])
+  assert.equal(findAllElements(group, element => element.props.className === 'dsh-ai-usage-dateMinuteSuffix').length, 0)
+  assert.equal(findAllElements(group, element => element.type === 'svg').length, 0)
+  assert.equal(findAllElements(group, element => element.type === 'button').length, 0)
+  assert.equal(findAllElements(group, element => element.props.role === 'dialog').length, 0)
   hooks.dispose()
 })
 
-test('Enter commits flexible numeric formats and clamps month-end overflow using the current year', () => {
+test('focus selects all text, mouseup keeps the selection, non-digits are ignored, and full segments auto-advance', () => {
+  const input = setupInput({ value: '2026-12-19', granularity: 'hour', defaultHour: 0 })
+  let group = input.render()
+  let [year, month, day, hour] = segmentInputs(group)
+  const events: string[] = []
+  year!.props.ref.current = mockInputNode('year', events)
+  month!.props.ref.current = mockInputNode('month', events)
+  day!.props.ref.current = mockInputNode('day', events)
+  hour!.props.ref.current = mockInputNode('hour', events)
+
+  // Focusing a segment selects its full text; mouseup prevents deselection.
+  let selected = 0
+  year!.props.onFocus({ currentTarget: { select: () => { selected += 1 } } })
+  assert.equal(selected, 1)
+  let mouseUpPrevented = false
+  year!.props.onMouseUp({ preventDefault: () => { mouseUpPrevented = true } })
+  assert.equal(mouseUpPrevented, true)
+
+  // Pure non-digits leave the segment unchanged and never advance.
+  year!.props.onChange({ target: { value: 'abcd' } })
+  group = input.render()
+  assert.equal(segmentInputs(group)[0]!.props.value, '2026')
+  assert.deepEqual([...events], [])
+
+  // Typing 4 digits in year auto-focuses and selects month.
+  segmentInputs(group)[0]!.props.onChange({ target: { value: '2024' } })
+  assert.deepEqual([...events], ['focus:month', 'select:month'])
+
+  // Typing 2 digits in month auto-advances to day, then 2 digits in day to hour.
+  group = input.render()
+  segmentInputs(group)[1]!.props.onChange({ target: { value: '02' } })
+  assert.deepEqual(events.slice(-2), ['focus:day', 'select:day'])
+
+  group = input.render()
+  segmentInputs(group)[2]!.props.onChange({ target: { value: '30' } })
+  assert.deepEqual(events.slice(-2), ['focus:hour', 'select:hour'])
+
+  // Non-digit trailing char that strips back to the same 2 digits does not advance.
+  const countBeforeNoop = events.length
+  group = input.render()
+  segmentInputs(group)[1]!.props.onChange({ target: { value: '02x' } })
+  assert.equal(events.length, countBeforeNoop)
+
+  // Leaving the capsule commits and clamps 2024-02-30 -> 2024-02-29.
+  group.props.onBlur({ relatedTarget: null })
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2024', '02', '29', '00'])
+  assert.deepEqual([...input.changes], ['2024-02-29 00:00'])
+  input.hooks.dispose()
+})
+
+test('group blur ignores focus moves inside the capsule and commits when focus leaves', () => {
   const input = setupInput({ value: '2026-12-19' })
-  let node = input.render()
+  let group = input.render()
+  const [year, month] = segmentInputs(group)
+  const insideNode = {}
+  group.props.ref.current = {
+    contains: (node: unknown) => node === insideNode,
+  }
 
-  node.props.onChange({ target: { value: '20261217' } })
-  node = input.render()
-  assert.equal(node.props.value, '20261217', 'draft stays editable until committed')
-  assert.deepEqual([...input.changes], [])
+  year!.props.onChange({ target: { value: '2025' } })
+  group = input.render()
+  group.props.onBlur({ relatedTarget: insideNode })
+  assert.deepEqual([...input.changes], [], 'moving between segments does not commit prematurely')
+
+  month!.props.onChange({ target: { value: '04' } })
+  group = input.render()
+  group.props.onBlur({ relatedTarget: null })
+  group = input.render()
+  assert.deepEqual([...input.changes], ['2025-04-19'])
+  input.hooks.dispose()
+})
+
+test('Enter commits, clamps month-end and hour overflow, and reverts invalid segments', () => {
+  const input = setupInput({ value: '2026-12-19' })
+  let group = input.render()
+
+  // Month-end clamping: 2026-04-31 -> 2026-04-30.
+  segmentInputs(group)[1]!.props.onChange({ target: { value: '4' } })
+  group = input.render()
+  segmentInputs(group)[2]!.props.onChange({ target: { value: '31' } })
+  group = input.render()
   const enter = keyEvent('Enter')
-  node.props.onKeyDown(enter)
+  segmentInputs(group)[2]!.props.onKeyDown(enter)
   assert.equal(enter.defaultPrevented, true)
-  node = input.render()
-  assert.equal(node.props.value, '2026-12-17')
-  assert.deepEqual([...input.changes], ['2026-12-17'])
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '04', '30'])
+  assert.deepEqual([...input.changes], ['2026-04-30'])
 
-  // Month-day shorthand reuses the year from the current committed value.
-  node.props.onChange({ target: { value: '04-31' } })
-  node = input.render()
-  node.props.onKeyDown(keyEvent('Enter'))
-  node = input.render()
-  assert.equal(node.props.value, '2026-04-30')
-  assert.equal(input.changes.at(-1), '2026-04-30')
-
-  // Non-leap February clamps to Feb 28; leap year 2024 clamps to Feb 29.
-  node.props.onChange({ target: { value: '2026-02-31' } })
-  node = input.render()
-  node.props.onKeyDown(keyEvent('Enter'))
-  node = input.render()
-  assert.equal(node.props.value, '2026-02-28')
+  // Non-leap February clamps to Feb 28; invalid year/month/day revert.
+  segmentInputs(group)[1]!.props.onChange({ target: { value: '02' } })
+  group = input.render()
+  segmentInputs(group)[2]!.props.onChange({ target: { value: '29' } })
+  group = input.render()
+  segmentInputs(group)[2]!.props.onKeyDown(keyEvent('Enter'))
+  group = input.render()
   assert.equal(input.changes.at(-1), '2026-02-28')
 
-  node.props.onChange({ target: { value: '2024-02-30' } })
-  node = input.render()
-  node.props.onKeyDown(keyEvent('Enter'))
-  node = input.render()
-  assert.equal(node.props.value, '2024-02-29')
-  assert.equal(input.changes.at(-1), '2024-02-29')
+  const beforeInvalid = input.changes.length
+  segmentInputs(group)[0]!.props.onChange({ target: { value: '1969' } })
+  segmentInputs(group)[1]!.props.onChange({ target: { value: '13' } })
+  segmentInputs(group)[2]!.props.onChange({ target: { value: '0' } })
+  group = input.render()
+  segmentInputs(group)[0]!.props.onKeyDown(keyEvent('Enter'))
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '02', '28'])
+  assert.equal(input.changes.length, beforeInvalid)
 
-  // Blurring after Enter does not fire a duplicate onChange.
+  // Blurring after Enter does not emit a duplicate onChange.
   const countBeforeBlur = input.changes.length
-  node.props.onBlur()
+  group.props.onBlur({ relatedTarget: null })
   assert.equal(input.changes.length, countBeforeBlur)
   input.hooks.dispose()
 })
 
-test('blur commits valid input and reverts invalid input back to the committed value', () => {
-  const input = setupInput({ value: '2026-12-19' })
-  let node = input.render()
+test('ArrowUp and ArrowDown nudge segments with wrap-around and month-end clamping', () => {
+  const input = setupInput({
+    value: '2026-01-31 23:00',
+    granularity: 'hour',
+    defaultHour: 23,
+  })
+  let group = input.render()
 
-  node.props.onChange({ target: { value: '12-17' } })
-  node = input.render()
-  node.props.onBlur()
-  node = input.render()
-  assert.equal(node.props.value, '2026-12-17')
-  assert.deepEqual([...input.changes], ['2026-12-17'])
+  // ArrowUp on month wraps Jan 31 -> Feb 28 (re-clamped).
+  segmentInputs(group)[1]!.props.onKeyDown(keyEvent('ArrowUp'))
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '02', '28', '23'])
 
-  for (const invalidText of ['13-01', '00-10', 'abc', '']) {
-    node.props.onChange({ target: { value: invalidText } })
-    node = input.render()
-    node.props.onBlur()
-    node = input.render()
-    assert.equal(node.props.value, '2026-12-17', `${JSON.stringify(invalidText)} reverts on blur`)
-  }
-  assert.deepEqual([...input.changes], ['2026-12-17'])
+  // ArrowUp on hour wraps 23 -> 00; ArrowDown wraps 00 -> 23.
+  segmentInputs(group)[3]!.props.onKeyDown(keyEvent('ArrowUp'))
+  group = input.render()
+  assert.equal(segmentInputs(group)[3]!.props.value, '00')
+  segmentInputs(group)[3]!.props.onKeyDown(keyEvent('ArrowDown'))
+  group = input.render()
+  assert.equal(segmentInputs(group)[3]!.props.value, '23')
 
-  // Enter on invalid input also reverts without emitting onChange.
-  node.props.onChange({ target: { value: 'abc' } })
-  node = input.render()
-  node.props.onKeyDown(keyEvent('Enter'))
-  node = input.render()
-  assert.equal(node.props.value, '2026-12-17')
-  assert.deepEqual([...input.changes], ['2026-12-17'])
+  // ArrowUp on day wraps Feb 28 -> Feb 01.
+  segmentInputs(group)[2]!.props.onKeyDown(keyEvent('ArrowUp'))
+  group = input.render()
+  assert.equal(segmentInputs(group)[2]!.props.value, '01')
+
+  // Commit via Enter emits the normalized nudged value.
+  segmentInputs(group)[2]!.props.onKeyDown(keyEvent('Enter'))
+  assert.equal(input.changes.at(-1), '2026-02-01 23:00')
   input.hooks.dispose()
 })
 
-test('Escape discards edits, reverts to the committed value, and skips the blur commit', () => {
+test('Escape discards edits, reverts all segments, and skips the synchronous blur commit', () => {
   const input = setupInput({ value: '2026-12-19' })
-  let node = input.render()
-
-  node.props.onChange({ target: { value: '2026-12-25' } })
-  node = input.render()
+  let group = input.render()
+  const [year, , day] = segmentInputs(group)
+  year!.props.onChange({ target: { value: '2025' } })
+  day!.props.onChange({ target: { value: '25' } })
+  group = input.render()
 
   let blurred = 0
+  const dayNode = segmentInputs(group)[2]!
   const esc = keyEvent('Escape', () => {
     blurred += 1
-    // Simulate synchronous browser blur firing before React flushes setDraft.
-    node.props.onBlur()
+    group.props.onBlur({ relatedTarget: null })
   })
-  node.props.onKeyDown(esc)
+  dayNode.props.onKeyDown(esc)
   assert.equal(esc.defaultPrevented, true)
   assert.equal(blurred, 1)
-  node = input.render()
-  assert.equal(node.props.value, '2026-12-19')
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '12', '19'])
   assert.deepEqual([...input.changes], [], 'Escape never commits even when blur fires synchronously')
 
-  // A subsequent normal edit and blur still commits cleanly.
-  node.props.onFocus()
-  node.props.onChange({ target: { value: '2026-12-20' } })
-  node = input.render()
-  node.props.onBlur()
-  node = input.render()
-  assert.equal(node.props.value, '2026-12-20')
+  // A subsequent edit and blur commits cleanly.
+  segmentInputs(group)[2]!.props.onFocus({ currentTarget: { select: () => {} } })
+  segmentInputs(group)[2]!.props.onChange({ target: { value: '20' } })
+  group = input.render()
+  group.props.onBlur({ relatedTarget: null })
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '12', '20'])
   assert.deepEqual([...input.changes], ['2026-12-20'])
   input.hooks.dispose()
 })
 
 test('external value updates sync the displayed draft', () => {
   const input = setupInput({ value: '2026-12-19' })
-  let node = input.render()
-  assert.equal(node.props.value, '2026-12-19')
-  node.props.onChange({ target: { value: '2026-12-9' } })
-  node = input.render()
-  assert.equal(node.props.value, '2026-12-9')
+  let group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '12', '19'])
+  segmentInputs(group)[2]!.props.onChange({ target: { value: '9' } })
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '12', '9'])
 
   input.props.value = '2026-01-05'
   input.render()
-  node = input.render()
-  assert.equal(node.props.value, '2026-01-05')
+  group = input.render()
+  assert.deepEqual(segmentInputs(group).map(node => node.props.value), ['2026', '01', '05'])
   input.hooks.dispose()
 })
 
@@ -208,86 +304,42 @@ test('locale bundles stay aligned after removing unused datePicker keys', () => 
   assert.equal(Object.keys(en).some(key => key.startsWith('datePicker.')), false)
 })
 
-test('hourly mode renders a two-segment capsule with editable date, two-digit hour, and muted :00 suffix', () => {
+test('hourly mode adds the hour segment, muted :00 suffix, and clamps hours >23 to 23', () => {
   const input = setupInput({
     value: '2026-12-17 08:00',
     granularity: 'hour',
     defaultHour: 0,
     hourAriaLabel: 'Start hour',
-    invalid: true,
   })
   let group = input.render()
-  assert.equal(group.type, 'span')
-  assert.equal(group.props.className, 'dsh-ai-usage-dateInputGroup')
-  assert.equal(group.props['data-invalid'], 'true')
+  const inputs = segmentInputs(group)
+  assert.equal(inputs.length, 4)
+  assert.deepEqual(inputs.map(node => node.props.value), ['2026', '12', '17', '08'])
+  assert.equal(inputs[3]!.props['aria-label'], 'Start hour')
 
-  const inputs = findAllElements(group, element => element.type === 'input')
-  assert.equal(inputs.length, 2)
-  const [dateInput, hourInput] = inputs
-  assert.equal(dateInput!.props.value, '2026-12-17')
-  assert.equal(dateInput!.props['aria-label'], 'Start date')
-  assert.equal(hourInput!.props.value, '08')
-  assert.equal(hourInput!.props.maxLength, 2)
-  assert.equal(hourInput!.props['aria-label'], 'Start hour')
-
+  const events: string[] = []
+  inputs[3]!.props.ref.current = mockInputNode('hour', events)
   const suffix = findAllElements(group, element => element.props.className === 'dsh-ai-usage-dateMinuteSuffix')[0]!
   assert.equal(suffix.props['aria-hidden'], 'true')
   let mouseDownPrevented = false
   suffix.props.onMouseDown({ preventDefault: () => { mouseDownPrevented = true } })
   assert.equal(mouseDownPrevented, true)
+  assert.deepEqual([...events], ['focus:hour', 'select:hour'])
 
-  // Editing hour independently pads single digits and clamps > 23 to 23.
-  hourInput!.props.onChange({ target: { value: '6' } })
+  segmentInputs(group)[3]!.props.onChange({ target: { value: '25' } })
   group = input.render()
-  findAllElements(group, element => element.type === 'input')[1]!.props.onKeyDown(keyEvent('Enter'))
+  group.props.onBlur({ relatedTarget: null })
   group = input.render()
-  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '06')
-  assert.equal(input.changes.at(-1), '2026-12-17 06:00')
-
-  findAllElements(group, element => element.type === 'input')[1]!.props.onChange({ target: { value: '25' } })
-  group = input.render()
-  findAllElements(group, element => element.type === 'input')[1]!.props.onBlur()
-  group = input.render()
-  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '23')
+  assert.equal(segmentInputs(group)[3]!.props.value, '23')
   assert.equal(input.changes.at(-1), '2026-12-17 23:00')
-
-  // Non-numeric hour reverts without emitting onChange; Escape skips sync blur.
-  const countBeforeInvalid = input.changes.length
-  findAllElements(group, element => element.type === 'input')[1]!.props.onChange({ target: { value: 'ab' } })
-  group = input.render()
-  findAllElements(group, element => element.type === 'input')[1]!.props.onBlur()
-  group = input.render()
-  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '23')
-  assert.equal(input.changes.length, countBeforeInvalid)
-
-  findAllElements(group, element => element.type === 'input')[1]!.props.onChange({ target: { value: '05' } })
-  group = input.render()
-  const hourNode = findAllElements(group, element => element.type === 'input')[1]!
-  hourNode.props.onKeyDown(keyEvent('Escape', () => { hourNode.props.onBlur() }))
-  group = input.render()
-  assert.equal(findAllElements(group, element => element.type === 'input')[1]!.props.value, '23')
-  assert.equal(input.changes.length, countBeforeInvalid)
-
-  // Editing date keeps the committed hour; pasting date+hour updates both with clamping.
-  findAllElements(group, element => element.type === 'input')[0]!.props.onChange({ target: { value: '04-31' } })
-  group = input.render()
-  findAllElements(group, element => element.type === 'input')[0]!.props.onKeyDown(keyEvent('Enter'))
-  group = input.render()
-  assert.equal(input.changes.at(-1), '2026-04-30 23:00')
-
-  findAllElements(group, element => element.type === 'input')[0]!.props.onChange({ target: { value: '2026-04-31 8' } })
-  group = input.render()
-  findAllElements(group, element => element.type === 'input')[0]!.props.onBlur()
-  group = input.render()
-  assert.equal(input.changes.at(-1), '2026-04-30 08:00')
   input.hooks.dispose()
 })
 
 test('hourly mode fills default hours 00 and 23 when the committed value is date-only', () => {
   const start = setupInput({ value: '2026-12-17', granularity: 'hour', defaultHour: 0 })
   const end = setupInput({ value: '2026-12-23', granularity: 'hour', defaultHour: 23 })
-  assert.equal(findAllElements(start.render(), element => element.type === 'input')[1]!.props.value, '00')
-  assert.equal(findAllElements(end.render(), element => element.type === 'input')[1]!.props.value, '23')
+  assert.equal(segmentInputs(start.render())[3]!.props.value, '00')
+  assert.equal(segmentInputs(end.render())[3]!.props.value, '23')
   start.hooks.dispose()
   end.hooks.dispose()
 })

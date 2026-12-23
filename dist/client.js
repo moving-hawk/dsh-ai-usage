@@ -31,7 +31,7 @@ function SidebarIcon({ size, active }) {
 }
 
 // src/client/range.ts
-function pad2$3(value) {
+function pad2$4(value) {
 	return String(value).padStart(2, "0");
 }
 /**
@@ -40,7 +40,7 @@ function pad2$3(value) {
 * @returns date picker value.
 */
 function formatDateInput(date) {
-	return `${date.getFullYear()}-${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())}`;
+	return `${date.getFullYear()}-${pad2$4(date.getMonth() + 1)}-${pad2$4(date.getDate())}`;
 }
 /**
 * Format a local instant as the `YYYY-MM-DD HH:00` value consumed by hourly inputs.
@@ -48,7 +48,7 @@ function formatDateInput(date) {
 * @returns normalized date-hour string.
 */
 function formatDateTimeHourInput(date) {
-	return `${formatDateInput(date)} ${pad2$3(date.getHours())}:00`;
+	return `${formatDateInput(date)} ${pad2$4(date.getHours())}:00`;
 }
 /**
 * Split a stored `YYYY-MM-DD` or `YYYY-MM-DD HH:00` value into editable date
@@ -58,14 +58,14 @@ function formatDateTimeHourInput(date) {
 * @returns date string and zero-padded hour string.
 */
 function splitDateTimeInput(value, defaultHour) {
-	const fallbackHour = pad2$3(Math.min(23, Math.max(0, Math.trunc(defaultHour))));
+	const fallbackHour = pad2$4(Math.min(23, Math.max(0, Math.trunc(defaultHour))));
 	const text = value.trim();
 	const match = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2})(?::\d{2})?)?$/.exec(text);
 	if (match === null) return {
 		date: "",
 		hour: fallbackHour
 	};
-	const hour = match[2] === void 0 ? fallbackHour : pad2$3(Math.min(23, Math.max(0, Number(match[2]))));
+	const hour = match[2] === void 0 ? fallbackHour : pad2$4(Math.min(23, Math.max(0, Number(match[2]))));
 	return {
 		date: match[1],
 		hour
@@ -85,7 +85,7 @@ function normalizeDateInputForGranularity(value, granularity, defaultHour) {
 	if (match === null) return value;
 	const date = match[1];
 	if (granularity === "day") return date;
-	return `${date} ${match[2] === void 0 ? pad2$3(Math.min(23, Math.max(0, Math.trunc(defaultHour)))) : pad2$3(Math.min(23, Math.max(0, Number(match[2]))))}:00`;
+	return `${date} ${match[2] === void 0 ? pad2$4(Math.min(23, Math.max(0, Math.trunc(defaultHour)))) : pad2$4(Math.min(23, Math.max(0, Number(match[2]))))}:00`;
 }
 /**
 * Default date inputs for the custom range (the last seven days, inclusive).
@@ -132,51 +132,6 @@ function parseLocalDate(value, endOfPeriod) {
 	return date.getTime();
 }
 /**
-* Parse a flexibly typed date string and normalize it to `YYYY-MM-DD`.
-*
-* Supports `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYYMMDD`, and
-* month-day shorthands (`MM-DD`, `M-D`, `MM/DD`, `M/D`, `MM.DD`, `M.D`) using
-* `fallbackYear`. Valid months (`1..12`) with a day past the month's actual
-* end are clamped to the last day of that month (respecting leap years).
-* Years outside `1970..9999`, invalid months, days `< 1`, or unrecognized
-* text return `null`.
-* @param raw - user-entered text.
-* @param fallbackYear - 4-digit year used when the input omits the year.
-* @returns normalized `YYYY-MM-DD` string, or `null` when unparseable.
-*/
-function parseFlexibleDateInput(raw, fallbackYear) {
-	const text = raw.trim();
-	if (text === "") return null;
-	let year;
-	let month;
-	let day;
-	const compactMatch = /^(\d{4})(\d{2})(\d{2})$/.exec(text);
-	if (compactMatch !== null) {
-		year = Number(compactMatch[1]);
-		month = Number(compactMatch[2]);
-		day = Number(compactMatch[3]);
-	} else {
-		const fullMatch = /^(\d{4})([-/\.])(\d{1,2})\2(\d{1,2})$/.exec(text);
-		if (fullMatch !== null) {
-			year = Number(fullMatch[1]);
-			month = Number(fullMatch[3]);
-			day = Number(fullMatch[4]);
-		} else {
-			const shortMatch = /^(\d{1,2})([-/\.])(\d{1,2})$/.exec(text);
-			if (shortMatch === null) return null;
-			year = fallbackYear;
-			month = Number(shortMatch[1]);
-			day = Number(shortMatch[3]);
-		}
-	}
-	if (!Number.isInteger(year) || year < 1970 || year > 9999) return null;
-	if (!Number.isInteger(month) || month < 1 || month > 12) return null;
-	if (!Number.isInteger(day) || day < 1) return null;
-	const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-	const clampedDay = Math.min(day, maxDay);
-	return `${String(year).padStart(4, "0")}-${pad2$3(month)}-${pad2$3(clampedDay)}`;
-}
-/**
 * Parse a two-digit (or shorter) hour entry, clamping values above `23` to `'23'`.
 * Non-numeric or empty strings return `null`.
 * @param raw - user-entered hour text.
@@ -187,39 +142,7 @@ function parseFlexibleHourInput(raw) {
 	if (!/^\d+$/.test(text)) return null;
 	const hour = Number(text);
 	if (!Number.isInteger(hour) || hour < 0) return null;
-	return pad2$3(Math.min(hour, 23));
-}
-/**
-* Parse a flexibly typed date or date-hour string and normalize to `YYYY-MM-DD HH:00`.
-*
-* Accepts `YYYY-MM-DD HH:mm`, `YYYY-MM-DD HH`, `YYYY-MM-DD H`, `MM-DD HH`,
-* `YYYYMMDD HH`, and date-only inputs (filling `defaultHour`). Month-end
-* overflow is clamped via `parseFlexibleDateInput`; hours above `23` clamp to `23`.
-* Invalid dates, minutes outside `0..59`, or unrecognized text return `null`.
-* @param raw - user-entered text.
-* @param fallbackYear - 4-digit year used when the input omits the year.
-* @param defaultHour - hour used when the input omits the hour (`0` or `23`).
-* @returns normalized `YYYY-MM-DD HH:00` string, or `null` when unparseable.
-*/
-function parseFlexibleDateTimeInput(raw, fallbackYear, defaultHour) {
-	const text = raw.trim();
-	if (text === "") return null;
-	if (!Number.isInteger(defaultHour) || defaultHour < 0 || defaultHour > 23) return null;
-	const parts = text.split(/\s+/);
-	if (parts.length > 2) return null;
-	const date = parseFlexibleDateInput(parts[0], fallbackYear);
-	if (date === null) return null;
-	if (parts.length === 1) return `${date} ${pad2$3(defaultHour)}:00`;
-	const timePart = parts[1];
-	const timeMatch = /^(\d+)(?::(\d{1,2}))?$/.exec(timePart);
-	if (timeMatch === null) return null;
-	if (timeMatch[2] !== void 0) {
-		const minute = Number(timeMatch[2]);
-		if (!Number.isInteger(minute) || minute < 0 || minute > 59) return null;
-	}
-	const hour = parseFlexibleHourInput(timeMatch[1]);
-	if (hour === null) return null;
-	return `${date} ${hour}:00`;
+	return pad2$4(Math.min(hour, 23));
 }
 /**
 * Validate the custom range inputs. Missing or reversed dates must not issue
@@ -483,7 +406,7 @@ function formatUnitPricing(pricing) {
 	if (pricing.cacheWrite !== void 0 && pricing.cacheWrite !== pricing.input) parts.push(formatUnitPrice(pricing.cacheWrite));
 	return parts.join(" / ");
 }
-function pad2$2(value) {
+function pad2$3(value) {
 	return String(value).padStart(2, "0");
 }
 /**
@@ -496,7 +419,7 @@ function formatDateTimeLocal(ms) {
 	if (!Number.isFinite(ms)) return "—";
 	const date = new Date(ms);
 	if (Number.isNaN(date.getTime())) return "—";
-	return `${date.getFullYear()}-${pad2$2(date.getMonth() + 1)}-${pad2$2(date.getDate())} ${pad2$2(date.getHours())}:${pad2$2(date.getMinutes())}`;
+	return `${date.getFullYear()}-${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())} ${pad2$3(date.getHours())}:${pad2$3(date.getMinutes())}`;
 }
 /**
 * Format an epoch millisecond value in the browser's local timezone as
@@ -508,7 +431,7 @@ function formatShortDateTimeLocal(ms) {
 	if (!Number.isFinite(ms)) return "—";
 	const date = new Date(ms);
 	if (Number.isNaN(date.getTime())) return "—";
-	return `${pad2$2(date.getMonth() + 1)}-${pad2$2(date.getDate())} ${pad2$2(date.getHours())}:${pad2$2(date.getMinutes())}`;
+	return `${pad2$3(date.getMonth() + 1)}-${pad2$3(date.getDate())} ${pad2$3(date.getHours())}:${pad2$3(date.getMinutes())}`;
 }
 
 // src/client/cost-coverage.ts
@@ -1915,212 +1838,311 @@ function BreakdownTable({ rows, t, metric = "tokens", groupBy: controlledGroupBy
 
 // src/client/components/DateInput.tsx
 /**
-* Compact numeric date / date-hour input capsule for the custom range row.
+* Compact segmented numeric date / date-hour input capsule for the custom range row.
 *
-* - In daily mode, renders one numeric `<input>` editing `YYYY-MM-DD`.
-* - In hourly mode, renders a two-segment capsule: a flexible date `<input>`
-*   on the left, a two-digit hour `<input>` in the middle (00..23, clamping
-*   >23 to 23), and a muted static `:00` suffix on the right (clicking it
-*   focuses the hour input).
+* - In daily mode, renders `[YYYY]-[MM]-[DD]`.
+* - In hourly mode, renders `[YYYY]-[MM]-[DD] [HH]:00` with a muted static `:00` suffix.
 *
-* Pressing Enter or blurring commits the normalized value (or reverts invalid
-* drafts back to the last committed value); Escape discards the draft, reverts,
-* and blurs without committing.
+* Clicking or focusing any segment selects its full text so typing replaces it
+* immediately without deleting first. Non-digits are ignored, filling a segment
+* auto-advances to the next one, and ArrowUp/ArrowDown nudge and normalize the
+* active segment. Leaving the capsule (or pressing Enter) validates and commits;
+* Escape reverts to the last committed value and blurs without committing.
 */
-function fallbackYearOf(value) {
-	const match = /^(\d{4})-\d{2}-\d{2}/.exec(value);
-	if (match !== null) {
-		const year = Number(match[1]);
-		if (year >= 1970 && year <= 9999) return year;
+const SEGMENT_MAX_LENGTH = {
+	year: 4,
+	month: 2,
+	day: 2,
+	hour: 2
+};
+function pad2$2(value) {
+	return String(value).padStart(2, "0");
+}
+function daysInMonth(year, month) {
+	return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+function splitSegments(value, defaultHour) {
+	const { date, hour } = splitDateTimeInput(value, defaultHour);
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+	if (match === null) return {
+		year: "",
+		month: "",
+		day: "",
+		hour
+	};
+	return {
+		year: match[1],
+		month: match[2],
+		day: match[3],
+		hour
+	};
+}
+function sameSegments(left, right) {
+	return left.year === right.year && left.month === right.month && left.day === right.day && left.hour === right.hour;
+}
+function formatSegments(segments, isHourly) {
+	if (segments.year === "" || segments.month === "" || segments.day === "") return "";
+	const date = `${segments.year}-${segments.month}-${segments.day}`;
+	return isHourly ? `${date} ${segments.hour}:00` : date;
+}
+function normalizeSegments(draft, committed, isHourly) {
+	const rawYear = draft.year.trim();
+	const parsedYear = /^\d{4}$/.test(rawYear) ? Number(rawYear) : NaN;
+	const yearNum = Number.isInteger(parsedYear) && parsedYear >= 1970 && parsedYear <= 9999 ? parsedYear : committed.year !== "" ? Number(committed.year) : NaN;
+	const rawMonth = draft.month.trim();
+	const parsedMonth = /^\d{1,2}$/.test(rawMonth) ? Number(rawMonth) : NaN;
+	const monthNum = Number.isInteger(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12 ? parsedMonth : committed.month !== "" ? Number(committed.month) : NaN;
+	const rawDay = draft.day.trim();
+	const parsedDay = /^\d{1,2}$/.test(rawDay) ? Number(rawDay) : NaN;
+	const validDayBase = Number.isInteger(parsedDay) && parsedDay >= 1 ? parsedDay : committed.day !== "" ? Number(committed.day) : NaN;
+	let hour = committed.hour;
+	if (isHourly) {
+		const parsedHour = parseFlexibleHourInput(draft.hour);
+		if (parsedHour !== null) hour = parsedHour;
 	}
-	return (/* @__PURE__ */ new Date()).getFullYear();
+	if (!Number.isInteger(yearNum) || !Number.isInteger(monthNum) || !Number.isInteger(validDayBase)) return {
+		year: committed.year,
+		month: committed.month,
+		day: committed.day,
+		hour
+	};
+	const finalDay = Math.min(validDayBase, daysInMonth(yearNum, monthNum));
+	return {
+		year: String(yearNum).padStart(4, "0"),
+		month: pad2$2(monthNum),
+		day: pad2$2(finalDay),
+		hour
+	};
+}
+function stepSegment(draft, committed, key, delta) {
+	const now = /* @__PURE__ */ new Date();
+	const fallbackYear = /^\d{4}$/.test(committed.year) ? Number(committed.year) : now.getFullYear();
+	const yearBase = /^\d{4}$/.test(draft.year) && Number(draft.year) >= 1970 && Number(draft.year) <= 9999 ? Number(draft.year) : fallbackYear;
+	const monthBase = /^\d{1,2}$/.test(draft.month) && Number(draft.month) >= 1 && Number(draft.month) <= 12 ? Number(draft.month) : /^\d{2}$/.test(committed.month) ? Number(committed.month) : now.getMonth() + 1;
+	const maxDayForCurrent = daysInMonth(yearBase, monthBase);
+	const dayBase = /^\d{1,2}$/.test(draft.day) && Number(draft.day) >= 1 ? Math.min(Number(draft.day), maxDayForCurrent) : /^\d{2}$/.test(committed.day) ? Math.min(Number(committed.day), maxDayForCurrent) : now.getDate();
+	const hourBase = parseFlexibleHourInput(draft.hour) ?? committed.hour;
+	let nextYear = yearBase;
+	let nextMonth = monthBase;
+	let nextDay = dayBase;
+	let nextHour = Number(hourBase);
+	if (key === "year") {
+		nextYear = Math.min(9999, Math.max(1970, yearBase + delta));
+		nextDay = Math.min(dayBase, daysInMonth(nextYear, nextMonth));
+	} else if (key === "month") {
+		nextMonth = (monthBase - 1 + delta + 12) % 12 + 1;
+		nextDay = Math.min(dayBase, daysInMonth(nextYear, nextMonth));
+	} else if (key === "day") nextDay = (dayBase - 1 + delta + maxDayForCurrent) % maxDayForCurrent + 1;
+	else nextHour = (nextHour + delta + 24) % 24;
+	return {
+		year: String(nextYear).padStart(4, "0"),
+		month: pad2$2(nextMonth),
+		day: pad2$2(nextDay),
+		hour: pad2$2(nextHour)
+	};
 }
 function blurInput(ref, event) {
 	if (ref.current !== null) ref.current.blur();
 	else event.currentTarget?.blur?.();
 }
 /**
-* Render one compact numeric date (or date + hour) capsule.
+* Render one compact segmented numeric date (or date + hour) capsule.
 * @param props - id, accessible labels, committed value, granularity, change callback, invalid flag.
-* @returns single input for daily mode, or two-segment capsule for hourly mode.
+* @returns segmented capsule container.
 */
 function DateInput({ id, ariaLabel, hourAriaLabel, value, granularity = "day", defaultHour = 0, onChange, invalid = false }) {
 	const isHourly = granularity === "hour";
-	const parts = splitDateTimeInput(value, defaultHour);
-	const committedDate = isHourly ? parts.date : value;
-	const committedHour = parts.hour;
-	const [dateDraft, setDateDraft] = (0, react.useState)(committedDate);
-	const [hourDraft, setHourDraft] = (0, react.useState)(committedHour);
-	const dateInputRef = (0, react.useRef)(null);
-	const hourInputRef = (0, react.useRef)(null);
-	const skipDateBlurRef = (0, react.useRef)(false);
-	const skipHourBlurRef = (0, react.useRef)(false);
-	(0, react.useEffect)(() => {
-		setDateDraft(committedDate);
-		setHourDraft(committedHour);
-	}, [committedDate, committedHour]);
-	const commitDate = () => {
-		const fallbackYear = fallbackYearOf(committedDate);
-		if (!isHourly) {
-			const parsed = parseFlexibleDateInput(dateDraft, fallbackYear);
-			if (parsed === null) {
-				setDateDraft(committedDate);
-				return;
-			}
-			setDateDraft(parsed);
-			if (parsed !== value) onChange(parsed);
-			return;
-		}
-		const parsedDate = parseFlexibleDateInput(dateDraft, fallbackYear);
-		if (parsedDate !== null) {
-			const nextHour = parseFlexibleHourInput(hourDraft) ?? committedHour;
-			const nextValue = `${parsedDate} ${nextHour}:00`;
-			setDateDraft(parsedDate);
-			setHourDraft(nextHour);
-			if (nextValue !== value) onChange(nextValue);
-			return;
-		}
-		const parsedDateTime = parseFlexibleDateTimeInput(dateDraft, fallbackYear, Number(committedHour));
-		if (parsedDateTime === null) {
-			setDateDraft(committedDate);
-			return;
-		}
-		const parsedParts = splitDateTimeInput(parsedDateTime, Number(committedHour));
-		setDateDraft(parsedParts.date);
-		setHourDraft(parsedParts.hour);
-		if (parsedDateTime !== value) onChange(parsedDateTime);
+	const committed = splitSegments(value, defaultHour);
+	const order = isHourly ? [
+		"year",
+		"month",
+		"day",
+		"hour"
+	] : [
+		"year",
+		"month",
+		"day"
+	];
+	const [draft, setDraft] = (0, react.useState)(committed);
+	const draftRef = (0, react.useRef)(committed);
+	const groupRef = (0, react.useRef)(null);
+	const yearRef = (0, react.useRef)(null);
+	const monthRef = (0, react.useRef)(null);
+	const dayRef = (0, react.useRef)(null);
+	const hourRef = (0, react.useRef)(null);
+	const skipBlurCommitRef = (0, react.useRef)(false);
+	const refFor = (key) => {
+		if (key === "year") return yearRef;
+		if (key === "month") return monthRef;
+		if (key === "day") return dayRef;
+		return hourRef;
 	};
-	const commitHour = () => {
-		const parsed = parseFlexibleHourInput(hourDraft);
-		if (parsed === null) {
-			setHourDraft(committedHour);
-			return;
-		}
-		setHourDraft(parsed);
-		if (committedDate === "") return;
-		const nextValue = `${committedDate} ${parsed}:00`;
+	const updateDraft = (next) => {
+		draftRef.current = next;
+		setDraft(next);
+	};
+	(0, react.useEffect)(() => {
+		if (!sameSegments(draftRef.current, committed)) updateDraft(committed);
+	}, [
+		committed.year,
+		committed.month,
+		committed.day,
+		committed.hour
+	]);
+	const commit = (current) => {
+		const normalized = normalizeSegments(current, committed, isHourly);
+		updateDraft(normalized);
+		const nextValue = formatSegments(normalized, isHourly);
+		if (nextValue === "") return;
 		if (nextValue !== value) onChange(nextValue);
 	};
-	const handleDateFocus = () => {
-		skipDateBlurRef.current = false;
+	const focusSegment = (key) => {
+		const target = refFor(key).current;
+		if (target === null) return;
+		target.focus();
+		target.select?.();
 	};
-	const handleDateChange = (event) => {
-		skipDateBlurRef.current = false;
-		setDateDraft(event.target.value);
+	const handleFocus = (event) => {
+		skipBlurCommitRef.current = false;
+		event.currentTarget?.select?.();
 	};
-	const handleDateBlur = () => {
-		if (skipDateBlurRef.current) {
-			skipDateBlurRef.current = false;
+	const handleMouseUp = (event) => {
+		event.preventDefault();
+	};
+	const handleSegmentChange = (key) => (event) => {
+		skipBlurCommitRef.current = false;
+		const raw = event.target.value;
+		const maxLen = SEGMENT_MAX_LENGTH[key];
+		const digits = raw.replace(/\D+/g, "").slice(0, maxLen);
+		if (raw !== "" && digits === "") return;
+		const prev = draftRef.current[key];
+		const next = {
+			...draftRef.current,
+			[key]: digits
+		};
+		updateDraft(next);
+		if (digits.length === maxLen && digits !== prev) {
+			const nextIndex = order.indexOf(key) + 1;
+			const nextKey = order[nextIndex];
+			if (nextKey !== void 0) focusSegment(nextKey);
+		}
+	};
+	const handleSegmentKeyDown = (key) => (event) => {
+		if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+			event.preventDefault();
+			const delta = event.key === "ArrowUp" ? 1 : -1;
+			const next = stepSegment(draftRef.current, committed, key, delta);
+			updateDraft(next);
+			event.currentTarget?.select?.();
 			return;
 		}
-		commitDate();
-	};
-	const handleDateKeyDown = (event) => {
 		if (event.key === "Enter") {
 			event.preventDefault();
-			commitDate();
-		} else if (event.key === "Escape") {
-			event.preventDefault();
-			skipDateBlurRef.current = true;
-			setDateDraft(committedDate);
-			blurInput(dateInputRef, event);
-		}
-	};
-	const handleHourFocus = () => {
-		skipHourBlurRef.current = false;
-	};
-	const handleHourChange = (event) => {
-		skipHourBlurRef.current = false;
-		setHourDraft(event.target.value);
-	};
-	const handleHourBlur = () => {
-		if (skipHourBlurRef.current) {
-			skipHourBlurRef.current = false;
+			commit(draftRef.current);
 			return;
 		}
-		commitHour();
-	};
-	const handleHourKeyDown = (event) => {
-		if (event.key === "Enter") {
+		if (event.key === "Escape") {
 			event.preventDefault();
-			commitHour();
-		} else if (event.key === "Escape") {
-			event.preventDefault();
-			skipHourBlurRef.current = true;
-			setHourDraft(committedHour);
-			blurInput(hourInputRef, event);
+			skipBlurCommitRef.current = true;
+			updateDraft(committed);
+			blurInput(refFor(key), event);
 		}
 	};
-	const focusHourInput = () => {
-		hourInputRef.current?.focus();
+	const handleGroupBlur = (event) => {
+		if (skipBlurCommitRef.current) {
+			skipBlurCommitRef.current = false;
+			return;
+		}
+		const related = event.relatedTarget;
+		if (related !== null && groupRef.current !== null && groupRef.current.contains(related)) return;
+		commit(draftRef.current);
+	};
+	const focusHour = () => {
+		focusSegment("hour");
 	};
 	const handleSuffixMouseDown = (event) => {
 		event.preventDefault();
-		focusHourInput();
+		focusHour();
 	};
-	if (!isHourly) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-		ref: dateInputRef,
+	const commonProps = {
 		type: "text",
 		inputMode: "numeric",
-		id,
-		className: "dsh-ai-usage-dateInput",
-		value: dateDraft,
-		placeholder: "YYYY-MM-DD",
 		autoComplete: "off",
 		spellCheck: false,
-		"aria-label": ariaLabel,
 		"aria-invalid": invalid,
-		onFocus: handleDateFocus,
-		onChange: handleDateChange,
-		onBlur: handleDateBlur,
-		onKeyDown: handleDateKeyDown
-	});
+		onFocus: handleFocus,
+		onMouseUp: handleMouseUp
+	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		ref: groupRef,
 		className: "dsh-ai-usage-dateInputGroup",
 		"data-invalid": invalid ? "true" : void 0,
+		onBlur: handleGroupBlur,
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-				ref: dateInputRef,
-				type: "text",
-				inputMode: "numeric",
+				...commonProps,
+				ref: yearRef,
 				id,
-				className: "dsh-ai-usage-datePartInput",
-				value: dateDraft,
-				placeholder: "YYYY-MM-DD",
-				autoComplete: "off",
-				spellCheck: false,
+				className: "dsh-ai-usage-dateSeg dsh-ai-usage-dateSegYear",
+				maxLength: 4,
+				value: draft.year,
+				placeholder: "YYYY",
 				"aria-label": ariaLabel,
-				"aria-invalid": invalid,
-				onFocus: handleDateFocus,
-				onChange: handleDateChange,
-				onBlur: handleDateBlur,
-				onKeyDown: handleDateKeyDown
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-				ref: hourInputRef,
-				type: "text",
-				inputMode: "numeric",
-				id: `${id}-hour`,
-				className: "dsh-ai-usage-dateHourInput",
-				maxLength: 2,
-				value: hourDraft,
-				placeholder: committedHour,
-				autoComplete: "off",
-				spellCheck: false,
-				"aria-label": hourAriaLabel ?? `${ariaLabel} hour`,
-				"aria-invalid": invalid,
-				onFocus: handleHourFocus,
-				onChange: handleHourChange,
-				onBlur: handleHourBlur,
-				onKeyDown: handleHourKeyDown
+				onChange: handleSegmentChange("year"),
+				onKeyDown: handleSegmentKeyDown("year")
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-dateSep",
+				"aria-hidden": "true",
+				children: "-"
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				...commonProps,
+				ref: monthRef,
+				id: `${id}-month`,
+				className: "dsh-ai-usage-dateSeg dsh-ai-usage-dateSegShort",
+				maxLength: 2,
+				value: draft.month,
+				placeholder: "MM",
+				"aria-label": `${ariaLabel} MM`,
+				onChange: handleSegmentChange("month"),
+				onKeyDown: handleSegmentKeyDown("month")
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "dsh-ai-usage-dateSep",
+				"aria-hidden": "true",
+				children: "-"
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				...commonProps,
+				ref: dayRef,
+				id: `${id}-day`,
+				className: "dsh-ai-usage-dateSeg dsh-ai-usage-dateSegShort",
+				maxLength: 2,
+				value: draft.day,
+				placeholder: "DD",
+				"aria-label": `${ariaLabel} DD`,
+				onChange: handleSegmentChange("day"),
+				onKeyDown: handleSegmentKeyDown("day")
+			}),
+			isHourly ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				...commonProps,
+				ref: hourRef,
+				id: `${id}-hour`,
+				className: "dsh-ai-usage-dateSeg dsh-ai-usage-dateSegShort dsh-ai-usage-dateSegHour",
+				maxLength: 2,
+				value: draft.hour,
+				placeholder: committed.hour,
+				"aria-label": hourAriaLabel ?? `${ariaLabel} HH`,
+				onChange: handleSegmentChange("hour"),
+				onKeyDown: handleSegmentKeyDown("hour")
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "dsh-ai-usage-dateMinuteSuffix",
 				"aria-hidden": "true",
 				onMouseDown: handleSuffixMouseDown,
-				onClick: focusHourInput,
+				onClick: focusHour,
 				children: ":00"
-			})
+			})] }) : null
 		]
 	});
 }
@@ -5845,44 +5867,6 @@ const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-dateInput {
-  box-sizing: border-box;
-  flex: none;
-  width: 108px;
-  height: 34px;
-  padding: 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-md);
-  background-color: var(--dsw-alias-bg-layer-3);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-dateInput::placeholder {
-  color: var(--dsw-alias-label-tertiary);
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-dateInput:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-
-.dsh-ai-usage-dateInput:focus,
-.dsh-ai-usage-dateInput:focus-visible {
-  border-color: var(--dsw-alias-state-business-primary);
-  outline: none;
-}
-
-.dsh-ai-usage-dateInput[aria-invalid='true'] {
-  border-color: var(--dsw-alias-state-error-primary);
-}
-
 .dsh-ai-usage-dateInputGroup {
   display: inline-flex;
   flex: none;
@@ -5915,9 +5899,8 @@ const USAGE_PAGE_CSS = `
   border-color: var(--dsw-alias-state-error-primary);
 }
 
-.dsh-ai-usage-datePartInput {
+.dsh-ai-usage-dateSeg {
   box-sizing: border-box;
-  width: 84px;
   height: 100%;
   padding: 0;
   border: 0;
@@ -5928,30 +5911,37 @@ const USAGE_PAGE_CSS = `
   text-align: center;
 }
 
-.dsh-ai-usage-datePartInput::placeholder,
-.dsh-ai-usage-dateHourInput::placeholder {
+.dsh-ai-usage-dateSegYear {
+  width: 36px;
+}
+
+.dsh-ai-usage-dateSegShort {
+  width: 19px;
+}
+
+.dsh-ai-usage-dateSegHour {
+  margin-left: 6px;
+  text-align: right;
+}
+
+.dsh-ai-usage-dateSeg::placeholder {
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-datePartInput:focus,
-.dsh-ai-usage-datePartInput:focus-visible,
-.dsh-ai-usage-dateHourInput:focus,
-.dsh-ai-usage-dateHourInput:focus-visible {
+.dsh-ai-usage-dateSeg::selection {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 28%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-dateSeg:focus,
+.dsh-ai-usage-dateSeg:focus-visible {
   outline: none;
 }
 
-.dsh-ai-usage-dateHourInput {
-  box-sizing: border-box;
-  width: 20px;
-  height: 100%;
-  margin-left: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+.dsh-ai-usage-dateSep {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  user-select: none;
 }
 
 .dsh-ai-usage-dateMinuteSuffix {

@@ -113,44 +113,6 @@ export const USAGE_PAGE_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-dateInput {
-  box-sizing: border-box;
-  flex: none;
-  width: 108px;
-  height: 34px;
-  padding: 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-md);
-  background-color: var(--dsw-alias-bg-layer-3);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.dsh-ai-usage-dateInput::placeholder {
-  color: var(--dsw-alias-label-tertiary);
-}
-
-@media (hover: hover) {
-  .dsh-ai-usage-dateInput:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-
-.dsh-ai-usage-dateInput:focus,
-.dsh-ai-usage-dateInput:focus-visible {
-  border-color: var(--dsw-alias-state-business-primary);
-  outline: none;
-}
-
-.dsh-ai-usage-dateInput[aria-invalid='true'] {
-  border-color: var(--dsw-alias-state-error-primary);
-}
-
 .dsh-ai-usage-dateInputGroup {
   display: inline-flex;
   flex: none;
@@ -183,9 +145,8 @@ export const USAGE_PAGE_CSS = `
   border-color: var(--dsw-alias-state-error-primary);
 }
 
-.dsh-ai-usage-datePartInput {
+.dsh-ai-usage-dateSeg {
   box-sizing: border-box;
-  width: 84px;
   height: 100%;
   padding: 0;
   border: 0;
@@ -196,30 +157,37 @@ export const USAGE_PAGE_CSS = `
   text-align: center;
 }
 
-.dsh-ai-usage-datePartInput::placeholder,
-.dsh-ai-usage-dateHourInput::placeholder {
+.dsh-ai-usage-dateSegYear {
+  width: 36px;
+}
+
+.dsh-ai-usage-dateSegShort {
+  width: 19px;
+}
+
+.dsh-ai-usage-dateSegHour {
+  margin-left: 6px;
+  text-align: right;
+}
+
+.dsh-ai-usage-dateSeg::placeholder {
   color: var(--dsw-alias-label-tertiary);
 }
 
-.dsh-ai-usage-datePartInput:focus,
-.dsh-ai-usage-datePartInput:focus-visible,
-.dsh-ai-usage-dateHourInput:focus,
-.dsh-ai-usage-dateHourInput:focus-visible {
+.dsh-ai-usage-dateSeg::selection {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 28%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-ai-usage-dateSeg:focus,
+.dsh-ai-usage-dateSeg:focus-visible {
   outline: none;
 }
 
-.dsh-ai-usage-dateHourInput {
-  box-sizing: border-box;
-  width: 20px;
-  height: 100%;
-  margin-left: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+.dsh-ai-usage-dateSep {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  user-select: none;
 }
 
 .dsh-ai-usage-dateMinuteSuffix {
