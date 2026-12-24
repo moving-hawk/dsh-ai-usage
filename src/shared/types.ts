@@ -34,7 +34,8 @@ export interface RawTokenUsage {
  * One UTC-hour bucket keyed by hour, provider, model, and normalized workdir
  * (the workdir dimension is omitted from the key for the uncategorized `''`
  * bucket so old ledgers keep their keys).
- * Ledger rows are append-only: deleting a session never decrements them.
+ * Deleting a session never decrements rows; only a same-`(turn, step)`
+ * settlement replacement corrects the superseded sample in its bucket.
  */
 export interface HourBucket extends TokenCounts {
   /** UTC hour start in epoch milliseconds. */
@@ -60,11 +61,47 @@ export interface SessionCursor {
   lastSeq: number
   lastProvider?: string
   lastModel?: string
+  /**
+   * Newest usage settlement of one `(turn, step)` when that settlement is
+   * still replaceable under DSH token-meter's replacement-slot semantics.
+   * Absent when the slot is closed or when the session had no such event.
+   */
+  replacement?: ReplacementSlot
+  /**
+   * True when `replacement` reflects replacement-slot semantics for every
+   * event this cursor has accounted through `lastSeq`. Cursors written by
+   * older plugin versions omit it; a history scan derives their active slot
+   * from the already-accounted events without recounting them.
+   */
+  replacementTracked?: boolean
   /** Persisted event count observed by the last complete history scan. */
   scannedEventCount?: number
   /** Persisted artifact size in bytes observed by the last complete history scan. */
   scannedSizeBytes?: number
   updatedAt: number
+}
+
+/**
+ * One recorded settlement that a later settlement of the same `(turn, step)`
+ * may replace (mirrors token-meter v3's `last` slot). The ledger keeps the
+ * bucket identity and contribution so a replacement corrects the bucket that
+ * the earlier settlement was written to.
+ */
+export interface ReplacementSlot {
+  turn: number
+  step: number
+  usage: RawTokenUsage
+  hourEpochMs: number
+  provider: string
+  model: string
+  workdir?: string
+  /**
+   * True when this slot was reconstructed from a legacy cursor by replaying
+   * history with the current workdir resolver. Its recorded workdir may not
+   * match the bucket that actually holds the contribution, so deductions must
+   * verify the target bucket and reject ambiguous workdir candidates.
+   */
+  inferred?: boolean
 }
 
 /** Price per 1M tokens in USD. */

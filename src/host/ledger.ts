@@ -6,7 +6,7 @@
  * idempotency lives in the persisted cursor (`lastSeq`).
  */
 
-import type { HourBucket, RawTokenUsage, SessionCursor } from '../shared/types.ts'
+import type { HourBucket, RawTokenUsage, ReplacementSlot, SessionCursor } from '../shared/types.ts'
 import { normalizeWorkdir } from '../shared/workdir.ts'
 import type {
   LegacyGlobalLike,
@@ -71,7 +71,12 @@ function cloneBucket(bucket: HourBucket): HourBucket {
 }
 
 function cloneCursor(cursor: SessionCursor): SessionCursor {
-  return { ...cursor }
+  return {
+    ...cursor,
+    ...(cursor.replacement === undefined
+      ? {}
+      : { replacement: { ...cursor.replacement, usage: { ...cursor.replacement.usage } } }),
+  }
 }
 
 function clonePendingBatch(batch: PendingLedgerBatch): PendingLedgerBatch {
@@ -197,7 +202,7 @@ export class StorageDomainLedgerStore implements LedgerStore {
     }
     const cursors: SessionCursor[] = []
     for (const [, value] of this.tables.cursors.entries()) {
-      cursors.push({ ...value })
+      cursors.push(cloneCursor(value))
     }
     return { buckets, cursors }
   }
@@ -261,6 +266,15 @@ export interface UsageLedgerEvent {
   time: number
   provider?: string
   model?: string
+  /** Step coordinate; with `step`, the event participates in a replacement slot. */
+  turn?: number
+  step?: number
+  /**
+   * Whether this settlement closes its replacement slot (an
+   * `assistant/attempt` whose stream reached a `finish` chunk). Ignored
+   * without a valid `turn`/`step`.
+   */
+  closesReplacement?: boolean
   /**
    * Normalized/resolved session workdir. Omitted or blank means uncategorized
    * (`''`), which is stored as a bucket without a `workdir` field.
@@ -306,6 +320,94 @@ function cleanLabel(value: unknown): string | undefined {
 function nonNegative(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
   return value
+}
+
+function sanitizedUsage(usage: RawTokenUsage): Required<RawTokenUsage> {
+  return {
+    inputTokens: nonNegative(usage.inputTokens),
+    outputTokens: nonNegative(usage.outputTokens),
+    cacheReadTokens: nonNegative(usage.cacheReadTokens),
+    cacheWriteTokens: nonNegative(usage.cacheWriteTokens),
+    reasoningTokens: nonNegative(usage.reasoningTokens),
+  }
+}
+
+/** `undefined` unless both coordinates are valid non-negative integers. */
+function replacementCoords(turn: unknown, step: unknown): { turn: number; step: number } | undefined {
+  if (typeof turn !== 'number' || !Number.isInteger(turn) || turn < 0) return undefined
+  if (typeof step !== 'number' || !Number.isInteger(step) || step < 0) return undefined
+  return { turn, step }
+}
+
+/** Subtract one recorded settlement from a bucket (replacement semantics). */
+function removeUsage(bucket: HourBucket, usage: RawTokenUsage): HourBucket {
+  return {
+    ...bucket,
+    inputTokens: Math.max(0, bucket.inputTokens - nonNegative(usage.inputTokens)),
+    outputTokens: Math.max(0, bucket.outputTokens - nonNegative(usage.outputTokens)),
+    cacheReadTokens: Math.max(0, bucket.cacheReadTokens - nonNegative(usage.cacheReadTokens)),
+    cacheWriteTokens: Math.max(0, bucket.cacheWriteTokens - nonNegative(usage.cacheWriteTokens)),
+    reasoningTokens: Math.max(0, bucket.reasoningTokens - nonNegative(usage.reasoningTokens)),
+    requests: Math.max(0, bucket.requests - 1),
+  }
+}
+
+/**
+ * Whether a bucket can fully contain one settlement's contribution. A bucket
+ * with a single request must match every token count exactly; with several
+ * requests it only has to be at least as large as the contribution.
+ */
+function bucketCanContainUsage(bucket: HourBucket, usage: RawTokenUsage): boolean {
+  const expected = sanitizedUsage(usage)
+  if (
+    bucket.requests < 1
+    || bucket.inputTokens < expected.inputTokens
+    || bucket.outputTokens < expected.outputTokens
+    || bucket.cacheReadTokens < expected.cacheReadTokens
+    || bucket.cacheWriteTokens < expected.cacheWriteTokens
+    || bucket.reasoningTokens < expected.reasoningTokens
+  ) {
+    return false
+  }
+  if (bucket.requests !== 1) return true
+  return bucket.inputTokens === expected.inputTokens
+    && bucket.outputTokens === expected.outputTokens
+    && bucket.cacheReadTokens === expected.cacheReadTokens
+    && bucket.cacheWriteTokens === expected.cacheWriteTokens
+    && bucket.reasoningTokens === expected.reasoningTokens
+}
+
+/**
+ * Whether `previous` may be subtracted from the bucket at `key`.
+ *
+ * An inferred slot was rebuilt from history with the current workdir
+ * resolver, which may no longer resolve the same workdir as when the sample
+ * was recorded. Require the target bucket to contain the contribution and to
+ * be the only bucket at that hour and route able to do so; otherwise a
+ * deleted or unrelated session's bucket could be deducted.
+ */
+function canSubtractReplacement(
+  buckets: ReadonlyMap<string, HourBucket>,
+  key: string,
+  previous: ReplacementSlot,
+): boolean {
+  const target = buckets.get(key)
+  if (target === undefined || !bucketCanContainUsage(target, previous.usage)) return false
+  if (previous.inferred !== true) return true
+  let candidates = 0
+  for (const bucket of buckets.values()) {
+    if (
+      bucket.hourEpochMs !== previous.hourEpochMs
+      || bucket.provider !== previous.provider
+      || bucket.model !== previous.model
+      || !bucketCanContainUsage(bucket, previous.usage)
+    ) {
+      continue
+    }
+    candidates += 1
+    if (candidates > 1) return false
+  }
+  return candidates === 1
 }
 
 function scanWatermarkValue(value: unknown): number | undefined {
@@ -481,8 +583,10 @@ export class UsageLedger {
    * Record one usage event. Events whose seq was already accounted for are
    * ignored, making history scans and real-time delivery idempotent.
    *
-   * Missing provider/model fall back to the session cursor's `lastProvider` /
-   * `lastModel`, then to `unknown`. The bucket count only ever grows.
+ * Missing provider/model fall back to the session cursor's `lastProvider` /
+ * `lastModel`, then to `unknown`. Rows otherwise only accumulate; the sole
+ * correcting write replaces the sample of an earlier same-`(turn, step)`
+ * settlement, matching token-meter v3.
    * @param event - usage event with session id, seq, time, and route.
    * @returns whether the event was newly recorded, plus the updated rows.
    */
@@ -508,27 +612,57 @@ export class UsageLedger {
     const time = Number.isFinite(event.time) ? event.time : now
     const hourEpochMs = Math.floor(time / HOUR_MS) * HOUR_MS
     const key = hourBucketKey(hourEpochMs, provider, model, workdir)
+    const usage = sanitizedUsage(event.usage ?? {})
+    const coords = replacementCoords(event.turn, event.step)
+    const previous = coords === undefined
+      ? undefined
+      : cursor?.replacement !== undefined
+        && cursor.replacement.turn === coords.turn
+        && cursor.replacement.step === coords.step
+        ? cursor.replacement
+        : undefined
+    let correctedKey: string | undefined
+    if (previous !== undefined) {
+      const previousKey = hourBucketKey(previous.hourEpochMs, previous.provider, previous.model, previous.workdir)
+      const previousBucket = buckets.get(previousKey)
+      if (previousBucket !== undefined && canSubtractReplacement(buckets, previousKey, previous)) {
+        buckets.set(previousKey, removeUsage(previousBucket, previous.usage))
+        correctedKey = previousKey
+      }
+    }
     const existing = buckets.get(key)
-    const usage = event.usage ?? {}
 
     const bucket: HourBucket = {
       hourEpochMs,
       provider,
       model,
       ...(workdir === '' ? {} : { workdir }),
-      inputTokens: (existing?.inputTokens ?? 0) + nonNegative(usage.inputTokens),
-      outputTokens: (existing?.outputTokens ?? 0) + nonNegative(usage.outputTokens),
-      cacheReadTokens: (existing?.cacheReadTokens ?? 0) + nonNegative(usage.cacheReadTokens),
-      cacheWriteTokens: (existing?.cacheWriteTokens ?? 0) + nonNegative(usage.cacheWriteTokens),
-      reasoningTokens: (existing?.reasoningTokens ?? 0) + nonNegative(usage.reasoningTokens),
+      inputTokens: (existing?.inputTokens ?? 0) + usage.inputTokens,
+      outputTokens: (existing?.outputTokens ?? 0) + usage.outputTokens,
+      cacheReadTokens: (existing?.cacheReadTokens ?? 0) + usage.cacheReadTokens,
+      cacheWriteTokens: (existing?.cacheWriteTokens ?? 0) + usage.cacheWriteTokens,
+      reasoningTokens: (existing?.reasoningTokens ?? 0) + usage.reasoningTokens,
       requests: (existing?.requests ?? 0) + 1,
       updatedAt: now,
     }
+    const replacement: ReplacementSlot | undefined = coords === undefined
+      ? cursor?.replacement
+      : event.closesReplacement === true
+        ? undefined
+        : { turn: coords.turn, step: coords.step, usage, hourEpochMs, provider, model, ...(workdir === '' ? {} : { workdir }) }
+    // Only a cursor created before any accounted usage, or one already
+    // tracking slots, gains slot semantics from this event. An old cursor
+    // with accounted events must be upgraded from its history first.
+    const replacementTracked = cursor === undefined
+      || cursor.lastSeq < 0
+      || cursor.replacementTracked === true
     const nextCursor: SessionCursor = {
       sessionId,
       lastSeq: event.seq,
       lastProvider: provider,
       lastModel: model,
+      ...(replacement === undefined ? {} : { replacement }),
+      ...(replacementTracked ? { replacementTracked: true } : {}),
       ...(cursor?.scannedEventCount === undefined ? {} : { scannedEventCount: cursor.scannedEventCount }),
       ...(cursor?.scannedSizeBytes === undefined ? {} : { scannedSizeBytes: cursor.scannedSizeBytes }),
       updatedAt: now,
@@ -554,12 +688,102 @@ export class UsageLedger {
       return Promise.resolve(result)
     }
 
+    // A replacement may correct a bucket other than the one this event lands
+    // in; persist that earlier bucket's adjusted absolute snapshot too.
+    if (correctedKey !== undefined && correctedKey !== key) {
+      const adjusted = buckets.get(correctedKey)
+      if (adjusted !== undefined) this.dirtyBuckets.set(correctedKey, adjusted)
+    }
     // Coalesce by bucket key / session id: only the latest snapshot is written.
     this.dirtyBuckets.set(key, bucket)
     this.dirtyCursors.set(sessionId, nextCursor)
     const drained = this.waitForDrain()
     this.requestPump()
     return drained.then(() => result)
+  }
+
+  /**
+   * Close a session's replacement slot when DSH logs `llm/retry-started`.
+   * Like token-meter v3, the already-recorded settlement stays in the totals
+   * and the next attempt in the step is added instead of replacing it.
+   *
+   * Events at or behind the session's last accounted seq are ignored so a
+   * history rescan cannot clear a newer slot. The retry event does not
+   * advance `lastSeq` (only usage settlements do).
+   * @param sessionId - session owning the retry event.
+   * @param turn - retry turn coordinate.
+   * @param step - retry step coordinate.
+   * @param seq - retry event seq.
+   */
+  clearReplacementSlot(sessionId: string, turn: number, step: number, seq: number): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('usage ledger is disposed'))
+    const id = cleanLabel(sessionId)
+    const coords = replacementCoords(turn, step)
+    if (id === undefined || coords === undefined) return Promise.resolve()
+    if (!Number.isFinite(seq) || seq < 0) return Promise.resolve()
+    const cursors = this.backfillCursors ?? this.cursors
+    const existing = cursors.get(id)
+    if (existing === undefined || seq <= existing.lastSeq) return Promise.resolve()
+    const replacement = existing.replacement
+    if (replacement === undefined
+      || replacement.turn !== coords.turn
+      || replacement.step !== coords.step) {
+      return Promise.resolve()
+    }
+    const { replacement: _closed, ...rest } = existing
+    const cursor: SessionCursor = { ...rest, updatedAt: this.clock() }
+    cursors.set(id, cursor)
+    if (this.backfilling) return Promise.resolve()
+    this.dirtyCursors.set(id, cursor)
+    const drained = this.waitForDrain()
+    this.requestPump()
+    return drained
+  }
+
+  /**
+   * Upgrade a legacy cursor's replacement-slot state from its already
+   * accounted history. The caller derives `replacement` by replaying events
+   * at or before `lastSeq` without recording them, so no bucket contribution
+   * is added or removed here: only the cursor gains the active slot and the
+   * `replacementTracked` marker. The stored slot is marked `inferred`, so a
+   * later deduction only applies after verifying the target bucket actually
+   * holds that contribution.
+   *
+   * A cursor whose `lastSeq` no longer matches, that is already tracked, or
+   * that belongs to a session whose history is being rebuilt is left alone.
+   * @param sessionId - session whose legacy cursor is upgraded.
+   * @param lastSeq - cursor `lastSeq` the derivation was based on.
+   * @param replacement - active slot at `lastSeq`, if any.
+   */
+  adoptLegacyReplacementSlot(
+    sessionId: string,
+    lastSeq: number,
+    replacement: ReplacementSlot | undefined,
+  ): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('usage ledger is disposed'))
+    if (this.backfilling) return Promise.resolve()
+    const id = cleanLabel(sessionId)
+    if (id === undefined || !Number.isFinite(lastSeq) || lastSeq < 0) return Promise.resolve()
+    const existing = this.cursors.get(id)
+    if (
+      existing === undefined
+      || existing.lastSeq !== lastSeq
+      || existing.replacementTracked === true
+    ) {
+      return Promise.resolve()
+    }
+    const { replacement: _previous, ...rest } = existing
+    const cursor: SessionCursor = {
+      ...rest,
+      ...(replacement === undefined ? {} : { replacement: { ...replacement, inferred: true } }),
+      replacementTracked: true,
+      updatedAt: this.clock(),
+    }
+    this.cursors.set(id, cursor)
+    this.dirtyCursors.set(id, cursor)
+    const drained = this.waitForDrain()
+    this.requestPump()
+    return drained
   }
 
   /**
@@ -600,6 +824,8 @@ export class UsageLedger {
       lastSeq: existing?.lastSeq ?? -1,
       ...(lastProvider === undefined ? {} : { lastProvider }),
       ...(lastModel === undefined ? {} : { lastModel }),
+      ...(existing?.replacement === undefined ? {} : { replacement: existing.replacement }),
+      ...(existing?.replacementTracked === undefined ? {} : { replacementTracked: existing.replacementTracked }),
       ...(existing?.scannedEventCount === undefined ? {} : { scannedEventCount: existing.scannedEventCount }),
       ...(existing?.scannedSizeBytes === undefined ? {} : { scannedSizeBytes: existing.scannedSizeBytes }),
       updatedAt: this.clock(),
@@ -634,6 +860,8 @@ export class UsageLedger {
       lastSeq: existing?.lastSeq ?? -1,
       ...(existing?.lastProvider === undefined ? {} : { lastProvider: existing.lastProvider }),
       ...(existing?.lastModel === undefined ? {} : { lastModel: existing.lastModel }),
+      ...(existing?.replacement === undefined ? {} : { replacement: existing.replacement }),
+      ...(existing?.replacementTracked === undefined ? {} : { replacementTracked: existing.replacementTracked }),
       ...(eventCount === undefined ? {} : { scannedEventCount: eventCount }),
       ...(sizeBytes === undefined ? {} : { scannedSizeBytes: sizeBytes }),
       updatedAt: this.clock(),

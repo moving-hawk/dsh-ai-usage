@@ -456,6 +456,7 @@ test('host passes optional sessionPersistence to the cold scan and skips unchang
     lastSeq: 1,
     lastProvider: 'openai',
     lastModel: 'gpt-4o',
+    replacementTracked: true,
     scannedEventCount: 2,
     updatedAt: 1,
   }

@@ -8,7 +8,7 @@
 - **仓库**：`https://github.com/moving-hawk/dsh-ai-usage`
 - **作者**：`moving-hawk` (`https://github.com/moving-hawk`)
 - **插件 ID / Slot Key**：`ai-usage`
-- **目标 DSH 版本**：`engines.dsh: "^0.3.0-rc.4"`
+- **目标 DSH 版本**：`engines.dsh: "^0.3.0-rc.4 || ^0.4.0-alpha.1"`（同时兼容 `0.3.0-rc.4` 与 `0.4.0-alpha.1`）
 
 ## 2. 目录结构与模块边界
 
@@ -52,9 +52,10 @@
 ## 3. 核心业务不变量
 
 1. **独立累加账本，不受 Session 删除影响**：
-   - Token 统计写入 `ctx.storageDomain` 维护的独立小时桶账本（只增不减）。
+   - Token 统计写入 `ctx.storageDomain` 维护的独立小时桶账本；删除 Session 永不扣减或回滚历史桶。
    - 每个 `assistant/message` 与 `assistant/attempt` 事件落盘后实时增量累加，以 `(sessionId, seq)` 做幂等去重。
-   - 删除 Session 文件绝不能扣减或回滚已入账的历史统计。
+   - 计费口径对齐 `token-meter` v3 的替换槽位：同一 `(turn, step)` 内未到达 `finish` 的 `assistant/attempt` 会被后续同 step 的 `assistant/message`/`assistant/attempt` 替换，只保留最后样本；`assistant/attempt` 的流到达 `finish` 分片，或同 step 出现 `llm/retry-started` 时关闭槽位，之后的样本单独累加。`0.3.0-rc.4` 旧日志的 `assistant/attempt` 没有 `finish` 分片（但已有 `llm/retry-started`）：未 `finish` 的同 step 样本仍按替换槽位只保留最后一份，独立中断的 `assistant/attempt` 仍计入。
+   - 槽位替换只校正该槽位先前写入的样本，不影响其他 Session 或小时桶。
 2. **TokenUsage 语义严格对齐 `@deepseek-ai/dsh-llm`**：
    - `inputTokens`（未命中缓存的输入）、`cacheReadTokens`、`cacheWriteTokens` 三者互不重叠，总 prompt = 三者之和。
    - `outputTokens` 包含 `reasoningTokens`（即 `reasoningTokens` 是 `outputTokens` 的子集）。
@@ -64,7 +65,7 @@
 
 ## 4. DSH 插件开发红线
 
-- **版本声明**：`package.json` 必须声明 `"engines": { "dsh": "^0.3.0-rc.4" }`。
+- **版本声明**：`package.json` 必须声明 `"engines": { "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1" }`。
 - **生命周期清理**：Host 侧所有事件监听、定时器和 `storageDomain` 句柄必须通过 `ctx.effect` / `ctx.on` 注册并正确释放。
 - **持久化规范**：业务数据使用 `ctx.storageDomain`；插件配置使用 `Config` + `ctx.configEditor`；**严禁**向 Session log 写入自定义 `type` 事件，**严禁**手动读写 `cordis.patch.yml`。
 - **Client UI 红线**：

@@ -5,7 +5,7 @@
 本插件为 DeepSeek Harness (DSH) 提供跨会话的 AI 模型 Token 消耗与 API 费用统计能力：
 - 从 `https://models.dev/api.json` 获取模型与定价信息，并做本地裁剪缓存。
 - 通过 4 级字典/归一化/关键字匹配引擎，将 DSH 实际使用的 `(provider, model)` 映射到 `models.dev` 定价条目。
-- 基于 DSH 内置的 `TokenUsage` 事件流实时累加计量，**独立持久化账本，不受 Session 文件删除影响**。
+- 基于 DSH 内置的 `TokenUsage` 事件流实时累加计量，**独立持久化账本，不受 Session 文件删除影响**；同 step 替换槽位按 `token-meter` v3 口径校正。
 - 提供符合 DSH 官方 UI 规范的独立页面（`sidebar.panellist` + `main`），支持按小时/按天、自定义时间区间、Provider 与 Model 筛选，展示趋势柱状图与总计明细。
 
 ---
@@ -42,13 +42,17 @@ export interface SessionCursor {
   lastSeq: number;           // 已入账的最大 SessionEvent.seq
   lastProvider?: string;     // 最近一次观测到的 provider（用于补齐 assistant/attempt）
   lastModel?: string;        // 最近一次观测到的 model
+  replacement?: ReplacementSlot; // 同 (turn, step) 仍可被替换的最后一次结算样本
+  replacementTracked?: boolean;  // 游标已按替换槽位语义追踪到 lastSeq
   scannedEventCount?: number; // 最近一次完整扫描时的持久化事件数（如 SQLite eventCount）
   scannedSizeBytes?: number;  // 最近一次完整扫描时的持久化字节数（如 JSONL sizeBytes）
   updatedAt: number;
 }
 ```
 
-> **不删除策略**：当某 Session 文件被用户删除时，`buckets` 中的历史计数**永不扣减**；`cursors` 仅作为已处理游标留存，不影响账本。
+`ReplacementSlot` 保存该槽位样本的 `(turn, step)`、Token 贡献，以及样本写入的桶标识（`hourEpochMs` / `provider` / `model` / `workdir`），用于把后续替换精确落到原桶。它随游标持久化，断点续扫或重启后仍能按替换语义累计。旧游标推演出的槽位带 `inferred` 标记：扣减前会校验目标桶能完整容纳该贡献（单请求桶必须计数完全相等），且同小时/路由跨 workdir 只有唯一候选桶，否则保守不扣减。
+
+> **不删除策略**：当某 Session 文件被用户删除时，`buckets` 中的历史计数**永不扣减**；`cursors` 仅作为已处理游标留存，不影响账本。槽位替换只会校正同一请求槽位先前记录的样本。
 
 ### 2.3 裁剪后的定价缓存（`PricingCatalogCache`）
 `https://models.dev/api.json` 原始体积约 6.8 MB。Host 拉取后立即裁剪，只保留计费与匹配所需字段。价格缓存使用独立 `ai_usage_pricing` 域，避免每笔计量重写整份价格表。升级时先保存新缓存，成功后再移除 `ai_usage` 的旧价格字段，不移除桶和游标。历史回放按键合并待写桶与游标。每批先持久化桶与游标的绝对值快照，再写桶及游标，成功后清除批次日志。重启先恢复未完成批次，再读取账本和回放事件，防止重复累加。关闭时停止接收刷新、等待在途请求并排空写队列，最后关闭存储域。
@@ -86,21 +90,31 @@ export interface PricingCatalogCache {
 ## 3. 数据采集与实时累加机制（`UsageIndexer`）
 
 ### 3.1 事件口径
-与 `@deepseek-ai/dsh-token-meter` 保持一致，处理两类事件：
+与 `@deepseek-ai/dsh-token-meter`（含 `0.4.0-alpha.1` 的 v3 投影）保持一致，处理三类事件：
 1. **`assistant/message`**：
    - `usage`：优先取 `event.data.usage`，缺失时取 `event.data.stream` 中最后一个 `chunk.type === 'usage'` 的 `chunk.usage`。
    - `provider / model`：取 `event.data.message.source` 中的 `{ provider, model }`，同时更新该 `sessionId` 游标的 `lastProvider / lastModel`。
 2. **`assistant/attempt`**（重试/中断的计费尝试）：
    - `usage`：取 `event.data.stream` 中最后一个 `chunk.type === 'usage'` 的 `chunk.usage`。
    - `provider / model`：优先沿用同 Session 最近的 `lastProvider / lastModel`；若仍未知则记为 `unknown`。
+   - 若流中出现 `chunk.type === 'finish'`，视为到达 `finish` 分片，结算后关闭替换槽位。
+3. **`llm/retry-started`**：
+   - 取 `data.turn` / `data.step`；与当前替换槽位同 step 时关闭槽位，已计入的样本保留，之后的 attempt/message 单独累加。该事件不推进游标的 `lastSeq`。
+
+#### 3.1.1 替换槽位（`token-meter` v3 语义）
+- 账本按 `(turn, step)` 维护“最后一次结算样本”槽位。同一 step 的新样本到达时，先扣除槽位中前一贡献再计入新样本（`requests` 同样替换），因此同一次请求中未 `finish` 的 `assistant/attempt` 不会与后续 `assistant/message` 重复计入；不同 step 正常累加。
+- `assistant/attempt` 的流到达 `finish` 分片，或同 step 出现 `llm/retry-started` 时槽位被清空，因此这两类场景下前后两个样本都会累加。
+- `0.3.0-rc.4` 旧日志的 `assistant/attempt` 没有 `finish` 分片（但已会写入 `llm/retry-started`）：未 `finish` 的同 step 样本仍按替换槽位只保留最后一份；独立中断且没有后续同 step 样本的 `assistant/attempt` 正常计入。
+- 没有合法 `turn`/`step` 的历史或合成事件不参与替换，保持原有逐事件累加行为。
 
 ### 3.2 幂等与增量流程
 - **冷启动增量回溯**：插件启动后异步执行一次 `ctx.sessionQuery.listSessions()`，并在可选服务 `ctx.sessionPersistence` 可用时批量获取持久化元数据（`eventCount` / `sizeBytes`）。
   - 对于非 live 的持久化会话，若已有 `SessionCursor` 且持久化元数据与上次完整扫描记录一致（优先比对 `eventCount`，缺失时比对 `sizeBytes`），则直接跳过 `readSession(id)`，避免每次启动全量读盘。
   - 对于新增、live、元数据有变化或缺少元数据/游标的会话，才调用 `readSession(id)`，跳过 `event.seq <= cursor.lastSeq` 的事件，将新事件累加进 `HourBucket`，并在该会话完整扫描成功后持久化最新的 `scannedEventCount` / `scannedSizeBytes`（即使该会话无新增 usage 也会记录扫描水位，供下次启动跳过）；读取失败时不更新扫描水位以便下次重试。
   - 若历史会话已被删除，不会出现在 `listSessions()` 中，已入账的 `HourBucket` 永不扣减。
+  - 旧版 `SessionCursor` 若缺少 `replacementTracked` 标记，即使持久化水位未变也会补读一次该会话事件，仅从 `seq <= lastSeq` 的历史事件只读推演重建活跃替换槽位（不重复累加已入账样本），后续 `seq > lastSeq` 的同 step 样本即可正确替换旧贡献；推演槽位带 `inferred` 标记，扣减前需通过目标桶容纳性与跨 workdir 唯一候选校验，避免 workdir 解析变化后误扣其他会话或已删会话的桶；已删除会话不会被读取，其历史桶永不扣减。
   - 冷启动扫描未完成（`listSessions()` 失败或某些会话读取失败）时，Indexer 保持 `ready = false` 并保留实时事件缓冲；Host 以指数退避（默认 2s 起、上限 60s）自动重试，插件销毁时取消待执行定时器并中止扫描。缓冲有上限（默认 10,000 条，超限丢弃最旧），依赖重试成功后重读会话日志补齐。
-- **实时增量**：监听 `ctx.on('session/event', (session, event) => ...)`，当收到 `assistant/message` 或 `assistant/attempt` 时，检查 `event.seq > cursor.lastSeq`，立即累加到对应 `HourBucket` 并持久化。对于已就绪且未处于失败隔离状态的会话，收到任意实时事件（含 `session/end-seed`、`model/selection` 等非 usage 事件）后，通过防抖调用 `sessionPersistence.stat(id)` 轻量刷新该会话的 `scannedEventCount` / `scannedSizeBytes` 水位，避免下次重启因非 usage 事件导致大日志整文件重读。
+- **实时增量**：监听 `ctx.on('session/event', (session, event) => ...)`，当收到 `assistant/message`、`assistant/attempt` 或 `llm/retry-started` 时，检查 `event.seq > cursor.lastSeq`，立即按替换槽位规则累加/校正对应 `HourBucket` 并持久化。对于已就绪且未处于失败隔离状态的会话，收到任意实时事件（含 `session/end-seed`、`model/selection` 等非 usage 事件）后，通过防抖调用 `sessionPersistence.stat(id)` 轻量刷新该会话的 `scannedEventCount` / `scannedSizeBytes` 水位，避免下次重启因非 usage 事件导致大日志整文件重读。
 - **`sessionPersistence` 响应式绑定**：保持 `sessionPersistence` 为可选依赖，通过 `ctx.inject(['sessionPersistence'], ...)` 响应式追踪服务就绪与替换；若 `sessionPersistence` 晚于首次扫描才就绪，自动排队触发一次串行补扫，避免静默退化为全量扫描或漏扫持久化历史。
 
 ---

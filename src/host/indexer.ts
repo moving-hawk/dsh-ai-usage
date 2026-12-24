@@ -4,8 +4,8 @@
  */
 
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type { IndexerStatus, RawTokenUsage } from '../shared/types.ts'
-import type { UsageLedger } from './ledger.ts'
+import type { IndexerStatus, RawTokenUsage, ReplacementSlot, SessionCursor } from '../shared/types.ts'
+import { HOUR_MS, UNKNOWN_MODEL, UNKNOWN_PROVIDER, type UsageLedger } from './ledger.ts'
 import { resolveWorkdir as defaultResolveWorkdir } from './workdir.ts'
 
 /** Minimal structural view of a persisted session event. */
@@ -51,10 +51,18 @@ export interface SessionScanMeta {
 
 /** Usage and route extracted from one session event. */
 export interface ExtractedUsage {
-  kind: 'message' | 'attempt'
+  kind: 'message' | 'attempt' | 'retry'
   usage?: RawTokenUsage
   provider?: string
   model?: string
+  /** Turn/step coordinates of an Assistant settlement or retry event. */
+  turn?: number
+  step?: number
+  /**
+   * True for an `assistant/attempt` whose stream reached a `finish` chunk,
+   * which closes the token-meter replacement slot (DSH 0.4.0-alpha.1).
+   */
+  closesReplacement?: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,6 +71,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readFiniteNonNegative(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : undefined
+}
+
+function readCoordinate(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
 }
 
 function readUsage(raw: unknown): RawTokenUsage | undefined {
@@ -125,20 +137,54 @@ export function lastStreamUsage(stream: unknown): RawTokenUsage | undefined {
 }
 
 /**
+ * Whether an embedded Assistant stream reached a `finish` chunk.
+ * @param stream - `event.data.stream` (compact `AssistantStreamRecord[]`).
+ * @returns true when any `finish` chunk is present.
+ */
+export function streamHasFinish(stream: unknown): boolean {
+  if (!Array.isArray(stream)) return false
+  for (let index = stream.length - 1; index >= 0; index -= 1) {
+    const record: unknown = stream[index]
+    if (!isRecord(record) || record.type !== 'chunk') continue
+    const chunk = record.chunk
+    if (isRecord(chunk) && chunk.type === 'finish') return true
+  }
+  return false
+}
+
+function readTurnStep(data: Record<string, unknown>): { turn?: number; step?: number } {
+  const turn = readCoordinate(data.turn)
+  const step = readCoordinate(data.step)
+  return {
+    ...(turn === undefined ? {} : { turn }),
+    ...(step === undefined ? {} : { step }),
+  }
+}
+
+/**
  * Extract usage and provider/model from an `assistant/message` or
- * `assistant/attempt` event.
+ * `assistant/attempt` event, or retry coordinates from `llm/retry-started`.
  *
  * - `assistant/message`: usage prefers `data.usage`, else the last usage chunk
  *   in `data.stream`; route comes from `data.message.source.{provider,model}`.
  * - `assistant/attempt`: usage comes from the last usage chunk in
- *   `data.stream`; route is left to the session cursor.
+ *   `data.stream`; route is left to the session cursor. An attempt whose
+ *   stream contains a `finish` chunk reports `closesReplacement: true`.
+ * - `llm/retry-started`: `{ kind: 'retry', turn, step }` with no usage.
  * @param event - session event to inspect.
  * @returns extracted usage/route, or `undefined` for unrelated events.
  */
 export function extractUsageFromSessionEvent(event: SessionEventLike): ExtractedUsage | undefined {
   if (event === null || typeof event !== 'object') return undefined
+  if (event.type === 'llm/retry-started') {
+    const data = isRecord(event.data) ? event.data : {}
+    const coords = readTurnStep(data)
+    if (coords.turn === undefined || coords.step === undefined) return undefined
+    return { kind: 'retry', turn: coords.turn, step: coords.step }
+  }
   if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return undefined
   const data = isRecord(event.data) ? event.data : {}
+  const coords = readTurnStep(data)
 
   if (event.type === 'assistant/message') {
     const usage = readUsage(data.usage) ?? lastStreamUsage(data.stream)
@@ -146,7 +192,7 @@ export function extractUsageFromSessionEvent(event: SessionEventLike): Extracted
     const source = message !== undefined && isRecord(message.source) ? message.source : undefined
     const providerRaw = source !== undefined && typeof source.provider === 'string' ? source.provider.trim() : ''
     const modelRaw = source !== undefined && typeof source.model === 'string' ? source.model.trim() : ''
-    const extracted: ExtractedUsage = { kind: 'message' }
+    const extracted: ExtractedUsage = { kind: 'message', ...coords }
     if (usage !== undefined) extracted.usage = usage
     if (providerRaw !== '') extracted.provider = providerRaw
     if (modelRaw !== '') extracted.model = modelRaw
@@ -155,7 +201,79 @@ export function extractUsageFromSessionEvent(event: SessionEventLike): Extracted
 
   const usage = lastStreamUsage(data.stream)
   if (usage === undefined) return undefined
-  return { kind: 'attempt', usage }
+  return {
+    kind: 'attempt',
+    usage,
+    ...coords,
+    ...(streamHasFinish(data.stream) ? { closesReplacement: true } : {}),
+  }
+}
+
+function fullUsage(usage: RawTokenUsage): Required<RawTokenUsage> {
+  return {
+    inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? 0,
+    cacheReadTokens: usage.cacheReadTokens ?? 0,
+    cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+    reasoningTokens: usage.reasoningTokens ?? 0,
+  }
+}
+
+/**
+ * Rebuild only the active replacement slot at `lastSeq` for a legacy cursor
+ * by replaying its already-accounted events. Nothing is recorded into a
+ * bucket, so events at or before `lastSeq` are never counted a second time.
+ * @param events - session history sorted by `seq`.
+ * @param lastSeq - highest accounted seq on the legacy cursor.
+ * @param workdir - normalized session workdir recorded on the slot.
+ * @returns the active slot at `lastSeq`, or `undefined` when closed/absent.
+ */
+function deriveLegacyReplacementSlot(
+  events: readonly SessionEventLike[],
+  lastSeq: number,
+  workdir: string,
+): ReplacementSlot | undefined {
+  let provider: string | undefined
+  let model: string | undefined
+  let replacement: ReplacementSlot | undefined
+  for (const event of events) {
+    if (!Number.isFinite(event.seq) || event.seq > lastSeq) continue
+    const extracted = extractUsageFromSessionEvent(event)
+    if (extracted === undefined) continue
+    if (extracted.kind === 'retry') {
+      if (
+        replacement !== undefined
+        && extracted.turn === replacement.turn
+        && extracted.step === replacement.step
+      ) {
+        replacement = undefined
+      }
+      continue
+    }
+    if (extracted.provider !== undefined) provider = extracted.provider
+    if (extracted.model !== undefined) model = extracted.model
+    if (extracted.usage === undefined) continue
+    if (extracted.turn === undefined || extracted.step === undefined) continue
+    if (extracted.closesReplacement === true) {
+      replacement = undefined
+      continue
+    }
+    if (!Number.isFinite(event.time)) continue
+    replacement = {
+      turn: extracted.turn,
+      step: extracted.step,
+      usage: fullUsage(extracted.usage),
+      hourEpochMs: Math.floor(event.time / HOUR_MS) * HOUR_MS,
+      provider: extracted.provider ?? provider ?? UNKNOWN_PROVIDER,
+      model: extracted.model ?? model ?? UNKNOWN_MODEL,
+      ...(workdir === '' ? {} : { workdir }),
+    }
+  }
+  return replacement
+}
+
+function needsLegacyReplacementRebuild(cursor: SessionCursor | undefined): boolean {
+  return cursor !== undefined && cursor.lastSeq >= 0 && cursor.replacementTracked !== true
 }
 
 export interface UsageIndexerOptions {
@@ -402,6 +520,7 @@ export class UsageIndexer {
               && !record.live
               && record.persisted !== false
               && cursorMatchesMeta(cursor, meta)
+              && !needsLegacyReplacementRebuild(cursor)
             ) {
               continue
             }
@@ -498,6 +617,24 @@ export class UsageIndexer {
       }
     }
     const events = [...snapshot.events].sort((left, right) => left.seq - right.seq)
+    const recordedCursor = this.ledger.getCursor(sessionId)
+    if (
+      recordedCursor !== undefined
+      && needsLegacyReplacementRebuild(recordedCursor)
+      && !this.ledger.isBackfilling
+      && !this.ledger.needsWorkdirBackfill
+    ) {
+      // A pre-slot cursor only needs its active slot reconstructed; events at
+      // or before `lastSeq` stay skipped by `recordEvent`, so replaying history
+      // cannot double count (or deduct the bucket of a deleted session).
+      const workdir = this.sessionWorkdirs.get(sessionId) ?? ''
+      const replacement = deriveLegacyReplacementSlot(events, recordedCursor.lastSeq, workdir)
+      void this.ledger
+        .adoptLegacyReplacementSlot(sessionId, recordedCursor.lastSeq, replacement)
+        .catch((error: unknown) => {
+          if (!this.abortController.signal.aborted) this.onError?.(error)
+        })
+    }
     let maxReadSeq: number | undefined
     for (const event of events) {
       if (this.abortController.signal.aborted) break
@@ -690,6 +827,14 @@ export class UsageIndexer {
     const extracted = extractUsageFromSessionEvent(event)
     if (extracted === undefined) return
 
+    if (extracted.kind === 'retry') {
+      if (extracted.turn !== undefined && extracted.step !== undefined) {
+        void this.ledger.clearReplacementSlot(sessionId, extracted.turn, extracted.step, event.seq)
+          .catch((error: unknown) => this.onError?.(error))
+      }
+      return
+    }
+
     if (extracted.usage !== undefined) {
       if (Number.isFinite(event.time) && (this.lastEventAtValue === null || event.time > this.lastEventAtValue)) {
         this.lastEventAtValue = event.time
@@ -701,6 +846,9 @@ export class UsageIndexer {
         time: event.time,
         ...(extracted.provider === undefined ? {} : { provider: extracted.provider }),
         ...(extracted.model === undefined ? {} : { model: extracted.model }),
+        ...(extracted.turn === undefined ? {} : { turn: extracted.turn }),
+        ...(extracted.step === undefined ? {} : { step: extracted.step }),
+        ...(extracted.closesReplacement === true ? { closesReplacement: true } : {}),
         ...(workdir === '' ? {} : { workdir }),
         usage: extracted.usage,
       }).catch((error: unknown) => this.onError?.(error))

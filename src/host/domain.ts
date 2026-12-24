@@ -10,7 +10,14 @@
 
 import { z } from 'zod'
 import type { DomainSpec, DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
-import type { HourBucket, PricingCatalogCache, PricingModelEntry, SessionCursor } from '../shared/types.ts'
+import type {
+  HourBucket,
+  PricingCatalogCache,
+  PricingModelEntry,
+  RawTokenUsage,
+  ReplacementSlot,
+  SessionCursor,
+} from '../shared/types.ts'
 
 const modelCostSchema = z.object({
   input: z.number(),
@@ -46,11 +53,32 @@ const hourBucketSchema: z.ZodType<HourBucket> = z.object({
   updatedAt: z.number(),
 }).strict()
 
+const rawTokenUsageSchema: z.ZodType<RawTokenUsage> = z.object({
+  inputTokens: z.number().nonnegative().optional(),
+  outputTokens: z.number().nonnegative().optional(),
+  cacheReadTokens: z.number().nonnegative().optional(),
+  cacheWriteTokens: z.number().nonnegative().optional(),
+  reasoningTokens: z.number().nonnegative().optional(),
+}).strict()
+
+const replacementSlotSchema: z.ZodType<ReplacementSlot> = z.object({
+  turn: z.number().int().nonnegative(),
+  step: z.number().int().nonnegative(),
+  usage: rawTokenUsageSchema,
+  hourEpochMs: z.number().int().nonnegative(),
+  provider: z.string(),
+  model: z.string(),
+  workdir: z.string().optional(),
+  inferred: z.boolean().optional(),
+}).strict()
+
 const sessionCursorSchema: z.ZodType<SessionCursor> = z.object({
   sessionId: z.string(),
   lastSeq: z.number().int().min(-1),
   lastProvider: z.string().optional(),
   lastModel: z.string().optional(),
+  replacement: replacementSlotSchema.optional(),
+  replacementTracked: z.boolean().optional(),
   scannedEventCount: z.number().int().nonnegative().optional(),
   scannedSizeBytes: z.number().int().nonnegative().optional(),
   updatedAt: z.number(),

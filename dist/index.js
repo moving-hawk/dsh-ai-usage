@@ -12,7 +12,7 @@ const RPC_METHODS = {
 	indexerStatus: "indexer.status"
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/util.js
+// node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
 	return Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -547,7 +547,7 @@ function constantCatch(value) {
 	return fn;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 var _a$1;
 const _zodDesc = {
 	value: void 0,
@@ -654,7 +654,7 @@ function config(newConfig) {
 	return globalConfig;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 function _getMessage() {
 	const internals = this._zod;
 	internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -769,7 +769,7 @@ function formatError(error, mapper = (issue) => issue.message) {
 	return fieldErrors;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
 	return {
 		callee: params?.callee ?? callee,
@@ -972,7 +972,7 @@ const _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 	return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 /**
 * @deprecated CUID v1 is deprecated by its authors due to information leakage
 * (timestamps embedded in the id). Use {@link cuid2} instead.
@@ -1039,10 +1039,11 @@ function datetime(args) {
 }
 const anyString = /^[\s\S]{0,}$/;
 const number$1 = /^-?\d+(?:\.\d+)?$/;
+const boolean$1 = /^(?:true|false)$/i;
 const lowercase = /^[^A-Z]*$/;
 const uppercase = /^[^a-z]*$/;
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 const $ZodCheck = /*@__PURE__*/ $constructor("$ZodCheck", (inst, def) => {
 	var _a;
 	inst._zod ?? (inst._zod = {});
@@ -1338,7 +1339,7 @@ const $ZodCheckOverwrite = /*@__PURE__*/ $constructor("$ZodCheckOverwrite", (ins
 	};
 });
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 var Doc = class {
 	constructor(args = [], closed = {}) {
 		this.content = [];
@@ -1372,14 +1373,14 @@ var Doc = class {
 	}
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 const version = {
 	major: 4,
 	minor: 6,
 	patch: 6
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 const $ZodType = /*@__PURE__*/ $constructor("$ZodType", (inst, def) => {
 	var _a;
 	inst ?? (inst = {});
@@ -1845,6 +1846,24 @@ const $ZodNumber = /*@__PURE__*/ $constructor("$ZodNumber", (inst, def) => {
 const $ZodNumberFormat = /*@__PURE__*/ $constructor("$ZodNumberFormat", (inst, def) => {
 	$ZodCheckNumberFormat.init(inst, def);
 	$ZodNumber.init(inst, def);
+});
+const $ZodBoolean = /*@__PURE__*/ $constructor("$ZodBoolean", (inst, def) => {
+	$ZodType.init(inst, def);
+	inst._zod.pattern = boolean$1;
+	inst._zod.parse = (payload, _ctx) => {
+		if (def.coerce) try {
+			payload.value = Boolean(payload.value);
+		} catch (_) {}
+		const input = payload.value;
+		if (typeof input === "boolean") return payload;
+		payload.issues.push({
+			expected: "boolean",
+			code: "invalid_type",
+			input,
+			inst
+		});
+		return payload;
+	};
 });
 const $ZodUnknown = /*@__PURE__*/ $constructor("$ZodUnknown", (inst, def) => {
 	$ZodType.init(inst, def);
@@ -2605,7 +2624,7 @@ function handleRefineResult(result, payload, input, inst) {
 	}
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/memoizer.js
+// node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
 	constructor() {
 		super(`Cannot parse a reference cycle that closes through a transform`);
@@ -2858,7 +2877,7 @@ function isBackEdge(ctx, value) {
 	return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/locales/en.js
+// node_modules/zod/v4/locales/en.js
 const error = () => {
 	const Sizable = {
 		string: {
@@ -2966,7 +2985,7 @@ function en_default() {
 	return { localeError: error() };
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 var _a;
 var $ZodRegistry = class {
 	constructor() {
@@ -3013,7 +3032,7 @@ function registry() {
 (_a = globalThis).__zod_globalRegistry ?? (_a.__zod_globalRegistry = registry());
 const globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
 	if (def.checks) def.checks = [...def.checks];
 	return def;
@@ -3312,6 +3331,13 @@ function _int(Class, params) {
 	});
 }
 // @__NO_SIDE_EFFECTS__
+function _boolean(Class, params) {
+	return new Class({
+		type: "boolean",
+		...normalizeParams(params)
+	});
+}
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
 	return new Class({ type: "unknown" });
 }
@@ -3515,7 +3541,7 @@ function _check(fn, params) {
 	return ch;
 }
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/to-json-schema.js
+// node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
 	for (const source of sources) for (const key of Reflect.ownKeys(source)) if (Object.prototype.propertyIsEnumerable.call(source, key)) assignProp(target, key, source[key]);
 	return target;
@@ -3960,7 +3986,7 @@ const createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params)
 	return finalize(ctx, schema);
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/zod/v4/core/json-schema-processors.js
 const narrowMin = (agg, key, value) => {
 	if (agg[key] === void 0 || value > agg[key]) agg[key] = value;
 };
@@ -4090,6 +4116,9 @@ const numberProcessor = (schema, ctx, _json, params) => {
 		if (first !== void 0) json.multipleOf = first;
 		if (rest.length) json.allOf = [...json.allOf ?? [], ...rest.map((m) => ({ multipleOf: m }))];
 	}
+};
+const booleanProcessor = (_schema, _ctx, json, _params) => {
+	json.type = "boolean";
 };
 const neverProcessor = (_schema, _ctx, json, _params) => {
 	json.not = {};
@@ -4279,7 +4308,7 @@ const optionalProcessor = (schema, ctx, _json, params) => {
 	seen.ref = def.innerType;
 };
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 const _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key, make) {
 	Object.defineProperty(proto, key, {
@@ -4329,7 +4358,7 @@ const initializer = (inst, issues) => {
 };
 const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, void 0, { Parent: Error });
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 const parse = /* @__PURE__ */ _parse(ZodRealError);
 const parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 const safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -4343,7 +4372,7 @@ const safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 const safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 const safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
 	if (!globalConfig.localeError) config(en_default());
 }
@@ -4838,6 +4867,14 @@ const ZodNumberFormat = /*@__PURE__*/ $constructor("ZodNumberFormat", (inst, def
 function int(params) {
 	return _int(ZodNumberFormat, params);
 }
+const ZodBoolean = /*@__PURE__*/ $constructor("ZodBoolean", (inst, def) => {
+	$ZodBoolean.init(inst, def);
+	ZodType.init(inst, def);
+	inst._zod.processJSONSchema = (ctx, json, params) => booleanProcessor(inst, ctx, json, params);
+});
+function boolean(params) {
+	return _boolean(ZodBoolean, params);
+}
 const ZodUnknown = /*@__PURE__*/ $constructor("ZodUnknown", (inst, def) => {
 	$ZodUnknown.init(inst, def);
 	ZodType.init(inst, def);
@@ -5207,11 +5244,30 @@ const hourBucketSchema = object({
 	requests: number().nonnegative(),
 	updatedAt: number()
 }).strict();
+const rawTokenUsageSchema = object({
+	inputTokens: number().nonnegative().optional(),
+	outputTokens: number().nonnegative().optional(),
+	cacheReadTokens: number().nonnegative().optional(),
+	cacheWriteTokens: number().nonnegative().optional(),
+	reasoningTokens: number().nonnegative().optional()
+}).strict();
+const replacementSlotSchema = object({
+	turn: number().int().nonnegative(),
+	step: number().int().nonnegative(),
+	usage: rawTokenUsageSchema,
+	hourEpochMs: number().int().nonnegative(),
+	provider: string(),
+	model: string(),
+	workdir: string().optional(),
+	inferred: boolean().optional()
+}).strict();
 const sessionCursorSchema = object({
 	sessionId: string(),
 	lastSeq: number().int().min(-1),
 	lastProvider: string().optional(),
 	lastModel: string().optional(),
+	replacement: replacementSlotSchema.optional(),
+	replacementTracked: boolean().optional(),
 	scannedEventCount: number().int().nonnegative().optional(),
 	scannedSizeBytes: number().int().nonnegative().optional(),
 	updatedAt: number()
@@ -5471,7 +5527,13 @@ function cloneBucket(bucket) {
 	return { ...bucket };
 }
 function cloneCursor(cursor) {
-	return { ...cursor };
+	return {
+		...cursor,
+		...cursor.replacement === void 0 ? {} : { replacement: {
+			...cursor.replacement,
+			usage: { ...cursor.replacement.usage }
+		} }
+	};
 }
 function clonePendingBatch(batch) {
 	return {
@@ -5512,7 +5574,7 @@ var StorageDomainLedgerStore = class {
 		const buckets = [];
 		for (const [, value] of this.tables.buckets.entries()) buckets.push({ ...value });
 		const cursors = [];
-		for (const [, value] of this.tables.cursors.entries()) cursors.push({ ...value });
+		for (const [, value] of this.tables.cursors.entries()) cursors.push(cloneCursor(value));
 		return {
 			buckets,
 			cursors
@@ -5573,6 +5635,68 @@ function cleanLabel(value) {
 function nonNegative(value) {
 	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
 	return value;
+}
+function sanitizedUsage(usage) {
+	return {
+		inputTokens: nonNegative(usage.inputTokens),
+		outputTokens: nonNegative(usage.outputTokens),
+		cacheReadTokens: nonNegative(usage.cacheReadTokens),
+		cacheWriteTokens: nonNegative(usage.cacheWriteTokens),
+		reasoningTokens: nonNegative(usage.reasoningTokens)
+	};
+}
+/** `undefined` unless both coordinates are valid non-negative integers. */
+function replacementCoords(turn, step) {
+	if (typeof turn !== "number" || !Number.isInteger(turn) || turn < 0) return void 0;
+	if (typeof step !== "number" || !Number.isInteger(step) || step < 0) return void 0;
+	return {
+		turn,
+		step
+	};
+}
+/** Subtract one recorded settlement from a bucket (replacement semantics). */
+function removeUsage(bucket, usage) {
+	return {
+		...bucket,
+		inputTokens: Math.max(0, bucket.inputTokens - nonNegative(usage.inputTokens)),
+		outputTokens: Math.max(0, bucket.outputTokens - nonNegative(usage.outputTokens)),
+		cacheReadTokens: Math.max(0, bucket.cacheReadTokens - nonNegative(usage.cacheReadTokens)),
+		cacheWriteTokens: Math.max(0, bucket.cacheWriteTokens - nonNegative(usage.cacheWriteTokens)),
+		reasoningTokens: Math.max(0, bucket.reasoningTokens - nonNegative(usage.reasoningTokens)),
+		requests: Math.max(0, bucket.requests - 1)
+	};
+}
+/**
+* Whether a bucket can fully contain one settlement's contribution. A bucket
+* with a single request must match every token count exactly; with several
+* requests it only has to be at least as large as the contribution.
+*/
+function bucketCanContainUsage(bucket, usage) {
+	const expected = sanitizedUsage(usage);
+	if (bucket.requests < 1 || bucket.inputTokens < expected.inputTokens || bucket.outputTokens < expected.outputTokens || bucket.cacheReadTokens < expected.cacheReadTokens || bucket.cacheWriteTokens < expected.cacheWriteTokens || bucket.reasoningTokens < expected.reasoningTokens) return false;
+	if (bucket.requests !== 1) return true;
+	return bucket.inputTokens === expected.inputTokens && bucket.outputTokens === expected.outputTokens && bucket.cacheReadTokens === expected.cacheReadTokens && bucket.cacheWriteTokens === expected.cacheWriteTokens && bucket.reasoningTokens === expected.reasoningTokens;
+}
+/**
+* Whether `previous` may be subtracted from the bucket at `key`.
+*
+* An inferred slot was rebuilt from history with the current workdir
+* resolver, which may no longer resolve the same workdir as when the sample
+* was recorded. Require the target bucket to contain the contribution and to
+* be the only bucket at that hour and route able to do so; otherwise a
+* deleted or unrelated session's bucket could be deducted.
+*/
+function canSubtractReplacement(buckets, key, previous) {
+	const target = buckets.get(key);
+	if (target === void 0 || !bucketCanContainUsage(target, previous.usage)) return false;
+	if (previous.inferred !== true) return true;
+	let candidates = 0;
+	for (const bucket of buckets.values()) {
+		if (bucket.hourEpochMs !== previous.hourEpochMs || bucket.provider !== previous.provider || bucket.model !== previous.model || !bucketCanContainUsage(bucket, previous.usage)) continue;
+		candidates += 1;
+		if (candidates > 1) return false;
+	}
+	return candidates === 1;
 }
 function scanWatermarkValue(value) {
 	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
@@ -5699,7 +5823,9 @@ var UsageLedger = class UsageLedger {
 	* ignored, making history scans and real-time delivery idempotent.
 	*
 	* Missing provider/model fall back to the session cursor's `lastProvider` /
-	* `lastModel`, then to `unknown`. The bucket count only ever grows.
+	* `lastModel`, then to `unknown`. Rows otherwise only accumulate; the sole
+	* correcting write replaces the sample of an earlier same-`(turn, step)`
+	* settlement, matching token-meter v3.
 	* @param event - usage event with session id, seq, time, and route.
 	* @returns whether the event was newly recorded, plus the updated rows.
 	*/
@@ -5719,26 +5845,49 @@ var UsageLedger = class UsageLedger {
 		const time = Number.isFinite(event.time) ? event.time : now;
 		const hourEpochMs = Math.floor(time / HOUR_MS$2) * HOUR_MS$2;
 		const key = hourBucketKey(hourEpochMs, provider, model, workdir);
+		const usage = sanitizedUsage(event.usage ?? {});
+		const coords = replacementCoords(event.turn, event.step);
+		const previous = coords === void 0 ? void 0 : cursor?.replacement !== void 0 && cursor.replacement.turn === coords.turn && cursor.replacement.step === coords.step ? cursor.replacement : void 0;
+		let correctedKey;
+		if (previous !== void 0) {
+			const previousKey = hourBucketKey(previous.hourEpochMs, previous.provider, previous.model, previous.workdir);
+			const previousBucket = buckets.get(previousKey);
+			if (previousBucket !== void 0 && canSubtractReplacement(buckets, previousKey, previous)) {
+				buckets.set(previousKey, removeUsage(previousBucket, previous.usage));
+				correctedKey = previousKey;
+			}
+		}
 		const existing = buckets.get(key);
-		const usage = event.usage ?? {};
 		const bucket = {
 			hourEpochMs,
 			provider,
 			model,
 			...workdir === "" ? {} : { workdir },
-			inputTokens: (existing?.inputTokens ?? 0) + nonNegative(usage.inputTokens),
-			outputTokens: (existing?.outputTokens ?? 0) + nonNegative(usage.outputTokens),
-			cacheReadTokens: (existing?.cacheReadTokens ?? 0) + nonNegative(usage.cacheReadTokens),
-			cacheWriteTokens: (existing?.cacheWriteTokens ?? 0) + nonNegative(usage.cacheWriteTokens),
-			reasoningTokens: (existing?.reasoningTokens ?? 0) + nonNegative(usage.reasoningTokens),
+			inputTokens: (existing?.inputTokens ?? 0) + usage.inputTokens,
+			outputTokens: (existing?.outputTokens ?? 0) + usage.outputTokens,
+			cacheReadTokens: (existing?.cacheReadTokens ?? 0) + usage.cacheReadTokens,
+			cacheWriteTokens: (existing?.cacheWriteTokens ?? 0) + usage.cacheWriteTokens,
+			reasoningTokens: (existing?.reasoningTokens ?? 0) + usage.reasoningTokens,
 			requests: (existing?.requests ?? 0) + 1,
 			updatedAt: now
 		};
+		const replacement = coords === void 0 ? cursor?.replacement : event.closesReplacement === true ? void 0 : {
+			turn: coords.turn,
+			step: coords.step,
+			usage,
+			hourEpochMs,
+			provider,
+			model,
+			...workdir === "" ? {} : { workdir }
+		};
+		const replacementTracked = cursor === void 0 || cursor.lastSeq < 0 || cursor.replacementTracked === true;
 		const nextCursor = {
 			sessionId,
 			lastSeq: event.seq,
 			lastProvider: provider,
 			lastModel: model,
+			...replacement === void 0 ? {} : { replacement },
+			...replacementTracked ? { replacementTracked: true } : {},
 			...cursor?.scannedEventCount === void 0 ? {} : { scannedEventCount: cursor.scannedEventCount },
 			...cursor?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: cursor.scannedSizeBytes },
 			updatedAt: now
@@ -5756,11 +5905,89 @@ var UsageLedger = class UsageLedger {
 			if (previousLastSeq !== void 0 && event.seq <= previousLastSeq) this.addBackfillDeduction(hourEpochMs, provider, model, usage, now);
 			return Promise.resolve(result);
 		}
+		if (correctedKey !== void 0 && correctedKey !== key) {
+			const adjusted = buckets.get(correctedKey);
+			if (adjusted !== void 0) this.dirtyBuckets.set(correctedKey, adjusted);
+		}
 		this.dirtyBuckets.set(key, bucket);
 		this.dirtyCursors.set(sessionId, nextCursor);
 		const drained = this.waitForDrain();
 		this.requestPump();
 		return drained.then(() => result);
+	}
+	/**
+	* Close a session's replacement slot when DSH logs `llm/retry-started`.
+	* Like token-meter v3, the already-recorded settlement stays in the totals
+	* and the next attempt in the step is added instead of replacing it.
+	*
+	* Events at or behind the session's last accounted seq are ignored so a
+	* history rescan cannot clear a newer slot. The retry event does not
+	* advance `lastSeq` (only usage settlements do).
+	* @param sessionId - session owning the retry event.
+	* @param turn - retry turn coordinate.
+	* @param step - retry step coordinate.
+	* @param seq - retry event seq.
+	*/
+	clearReplacementSlot(sessionId, turn, step, seq) {
+		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
+		const id = cleanLabel(sessionId);
+		const coords = replacementCoords(turn, step);
+		if (id === void 0 || coords === void 0) return Promise.resolve();
+		if (!Number.isFinite(seq) || seq < 0) return Promise.resolve();
+		const cursors = this.backfillCursors ?? this.cursors;
+		const existing = cursors.get(id);
+		if (existing === void 0 || seq <= existing.lastSeq) return Promise.resolve();
+		const replacement = existing.replacement;
+		if (replacement === void 0 || replacement.turn !== coords.turn || replacement.step !== coords.step) return Promise.resolve();
+		const { replacement: _closed, ...rest } = existing;
+		const cursor = {
+			...rest,
+			updatedAt: this.clock()
+		};
+		cursors.set(id, cursor);
+		if (this.backfilling) return Promise.resolve();
+		this.dirtyCursors.set(id, cursor);
+		const drained = this.waitForDrain();
+		this.requestPump();
+		return drained;
+	}
+	/**
+	* Upgrade a legacy cursor's replacement-slot state from its already
+	* accounted history. The caller derives `replacement` by replaying events
+	* at or before `lastSeq` without recording them, so no bucket contribution
+	* is added or removed here: only the cursor gains the active slot and the
+	* `replacementTracked` marker. The stored slot is marked `inferred`, so a
+	* later deduction only applies after verifying the target bucket actually
+	* holds that contribution.
+	*
+	* A cursor whose `lastSeq` no longer matches, that is already tracked, or
+	* that belongs to a session whose history is being rebuilt is left alone.
+	* @param sessionId - session whose legacy cursor is upgraded.
+	* @param lastSeq - cursor `lastSeq` the derivation was based on.
+	* @param replacement - active slot at `lastSeq`, if any.
+	*/
+	adoptLegacyReplacementSlot(sessionId, lastSeq, replacement) {
+		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
+		if (this.backfilling) return Promise.resolve();
+		const id = cleanLabel(sessionId);
+		if (id === void 0 || !Number.isFinite(lastSeq) || lastSeq < 0) return Promise.resolve();
+		const existing = this.cursors.get(id);
+		if (existing === void 0 || existing.lastSeq !== lastSeq || existing.replacementTracked === true) return Promise.resolve();
+		const { replacement: _previous, ...rest } = existing;
+		const cursor = {
+			...rest,
+			...replacement === void 0 ? {} : { replacement: {
+				...replacement,
+				inferred: true
+			} },
+			replacementTracked: true,
+			updatedAt: this.clock()
+		};
+		this.cursors.set(id, cursor);
+		this.dirtyCursors.set(id, cursor);
+		const drained = this.waitForDrain();
+		this.requestPump();
+		return drained;
 	}
 	/**
 	* Learn a session's route without accounting usage (e.g. an
@@ -5788,6 +6015,8 @@ var UsageLedger = class UsageLedger {
 			lastSeq: existing?.lastSeq ?? -1,
 			...lastProvider === void 0 ? {} : { lastProvider },
 			...lastModel === void 0 ? {} : { lastModel },
+			...existing?.replacement === void 0 ? {} : { replacement: existing.replacement },
+			...existing?.replacementTracked === void 0 ? {} : { replacementTracked: existing.replacementTracked },
 			...existing?.scannedEventCount === void 0 ? {} : { scannedEventCount: existing.scannedEventCount },
 			...existing?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: existing.scannedSizeBytes },
 			updatedAt: this.clock()
@@ -5821,6 +6050,8 @@ var UsageLedger = class UsageLedger {
 			lastSeq: existing?.lastSeq ?? -1,
 			...existing?.lastProvider === void 0 ? {} : { lastProvider: existing.lastProvider },
 			...existing?.lastModel === void 0 ? {} : { lastModel: existing.lastModel },
+			...existing?.replacement === void 0 ? {} : { replacement: existing.replacement },
+			...existing?.replacementTracked === void 0 ? {} : { replacementTracked: existing.replacementTracked },
 			...eventCount === void 0 ? {} : { scannedEventCount: eventCount },
 			...sizeBytes === void 0 ? {} : { scannedSizeBytes: sizeBytes },
 			updatedAt: this.clock()
@@ -6270,6 +6501,9 @@ function isRecord$2(value) {
 function readFiniteNonNegative(value) {
 	return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : void 0;
 }
+function readCoordinate(value) {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : void 0;
+}
 function readUsage(raw) {
 	if (!isRecord$2(raw)) return void 0;
 	const usage = {};
@@ -6320,27 +6554,65 @@ function lastStreamUsage(stream) {
 	}
 }
 /**
+* Whether an embedded Assistant stream reached a `finish` chunk.
+* @param stream - `event.data.stream` (compact `AssistantStreamRecord[]`).
+* @returns true when any `finish` chunk is present.
+*/
+function streamHasFinish(stream) {
+	if (!Array.isArray(stream)) return false;
+	for (let index = stream.length - 1; index >= 0; index -= 1) {
+		const record = stream[index];
+		if (!isRecord$2(record) || record.type !== "chunk") continue;
+		const chunk = record.chunk;
+		if (isRecord$2(chunk) && chunk.type === "finish") return true;
+	}
+	return false;
+}
+function readTurnStep(data) {
+	const turn = readCoordinate(data.turn);
+	const step = readCoordinate(data.step);
+	return {
+		...turn === void 0 ? {} : { turn },
+		...step === void 0 ? {} : { step }
+	};
+}
+/**
 * Extract usage and provider/model from an `assistant/message` or
-* `assistant/attempt` event.
+* `assistant/attempt` event, or retry coordinates from `llm/retry-started`.
 *
 * - `assistant/message`: usage prefers `data.usage`, else the last usage chunk
 *   in `data.stream`; route comes from `data.message.source.{provider,model}`.
 * - `assistant/attempt`: usage comes from the last usage chunk in
-*   `data.stream`; route is left to the session cursor.
+*   `data.stream`; route is left to the session cursor. An attempt whose
+*   stream contains a `finish` chunk reports `closesReplacement: true`.
+* - `llm/retry-started`: `{ kind: 'retry', turn, step }` with no usage.
 * @param event - session event to inspect.
 * @returns extracted usage/route, or `undefined` for unrelated events.
 */
 function extractUsageFromSessionEvent(event) {
 	if (event === null || typeof event !== "object") return void 0;
+	if (event.type === "llm/retry-started") {
+		const coords = readTurnStep(isRecord$2(event.data) ? event.data : {});
+		if (coords.turn === void 0 || coords.step === void 0) return void 0;
+		return {
+			kind: "retry",
+			turn: coords.turn,
+			step: coords.step
+		};
+	}
 	if (event.type !== "assistant/message" && event.type !== "assistant/attempt") return void 0;
 	const data = isRecord$2(event.data) ? event.data : {};
+	const coords = readTurnStep(data);
 	if (event.type === "assistant/message") {
 		const usage = readUsage(data.usage) ?? lastStreamUsage(data.stream);
 		const message = isRecord$2(data.message) ? data.message : void 0;
 		const source = message !== void 0 && isRecord$2(message.source) ? message.source : void 0;
 		const providerRaw = source !== void 0 && typeof source.provider === "string" ? source.provider.trim() : "";
 		const modelRaw = source !== void 0 && typeof source.model === "string" ? source.model.trim() : "";
-		const extracted = { kind: "message" };
+		const extracted = {
+			kind: "message",
+			...coords
+		};
 		if (usage !== void 0) extracted.usage = usage;
 		if (providerRaw !== "") extracted.provider = providerRaw;
 		if (modelRaw !== "") extracted.model = modelRaw;
@@ -6350,8 +6622,64 @@ function extractUsageFromSessionEvent(event) {
 	if (usage === void 0) return void 0;
 	return {
 		kind: "attempt",
-		usage
+		usage,
+		...coords,
+		...streamHasFinish(data.stream) ? { closesReplacement: true } : {}
 	};
+}
+function fullUsage(usage) {
+	return {
+		inputTokens: usage.inputTokens ?? 0,
+		outputTokens: usage.outputTokens ?? 0,
+		cacheReadTokens: usage.cacheReadTokens ?? 0,
+		cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+		reasoningTokens: usage.reasoningTokens ?? 0
+	};
+}
+/**
+* Rebuild only the active replacement slot at `lastSeq` for a legacy cursor
+* by replaying its already-accounted events. Nothing is recorded into a
+* bucket, so events at or before `lastSeq` are never counted a second time.
+* @param events - session history sorted by `seq`.
+* @param lastSeq - highest accounted seq on the legacy cursor.
+* @param workdir - normalized session workdir recorded on the slot.
+* @returns the active slot at `lastSeq`, or `undefined` when closed/absent.
+*/
+function deriveLegacyReplacementSlot(events, lastSeq, workdir) {
+	let provider;
+	let model;
+	let replacement;
+	for (const event of events) {
+		if (!Number.isFinite(event.seq) || event.seq > lastSeq) continue;
+		const extracted = extractUsageFromSessionEvent(event);
+		if (extracted === void 0) continue;
+		if (extracted.kind === "retry") {
+			if (replacement !== void 0 && extracted.turn === replacement.turn && extracted.step === replacement.step) replacement = void 0;
+			continue;
+		}
+		if (extracted.provider !== void 0) provider = extracted.provider;
+		if (extracted.model !== void 0) model = extracted.model;
+		if (extracted.usage === void 0) continue;
+		if (extracted.turn === void 0 || extracted.step === void 0) continue;
+		if (extracted.closesReplacement === true) {
+			replacement = void 0;
+			continue;
+		}
+		if (!Number.isFinite(event.time)) continue;
+		replacement = {
+			turn: extracted.turn,
+			step: extracted.step,
+			usage: fullUsage(extracted.usage),
+			hourEpochMs: Math.floor(event.time / HOUR_MS$2) * HOUR_MS$2,
+			provider: extracted.provider ?? provider ?? "unknown",
+			model: extracted.model ?? model ?? "unknown",
+			...workdir === "" ? {} : { workdir }
+		};
+	}
+	return replacement;
+}
+function needsLegacyReplacementRebuild(cursor) {
+	return cursor !== void 0 && cursor.lastSeq >= 0 && cursor.replacementTracked !== true;
 }
 /** Default bound on live events buffered while the cold scan is incomplete. */
 const DEFAULT_MAX_BUFFERED_EVENTS = 1e4;
@@ -6517,7 +6845,7 @@ var UsageIndexer = class {
 						const cursor = this.ledger.getCursor(sessionId);
 						const headerCwd = this.cwdFromHeader(record.header);
 						this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(headerCwd));
-						if (!workdirBackfill && !this.failedSessionIds.has(sessionId) && !record.live && record.persisted !== false && cursorMatchesMeta(cursor, meta)) continue;
+						if (!workdirBackfill && !this.failedSessionIds.has(sessionId) && !record.live && record.persisted !== false && cursorMatchesMeta(cursor, meta) && !needsLegacyReplacementRebuild(cursor)) continue;
 						try {
 							await this.readAndRecordHistory(source, sessionId, headerCwd);
 							if (this.abortController.signal.aborted) break;
@@ -6565,6 +6893,14 @@ var UsageIndexer = class {
 			if (snapshotCwd !== void 0) this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotCwd));
 		}
 		const events = [...snapshot.events].sort((left, right) => left.seq - right.seq);
+		const recordedCursor = this.ledger.getCursor(sessionId);
+		if (recordedCursor !== void 0 && needsLegacyReplacementRebuild(recordedCursor) && !this.ledger.isBackfilling && !this.ledger.needsWorkdirBackfill) {
+			const workdir = this.sessionWorkdirs.get(sessionId) ?? "";
+			const replacement = deriveLegacyReplacementSlot(events, recordedCursor.lastSeq, workdir);
+			this.ledger.adoptLegacyReplacementSlot(sessionId, recordedCursor.lastSeq, replacement).catch((error) => {
+				if (!this.abortController.signal.aborted) this.onError?.(error);
+			});
+		}
 		let maxReadSeq;
 		for (const event of events) {
 			if (this.abortController.signal.aborted) break;
@@ -6719,6 +7055,10 @@ var UsageIndexer = class {
 		if (this.stopped) return;
 		const extracted = extractUsageFromSessionEvent(event);
 		if (extracted === void 0) return;
+		if (extracted.kind === "retry") {
+			if (extracted.turn !== void 0 && extracted.step !== void 0) this.ledger.clearReplacementSlot(sessionId, extracted.turn, extracted.step, event.seq).catch((error) => this.onError?.(error));
+			return;
+		}
 		if (extracted.usage !== void 0) {
 			if (Number.isFinite(event.time) && (this.lastEventAtValue === null || event.time > this.lastEventAtValue)) this.lastEventAtValue = event.time;
 			const workdir = this.sessionWorkdirs.get(sessionId) ?? "";
@@ -6728,6 +7068,9 @@ var UsageIndexer = class {
 				time: event.time,
 				...extracted.provider === void 0 ? {} : { provider: extracted.provider },
 				...extracted.model === void 0 ? {} : { model: extracted.model },
+				...extracted.turn === void 0 ? {} : { turn: extracted.turn },
+				...extracted.step === void 0 ? {} : { step: extracted.step },
+				...extracted.closesReplacement === true ? { closesReplacement: true } : {},
 				...workdir === "" ? {} : { workdir },
 				usage: extracted.usage
 			}).catch((error) => this.onError?.(error));
