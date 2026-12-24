@@ -46,6 +46,10 @@ export interface SessionCursor {
   replacementTracked?: boolean;  // 游标已按替换槽位语义追踪到 lastSeq
   scannedEventCount?: number; // 最近一次完整扫描时的持久化事件数（如 SQLite eventCount）
   scannedSizeBytes?: number;  // 最近一次完整扫描时的持久化字节数（如 JSONL sizeBytes）
+  seedFingerprint?: string;   // seq=0 事件的稳定短指纹，用于识别同一 fork 树
+  accountedEventFingerprints?: string[]; // 本会话已入账的 usage 事件身份指纹集合
+  inheritedChecked?: boolean; // 首次扫描已检查过继承前缀（含 lastSeq 以下的缺失事件）
+  isSeeded?: boolean;         // 会话头部的 isSeeded 标记，限定去重只发生在真实 fork 树内
   updatedAt: number;
 }
 ```
@@ -53,6 +57,8 @@ export interface SessionCursor {
 `ReplacementSlot` 保存该槽位样本的 `(turn, step)`、Token 贡献，以及样本写入的桶标识（`hourEpochMs` / `provider` / `model` / `workdir`），用于把后续替换精确落到原桶。它随游标持久化，断点续扫或重启后仍能按替换语义累计。旧游标推演出的槽位带 `inferred` 标记：扣减前会校验目标桶能完整容纳该贡献（单请求桶必须计数完全相等），且同小时/路由跨 workdir 只有唯一候选桶，否则保守不扣减。
 
 > **不删除策略**：当某 Session 文件被用户删除时，`buckets` 中的历史计数**永不扣减**；`cursors` 仅作为已处理游标留存，不影响账本。槽位替换只会校正同一请求槽位先前记录的样本。
+
+> **Session fork 事件级去重与缺失父会话补计**：去重不以标量前缀长度为准，而是按 `(seedFingerprint, eventFp)` 精确识别事件。`seedFingerprint` 是 `seq=0` 事件（timestamp + type + 规范化内容）的 SHA-256 前 16 位；`eventFp` 由每条 usage 事件的 `seq`、`time`、`type`、显式 route（`provider` / `model`，来自 `assistant/message` 的 source）、`turn`、`step`、五类 Token 计数及 `finish` 标志计算（`usageEventFingerprint`，SHA-256 前 16 位）。`SessionCursor.accountedEventFingerprints` 持久化本会话实际入账的事件指纹；当任何会话准备入账一条 usage 事件时，若同一 fork 树（`seedFingerprint` 相同，且至少一方 `isSeeded` 为真，避免两个无关根会话因 `seq=0` 恰好相同而互相影响）的其他会话已记录相同 `eventFp`，则只推进本会话 `lastSeq` 与 route 上下文，**不写桶、不进入本会话替换槽位**；否则正常入账并把 `eventFp` 追加到本会话游标。该规则双向、与扫描顺序无关：`A→B→C` 任意顺序、乱序 `C.parentSession=B`、以及分支续写（同 `seq` 不同内容）都只让每个事件在树内计一次；同毫秒同 Token 但显式 route 不同的兄弟自有事件因 `eventFp` 包含 route 而不会互相去重。冷扫默认先非 seeded 再 seeded 作为良好顺序，但正确性不依赖它。会话 header 的 `inheritedEventCount > 0` 且游标 `inheritedChecked !== true` 时，即使实时事件已把 `lastSeq` 推进到继承前缀之后，冷扫仍会检查 `seq < inheritedEventCount` 的事件：未入账的补计一次，已由同树入账的跳过；扫描成功后记录 `inheritedChecked = true`、`seedFingerprint`、`isSeeded`。低序号前缀回放使用临时隔离的 route 与替换槽位：前缀内事件按自身显式 route 建立上下文，按 `(turn, step)` 只在临时槽位内替换，`llm/retry-started` 也只关闭该临时槽位；它们只增加对应桶，不覆盖较新的实时 `lastProvider` / `lastModel`，也不参与较新实时替换槽位的替换或扣减，临时状态在扫描结束后丢弃，从而保留更晚的实时上下文。实时路径收到 `seq=0` 即计算并记录 `seedFingerprint`，入账 usage 事件时同步记录 `eventFp`；若实时只见到 `seq>0`，则由冷扫补齐 `seedFingerprint`。父会话被删除后其游标和已入账指纹仍在账本中，后续 fork 仍可去重；若父会话从未入账（例如先删父会话再安装插件），继承前缀由首个扫描到的 fork 子会话补计一次。缺少 `accountedEventFingerprints` 的旧游标在列表中出现 seeded 会话时重扫一次，先把 `lastSeq` 以内历史 usage 事件指纹写回游标再回放日志，避免把已入账的继承事件重计；`workdir` 回填期间，若显式 `parentSession` 指向的旧父游标不参与本次重建且缺少逐事件指纹，可用 `lastSeq + 1` 兜底覆盖继承前缀。旧游标重建替换槽位（`deriveLegacyReplacementSlot`）对被同树覆盖的继承事件只更新 route 上下文、不更新槽位。`workdir` 回填时 staging 去重额外纳入不在本次重建列表中的已删除旧会话游标；在场待重建会话不盲用旧水位，被同树其他会话取代的旧重复记录会从基线扣除，其余未重录历史仍按原残差机制保留为未分类。
 
 ### 2.3 裁剪后的定价缓存（`PricingCatalogCache`）
 `https://models.dev/api.json` 原始体积约 6.8 MB。Host 拉取后立即裁剪，只保留计费与匹配所需字段。价格缓存使用独立 `ai_usage_pricing` 域，避免每笔计量重写整份价格表。升级时先保存新缓存，成功后再移除 `ai_usage` 的旧价格字段，不移除桶和游标。历史回放按键合并待写桶与游标。每批先持久化桶与游标的绝对值快照，再写桶及游标，成功后清除批次日志。重启先恢复未完成批次，再读取账本和回放事件，防止重复累加。关闭时停止接收刷新、等待在途请求并排空写队列，最后关闭存储域。

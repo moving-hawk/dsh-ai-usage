@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -12,7 +13,7 @@ const RPC_METHODS = {
 	indexerStatus: "indexer.status"
 };
 
-// node_modules/zod/v4/core/util.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
 	return Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -547,7 +548,7 @@ function constantCatch(value) {
 	return fn;
 }
 
-// node_modules/zod/v4/core/core.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/core.js
 var _a$1;
 const _zodDesc = {
 	value: void 0,
@@ -654,7 +655,7 @@ function config(newConfig) {
 	return globalConfig;
 }
 
-// node_modules/zod/v4/core/errors.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/errors.js
 function _getMessage() {
 	const internals = this._zod;
 	internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -769,7 +770,7 @@ function formatError(error, mapper = (issue) => issue.message) {
 	return fieldErrors;
 }
 
-// node_modules/zod/v4/core/parse.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
 	return {
 		callee: params?.callee ?? callee,
@@ -972,7 +973,7 @@ const _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 	return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 
-// node_modules/zod/v4/core/regexes.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/regexes.js
 /**
 * @deprecated CUID v1 is deprecated by its authors due to information leakage
 * (timestamps embedded in the id). Use {@link cuid2} instead.
@@ -1043,7 +1044,7 @@ const boolean$1 = /^(?:true|false)$/i;
 const lowercase = /^[^A-Z]*$/;
 const uppercase = /^[^a-z]*$/;
 
-// node_modules/zod/v4/core/checks.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/checks.js
 const $ZodCheck = /*@__PURE__*/ $constructor("$ZodCheck", (inst, def) => {
 	var _a;
 	inst._zod ?? (inst._zod = {});
@@ -1339,7 +1340,7 @@ const $ZodCheckOverwrite = /*@__PURE__*/ $constructor("$ZodCheckOverwrite", (ins
 	};
 });
 
-// node_modules/zod/v4/core/doc.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/doc.js
 var Doc = class {
 	constructor(args = [], closed = {}) {
 		this.content = [];
@@ -1373,14 +1374,14 @@ var Doc = class {
 	}
 };
 
-// node_modules/zod/v4/core/versions.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/versions.js
 const version = {
 	major: 4,
 	minor: 6,
 	patch: 6
 };
 
-// node_modules/zod/v4/core/schemas.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/schemas.js
 const $ZodType = /*@__PURE__*/ $constructor("$ZodType", (inst, def) => {
 	var _a;
 	inst ?? (inst = {});
@@ -2624,7 +2625,7 @@ function handleRefineResult(result, payload, input, inst) {
 	}
 }
 
-// node_modules/zod/v4/core/memoizer.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
 	constructor() {
 		super(`Cannot parse a reference cycle that closes through a transform`);
@@ -2877,7 +2878,7 @@ function isBackEdge(ctx, value) {
 	return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// node_modules/zod/v4/locales/en.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/locales/en.js
 const error = () => {
 	const Sizable = {
 		string: {
@@ -2985,7 +2986,7 @@ function en_default() {
 	return { localeError: error() };
 }
 
-// node_modules/zod/v4/core/registries.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/registries.js
 var _a;
 var $ZodRegistry = class {
 	constructor() {
@@ -3032,7 +3033,7 @@ function registry() {
 (_a = globalThis).__zod_globalRegistry ?? (_a.__zod_globalRegistry = registry());
 const globalRegistry = globalThis.__zod_globalRegistry;
 
-// node_modules/zod/v4/core/api.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
 	if (def.checks) def.checks = [...def.checks];
 	return def;
@@ -3541,7 +3542,7 @@ function _check(fn, params) {
 	return ch;
 }
 
-// node_modules/zod/v4/core/to-json-schema.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
 	for (const source of sources) for (const key of Reflect.ownKeys(source)) if (Object.prototype.propertyIsEnumerable.call(source, key)) assignProp(target, key, source[key]);
 	return target;
@@ -3986,7 +3987,7 @@ const createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params)
 	return finalize(ctx, schema);
 };
 
-// node_modules/zod/v4/core/json-schema-processors.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/core/json-schema-processors.js
 const narrowMin = (agg, key, value) => {
 	if (agg[key] === void 0 || value > agg[key]) agg[key] = value;
 };
@@ -4308,7 +4309,7 @@ const optionalProcessor = (schema, ctx, _json, params) => {
 	seen.ref = def.innerType;
 };
 
-// node_modules/zod/v4/classic/errors.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/errors.js
 const _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key, make) {
 	Object.defineProperty(proto, key, {
@@ -4358,7 +4359,7 @@ const initializer = (inst, issues) => {
 };
 const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, void 0, { Parent: Error });
 
-// node_modules/zod/v4/classic/parse.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/parse.js
 const parse = /* @__PURE__ */ _parse(ZodRealError);
 const parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 const safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -4372,7 +4373,7 @@ const safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 const safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 const safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// node_modules/zod/v4/classic/schemas.js
+// ../../../../../usr/lib/deepseek-harness/node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
 	if (!globalConfig.localeError) config(en_default());
 }
@@ -5270,6 +5271,10 @@ const sessionCursorSchema = object({
 	replacementTracked: boolean().optional(),
 	scannedEventCount: number().int().nonnegative().optional(),
 	scannedSizeBytes: number().int().nonnegative().optional(),
+	seedFingerprint: string().optional(),
+	accountedEventFingerprints: array(string()).optional(),
+	inheritedChecked: boolean().optional(),
+	isSeeded: boolean().optional(),
 	updatedAt: number()
 }).strict();
 const pendingLedgerBatchSchema = object({
@@ -5507,6 +5512,13 @@ function normalizeWorkdir(raw) {
 }
 
 // src/host/ledger.ts
+/**
+* Append-only usage ledger: UTC-hour buckets plus per-session cursors.
+*
+* The ledger is the Host's independent record of token consumption. It never
+* removes or decrements rows when a session disappears; `(sessionId, seq)`
+* idempotency lives in the persisted cursor (`lastSeq`).
+*/
 const HOUR_MS$2 = 36e5;
 /** Provider/model placeholder used when neither the event nor the cursor knows the route. */
 const UNKNOWN_PROVIDER = "unknown";
@@ -5532,7 +5544,8 @@ function cloneCursor(cursor) {
 		...cursor.replacement === void 0 ? {} : { replacement: {
 			...cursor.replacement,
 			usage: { ...cursor.replacement.usage }
-		} }
+		} },
+		...cursor.accountedEventFingerprints === void 0 ? {} : { accountedEventFingerprints: [...cursor.accountedEventFingerprints] }
 	};
 }
 function clonePendingBatch(batch) {
@@ -5645,6 +5658,33 @@ function sanitizedUsage(usage) {
 		reasoningTokens: nonNegative(usage.reasoningTokens)
 	};
 }
+/**
+* Stable short fingerprint of one usage event. Fork-inherited events are
+* copied verbatim, so equal fingerprints identify the same event across
+* sessions in one tree; branch-local events with different content (even at
+* the same seq) stay distinct. Combine with the session's `seedFingerprint`.
+* @param input - event identity fields.
+* @returns the first 16 hex characters of the SHA-256 digest.
+*/
+function usageEventFingerprint(input) {
+	const usage = sanitizedUsage(input.usage);
+	const payload = JSON.stringify([
+		Number.isFinite(input.seq) ? input.seq : null,
+		Number.isFinite(input.time) ? input.time : null,
+		input.type,
+		cleanLabel(input.provider) ?? null,
+		cleanLabel(input.model) ?? null,
+		input.turn ?? null,
+		input.step ?? null,
+		usage.inputTokens,
+		usage.outputTokens,
+		usage.cacheReadTokens,
+		usage.cacheWriteTokens,
+		usage.reasoningTokens,
+		input.finish === true
+	]);
+	return createHash("sha256").update(payload).digest("hex").slice(0, 16);
+}
 /** `undefined` unless both coordinates are valid non-negative integers. */
 function replacementCoords(turn, step) {
 	if (typeof turn !== "number" || !Number.isInteger(turn) || turn < 0) return void 0;
@@ -5702,6 +5742,19 @@ function scanWatermarkValue(value) {
 	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
 	return Math.floor(value);
 }
+function sameStringArray(left, right) {
+	if (left === right) return true;
+	if (left === void 0 || right === void 0) return false;
+	if (left.length !== right.length) return false;
+	for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false;
+	return true;
+}
+function mergeFingerprints(existing, added) {
+	if (existing === void 0 && added === void 0) return void 0;
+	const result = [...existing ?? []];
+	for (const fingerprint of added ?? []) if (!result.includes(fingerprint)) result.push(fingerprint);
+	return result;
+}
 /**
 * In-memory authoritative ledger with a coalescing durable write queue.
 *
@@ -5733,6 +5786,10 @@ var UsageLedger = class UsageLedger {
 	backfillBaseline;
 	backfillCursorSnapshot;
 	backfillDeducted;
+	/** Sessions present in the workdir backfill scan; old cursors for others remain authoritative. */
+	backfillListedSessions;
+	/** Isolated route/replacement state for older inherited prefix replay per session. */
+	prefixReplays = /* @__PURE__ */ new Map();
 	previousBucketKeys = /* @__PURE__ */ new Set();
 	activeBatch;
 	activeDrain;
@@ -5775,6 +5832,8 @@ var UsageLedger = class UsageLedger {
 		this.backfillBaseline = void 0;
 		this.backfillCursorSnapshot = void 0;
 		this.backfillDeducted = void 0;
+		this.backfillListedSessions = void 0;
+		this.prefixReplays.clear();
 		this.previousBucketKeys.clear();
 		this.dirtyBuckets.clear();
 		this.dirtyCursors.clear();
@@ -5813,6 +5872,28 @@ var UsageLedger = class UsageLedger {
 		const bucket = this.buckets.get(hourBucketKey(hourEpochMs, provider, model, workdir));
 		return bucket === void 0 ? void 0 : cloneBucket(bucket);
 	}
+	/**
+	* Start an isolated replay of an older inherited prefix. Its route and
+	* replacement slot are transient and never read from or written to the
+	* session cursor's newer live context.
+	*/
+	beginIsolatedPrefixReplay(sessionId) {
+		const id = cleanLabel(sessionId);
+		if (id !== void 0) this.prefixReplays.set(id, {});
+	}
+	/** Discard the temporary isolated prefix context after a scan pass. */
+	endIsolatedPrefixReplay(sessionId) {
+		const id = cleanLabel(sessionId);
+		if (id !== void 0) this.prefixReplays.delete(id);
+	}
+	ensurePrefixReplayState(sessionId) {
+		let state = this.prefixReplays.get(sessionId);
+		if (state === void 0) {
+			state = {};
+			this.prefixReplays.set(sessionId, state);
+		}
+		return state;
+	}
 	/** Number of dirty bucket/cursor keys waiting for persistence. */
 	get pendingWrites() {
 		const active = this.activeBatch;
@@ -5837,17 +5918,79 @@ var UsageLedger = class UsageLedger {
 		const buckets = this.backfillBuckets ?? this.buckets;
 		const cursors = this.backfillCursors ?? this.cursors;
 		const cursor = cursors.get(sessionId);
-		if (cursor !== void 0 && event.seq <= cursor.lastSeq) return Promise.resolve({ recorded: false });
-		const provider = cleanLabel(event.provider) ?? cursor?.lastProvider ?? "unknown";
-		const model = cleanLabel(event.model) ?? cursor?.lastModel ?? "unknown";
-		const workdir = normalizeWorkdir(event.workdir);
+		const eventProvider = cleanLabel(event.provider);
+		const eventModel = cleanLabel(event.model);
+		const olderCursor = cursor !== void 0 && event.seq < cursor.lastSeq ? cursor : void 0;
+		const isolatedPrefix = event.isolatedPrefix === true && olderCursor !== void 0;
+		const prefixState = isolatedPrefix ? this.ensurePrefixReplayState(sessionId) : void 0;
+		const provider = eventProvider ?? (prefixState === void 0 ? cursor?.lastProvider : prefixState.provider) ?? "unknown";
+		const model = eventModel ?? (prefixState === void 0 ? cursor?.lastModel : prefixState.model) ?? "unknown";
+		if (prefixState !== void 0) {
+			if (eventProvider !== void 0) prefixState.provider = eventProvider;
+			if (eventModel !== void 0) prefixState.model = eventModel;
+		}
+		const nextProvider = olderCursor === void 0 ? provider : olderCursor.lastProvider;
+		const nextModel = olderCursor === void 0 ? model : olderCursor.lastModel;
 		const now = this.clock();
+		const usage = sanitizedUsage(event.usage ?? {});
+		const eventFingerprint = typeof event.eventType === "string" && event.eventType !== "" ? usageEventFingerprint({
+			seq: event.seq,
+			time: event.time,
+			type: event.eventType,
+			...event.turn === void 0 ? {} : { turn: event.turn },
+			...event.step === void 0 ? {} : { step: event.step },
+			usage,
+			finish: event.closesReplacement === true,
+			...eventProvider === void 0 ? {} : { provider: eventProvider },
+			...eventModel === void 0 ? {} : { model: eventModel }
+		}) : void 0;
+		const seedFingerprint = cleanLabel(event.seedFingerprint) ?? cursor?.seedFingerprint;
+		const isSeeded = event.isSeeded ?? cursor?.isSeeded;
+		const alreadyAccounted = eventFingerprint !== void 0 && cursor?.accountedEventFingerprints?.includes(eventFingerprint) === true;
+		if (cursor !== void 0 && event.seq <= cursor.lastSeq) {
+			if (!(event.skipAccounting === true || event.allowBelowLastSeq === true && eventFingerprint !== void 0 && !alreadyAccounted)) return Promise.resolve({ recorded: false });
+		}
+		if (alreadyAccounted) return Promise.resolve({ recorded: false });
+		if (event.skipAccounting === true || seedFingerprint !== void 0 && eventFingerprint !== void 0 && this.isUsageEventAccountedElsewhere(seedFingerprint, eventFingerprint, sessionId, isSeeded)) {
+			const replacementTracked = cursor === void 0 || cursor.lastSeq < 0 || cursor.replacementTracked === true;
+			const skippedCursor = {
+				sessionId,
+				lastSeq: Math.max(cursor?.lastSeq ?? -1, event.seq),
+				...nextProvider === void 0 ? {} : { lastProvider: nextProvider },
+				...nextModel === void 0 ? {} : { lastModel: nextModel },
+				...cursor?.replacement === void 0 ? {} : { replacement: cursor.replacement },
+				...replacementTracked ? { replacementTracked: true } : {},
+				...cursor?.scannedEventCount === void 0 ? {} : { scannedEventCount: cursor.scannedEventCount },
+				...cursor?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: cursor.scannedSizeBytes },
+				...seedFingerprint === void 0 ? {} : { seedFingerprint },
+				accountedEventFingerprints: cursor?.accountedEventFingerprints ?? [],
+				...cursor?.inheritedChecked === void 0 ? {} : { inheritedChecked: cursor.inheritedChecked },
+				...isSeeded === void 0 ? {} : { isSeeded },
+				updatedAt: now
+			};
+			cursors.set(sessionId, skippedCursor);
+			const result = {
+				recorded: false,
+				duplicate: true,
+				cursor: cloneCursor(skippedCursor)
+			};
+			if (this.backfilling) {
+				const previousLastSeq = this.backfillCursorSnapshot?.get(sessionId);
+				if (previousLastSeq !== void 0 && event.seq <= previousLastSeq) {
+					const time = Number.isFinite(event.time) ? event.time : now;
+					this.addBackfillDeduction(Math.floor(time / HOUR_MS$2) * HOUR_MS$2, provider, model, usage, now);
+				}
+			}
+			return Promise.resolve(result);
+		}
+		const workdir = normalizeWorkdir(event.workdir);
 		const time = Number.isFinite(event.time) ? event.time : now;
 		const hourEpochMs = Math.floor(time / HOUR_MS$2) * HOUR_MS$2;
 		const key = hourBucketKey(hourEpochMs, provider, model, workdir);
-		const usage = sanitizedUsage(event.usage ?? {});
 		const coords = replacementCoords(event.turn, event.step);
-		const previous = coords === void 0 ? void 0 : cursor?.replacement !== void 0 && cursor.replacement.turn === coords.turn && cursor.replacement.step === coords.step ? cursor.replacement : void 0;
+		const suppressCursorSlot = olderCursor !== void 0 && !isolatedPrefix;
+		const contextReplacement = isolatedPrefix ? prefixState?.replacement : cursor?.replacement;
+		const previous = suppressCursorSlot || coords === void 0 ? void 0 : contextReplacement !== void 0 && contextReplacement.turn === coords.turn && contextReplacement.step === coords.step ? contextReplacement : void 0;
 		let correctedKey;
 		if (previous !== void 0) {
 			const previousKey = hourBucketKey(previous.hourEpochMs, previous.provider, previous.model, previous.workdir);
@@ -5871,7 +6014,7 @@ var UsageLedger = class UsageLedger {
 			requests: (existing?.requests ?? 0) + 1,
 			updatedAt: now
 		};
-		const replacement = coords === void 0 ? cursor?.replacement : event.closesReplacement === true ? void 0 : {
+		const computedReplacement = coords === void 0 ? contextReplacement : event.closesReplacement === true ? void 0 : {
 			turn: coords.turn,
 			step: coords.step,
 			usage,
@@ -5880,16 +6023,27 @@ var UsageLedger = class UsageLedger {
 			model,
 			...workdir === "" ? {} : { workdir }
 		};
-		const replacementTracked = cursor === void 0 || cursor.lastSeq < 0 || cursor.replacementTracked === true;
+		if (isolatedPrefix && prefixState !== void 0) prefixState.replacement = computedReplacement;
+		const cursorReplacement = olderCursor !== void 0 ? cursor?.replacement : computedReplacement;
+		const replacementTracked = olderCursor !== void 0 ? olderCursor.replacementTracked === true : cursor === void 0 || cursor.lastSeq < 0 || cursor.replacementTracked === true;
+		let accountedEventFingerprints = cursor?.accountedEventFingerprints;
+		if (eventFingerprint !== void 0) {
+			if (accountedEventFingerprints === void 0) accountedEventFingerprints = [eventFingerprint];
+			else if (!accountedEventFingerprints.includes(eventFingerprint)) accountedEventFingerprints = [...accountedEventFingerprints, eventFingerprint];
+		}
 		const nextCursor = {
 			sessionId,
-			lastSeq: event.seq,
-			lastProvider: provider,
-			lastModel: model,
-			...replacement === void 0 ? {} : { replacement },
+			lastSeq: Math.max(cursor?.lastSeq ?? -1, event.seq),
+			...nextProvider === void 0 ? {} : { lastProvider: nextProvider },
+			...nextModel === void 0 ? {} : { lastModel: nextModel },
+			...cursorReplacement === void 0 ? {} : { replacement: cursorReplacement },
 			...replacementTracked ? { replacementTracked: true } : {},
 			...cursor?.scannedEventCount === void 0 ? {} : { scannedEventCount: cursor.scannedEventCount },
 			...cursor?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: cursor.scannedSizeBytes },
+			...seedFingerprint === void 0 ? {} : { seedFingerprint },
+			...accountedEventFingerprints === void 0 ? {} : { accountedEventFingerprints },
+			...cursor?.inheritedChecked === void 0 ? {} : { inheritedChecked: cursor.inheritedChecked },
+			...isSeeded === void 0 ? {} : { isSeeded },
 			updatedAt: now
 		};
 		buckets.set(key, bucket);
@@ -5927,13 +6081,20 @@ var UsageLedger = class UsageLedger {
 	* @param turn - retry turn coordinate.
 	* @param step - retry step coordinate.
 	* @param seq - retry event seq.
+	* @param options - pass `isolatedPrefix` to close only the temporary prefix slot.
 	*/
-	clearReplacementSlot(sessionId, turn, step, seq) {
+	clearReplacementSlot(sessionId, turn, step, seq, options = {}) {
 		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
 		const id = cleanLabel(sessionId);
 		const coords = replacementCoords(turn, step);
 		if (id === void 0 || coords === void 0) return Promise.resolve();
 		if (!Number.isFinite(seq) || seq < 0) return Promise.resolve();
+		if (options.isolatedPrefix === true) {
+			const state = this.ensurePrefixReplayState(id);
+			const replacement = state.replacement;
+			if (replacement !== void 0 && replacement.turn === coords.turn && replacement.step === coords.step) state.replacement = void 0;
+			return Promise.resolve();
+		}
 		const cursors = this.backfillCursors ?? this.cursors;
 		const existing = cursors.get(id);
 		if (existing === void 0 || seq <= existing.lastSeq) return Promise.resolve();
@@ -5997,13 +6158,20 @@ var UsageLedger = class UsageLedger {
 	* @param model - observed model id.
 	* @param seq - event sequence, when replaying history. A stale event
 	*   (`seq <= cursor.lastSeq`) never overwrites an already observed route.
+	* @param options - pass `isolatedPrefix` to update only the temporary prefix route.
 	*/
-	observeRoute(sessionId, provider, model, seq) {
+	observeRoute(sessionId, provider, model, seq, options = {}) {
 		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
 		const id = cleanLabel(sessionId);
 		const nextProvider = cleanLabel(provider);
 		const nextModel = cleanLabel(model);
 		if (id === void 0 || nextProvider === void 0 && nextModel === void 0) return Promise.resolve();
+		if (options.isolatedPrefix === true) {
+			const state = this.ensurePrefixReplayState(id);
+			if (nextProvider !== void 0) state.provider = nextProvider;
+			if (nextModel !== void 0) state.model = nextModel;
+			return Promise.resolve();
+		}
 		const cursors = this.backfillCursors ?? this.cursors;
 		const existing = cursors.get(id);
 		if (seq !== void 0 && existing !== void 0 && Number.isFinite(seq) && seq <= existing.lastSeq && (existing.lastProvider !== void 0 || existing.lastModel !== void 0)) return Promise.resolve();
@@ -6019,6 +6187,10 @@ var UsageLedger = class UsageLedger {
 			...existing?.replacementTracked === void 0 ? {} : { replacementTracked: existing.replacementTracked },
 			...existing?.scannedEventCount === void 0 ? {} : { scannedEventCount: existing.scannedEventCount },
 			...existing?.scannedSizeBytes === void 0 ? {} : { scannedSizeBytes: existing.scannedSizeBytes },
+			...existing?.seedFingerprint === void 0 ? {} : { seedFingerprint: existing.seedFingerprint },
+			...existing?.accountedEventFingerprints === void 0 ? {} : { accountedEventFingerprints: [...existing.accountedEventFingerprints] },
+			...existing?.inheritedChecked === void 0 ? {} : { inheritedChecked: existing.inheritedChecked },
+			...existing?.isSeeded === void 0 ? {} : { isSeeded: existing.isSeeded },
 			updatedAt: this.clock()
 		};
 		cursors.set(id, cursor);
@@ -6054,9 +6226,90 @@ var UsageLedger = class UsageLedger {
 			...existing?.replacementTracked === void 0 ? {} : { replacementTracked: existing.replacementTracked },
 			...eventCount === void 0 ? {} : { scannedEventCount: eventCount },
 			...sizeBytes === void 0 ? {} : { scannedSizeBytes: sizeBytes },
+			...existing?.seedFingerprint === void 0 ? {} : { seedFingerprint: existing.seedFingerprint },
+			...existing?.accountedEventFingerprints === void 0 ? {} : { accountedEventFingerprints: [...existing.accountedEventFingerprints] },
+			...existing?.inheritedChecked === void 0 ? {} : { inheritedChecked: existing.inheritedChecked },
+			...existing?.isSeeded === void 0 ? {} : { isSeeded: existing.isSeeded },
 			updatedAt: this.clock()
 		};
-		if (existing !== void 0 && existing.lastSeq === cursor.lastSeq && existing.lastProvider === cursor.lastProvider && existing.lastModel === cursor.lastModel && existing.scannedEventCount === cursor.scannedEventCount && existing.scannedSizeBytes === cursor.scannedSizeBytes) return Promise.resolve();
+		if (existing !== void 0 && existing.lastSeq === cursor.lastSeq && existing.lastProvider === cursor.lastProvider && existing.lastModel === cursor.lastModel && existing.scannedEventCount === cursor.scannedEventCount && existing.scannedSizeBytes === cursor.scannedSizeBytes && existing.seedFingerprint === cursor.seedFingerprint && sameStringArray(existing.accountedEventFingerprints, cursor.accountedEventFingerprints) && existing.inheritedChecked === cursor.inheritedChecked && existing.isSeeded === cursor.isSeeded) return Promise.resolve();
+		cursors.set(id, cursor);
+		if (this.backfilling) return Promise.resolve();
+		this.dirtyCursors.set(id, cursor);
+		const drained = this.waitForDrain();
+		this.requestPump();
+		return drained;
+	}
+	/**
+	* Whether another session in the same fork tree has already accounted one
+	* usage event. During a workdir backfill, old cursors for sessions absent
+	* from the rebuild list (deleted sessions) remain authoritative; cursors of
+	* sessions being rebuilt are ignored in favor of the staging state.
+	* @param seedFingerprint - `seq=0` fingerprint of the shared fork tree.
+	* @param eventFingerprint - event fingerprint to look up.
+	* @param excludeSessionId - session whose own cursor must not count.
+	* @param currentIsSeeded - whether the asking session is a fork child.
+	*/
+	isUsageEventAccountedElsewhere(seedFingerprint, eventFingerprint, excludeSessionId, currentIsSeeded) {
+		const active = this.backfillCursors ?? this.cursors;
+		for (const cursor of active.values()) {
+			if (cursor.sessionId === excludeSessionId) continue;
+			if (cursor.seedFingerprint !== seedFingerprint) continue;
+			if (currentIsSeeded !== true && cursor.isSeeded !== true) continue;
+			if (cursor.accountedEventFingerprints?.includes(eventFingerprint) === true) return true;
+		}
+		if (this.backfilling) for (const cursor of this.cursors.values()) {
+			if (cursor.sessionId === excludeSessionId) continue;
+			if (this.backfillListedSessions?.has(cursor.sessionId) === true) continue;
+			if (cursor.seedFingerprint !== seedFingerprint) continue;
+			if (currentIsSeeded !== true && cursor.isSeeded !== true) continue;
+			if (cursor.accountedEventFingerprints?.includes(eventFingerprint) === true) return true;
+		}
+		return false;
+	}
+	/**
+	* Cursor of a session excluded from the current workdir rebuild (for example
+	* a deleted parent). Used for legacy implicit coverage when that old cursor
+	* predates per-event fingerprints.
+	* @param sessionId - old session id to look up.
+	* @returns the retained old cursor, or `undefined` during a rebuild of that session.
+	*/
+	backfillRetainedCursor(sessionId) {
+		if (!this.backfilling) return void 0;
+		const id = cleanLabel(sessionId);
+		if (id === void 0) return void 0;
+		if (this.backfillListedSessions?.has(id) === true) return void 0;
+		const cursor = this.cursors.get(id);
+		return cursor === void 0 ? void 0 : cloneCursor(cursor);
+	}
+	/**
+	* Record fork-identity metadata after a complete history scan: the `seq=0`
+	* tree fingerprint, fingerprints accounted by this session, and the
+	* inherited-prefix check marker. Only an existing active cursor is updated,
+	* preserving the pre-fork behavior of not materializing empty sessions.
+	* @param sessionId - scanned session whose cursor is updated.
+	* @param metadata - identity fields observed by the scan.
+	*/
+	noteSessionIdentity(sessionId, metadata) {
+		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("usage ledger is disposed"));
+		const id = cleanLabel(sessionId);
+		if (id === void 0) return Promise.resolve();
+		const cursors = this.backfillCursors ?? this.cursors;
+		const existing = cursors.get(id);
+		if (existing === void 0) return Promise.resolve();
+		const seedFingerprint = metadata.seedFingerprint ?? existing.seedFingerprint;
+		const accountedEventFingerprints = mergeFingerprints(existing.accountedEventFingerprints, metadata.accountedEventFingerprints);
+		const inheritedChecked = metadata.inheritedChecked ?? existing.inheritedChecked;
+		const isSeeded = metadata.isSeeded ?? existing.isSeeded;
+		if (existing.seedFingerprint === seedFingerprint && sameStringArray(existing.accountedEventFingerprints, accountedEventFingerprints) && existing.inheritedChecked === inheritedChecked && existing.isSeeded === isSeeded) return Promise.resolve();
+		const cursor = {
+			...existing,
+			...seedFingerprint === void 0 ? {} : { seedFingerprint },
+			...accountedEventFingerprints === void 0 ? {} : { accountedEventFingerprints },
+			...inheritedChecked === void 0 ? {} : { inheritedChecked },
+			...isSeeded === void 0 ? {} : { isSeeded },
+			updatedAt: this.clock()
+		};
 		cursors.set(id, cursor);
 		if (this.backfilling) return Promise.resolve();
 		this.dirtyCursors.set(id, cursor);
@@ -6092,8 +6345,11 @@ var UsageLedger = class UsageLedger {
 	* in-memory buckets and cursors stay readable while the scan runs, and no
 	* durable write happens until {@link commitWorkdirBackfill} succeeds, so an
 	* aborted or crashed backfill leaves the old ledger untouched.
+	* @param listedSessionIds - ids present in the rebuild scan. Old cursors of
+	*   sessions outside this set (e.g. deleted parents) remain authoritative for
+	*   event deduplication; cursors of listed sessions are replaced by staging.
 	*/
-	async startWorkdirBackfill() {
+	async startWorkdirBackfill(listedSessionIds) {
 		if (this.backfilling) return;
 		await this.drainToEmpty();
 		if (this.supportsBatchLog()) {
@@ -6132,6 +6388,7 @@ var UsageLedger = class UsageLedger {
 		for (const cursor of this.cursors.values()) cursorSnapshot.set(cursor.sessionId, cursor.lastSeq);
 		this.backfillCursorSnapshot = cursorSnapshot;
 		this.backfillDeducted = /* @__PURE__ */ new Map();
+		this.backfillListedSessions = listedSessionIds === void 0 ? void 0 : new Set(listedSessionIds);
 		this.backfillBuckets = /* @__PURE__ */ new Map();
 		this.backfillCursors = /* @__PURE__ */ new Map();
 		this.dirtyBuckets.clear();
@@ -6152,6 +6409,7 @@ var UsageLedger = class UsageLedger {
 		this.backfillBaseline = void 0;
 		this.backfillCursorSnapshot = void 0;
 		this.backfillDeducted = void 0;
+		this.backfillListedSessions = void 0;
 		this.previousBucketKeys.clear();
 	}
 	/**
@@ -6221,6 +6479,7 @@ var UsageLedger = class UsageLedger {
 		this.backfillBaseline = void 0;
 		this.backfillCursorSnapshot = void 0;
 		this.backfillDeducted = void 0;
+		this.backfillListedSessions = void 0;
 		this.previousBucketKeys.clear();
 		this.workdirBackfillPending = false;
 		this.lastErrorMessage = void 0;
@@ -6239,6 +6498,7 @@ var UsageLedger = class UsageLedger {
 	*/
 	async dispose() {
 		this.disposed = true;
+		this.prefixReplays.clear();
 		this.scheduled = false;
 		if (this.retryTimer !== void 0) {
 			clearTimeout(this.retryTimer);
@@ -6495,8 +6755,79 @@ function createWorkdirResolver(deps = {}) {
 const resolveWorkdir = createWorkdirResolver();
 
 // src/host/indexer.ts
+/**
+* Session usage extraction and indexing: cold history scan plus live
+* `session/event` increments feeding the independent ledger.
+*/
 function isRecord$2(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+/** Read the header fields the indexer uses without trusting the caller's type shape. */
+function readSessionHeaderView(header) {
+	if (!isRecord$2(header)) return {};
+	const view = {};
+	if (typeof header.cwd === "string") view.cwd = header.cwd;
+	if (typeof header.isSeeded === "boolean") view.isSeeded = header.isSeeded;
+	if (typeof header.parentSession === "string" && header.parentSession.trim() !== "") view.parentSession = header.parentSession;
+	return view;
+}
+/** Deterministic JSON for fingerprinting event payloads (object keys sorted). */
+function canonicalJson(value) {
+	if (Array.isArray(value)) return value.map((item) => canonicalJson(item) ?? null);
+	if (!isRecord$2(value)) {
+		if (typeof value === "number" && !Number.isFinite(value)) return String(value);
+		if (typeof value === "bigint") return value.toString();
+		return value;
+	}
+	const result = {};
+	for (const key of Object.keys(value).sort()) {
+		const item = value[key];
+		if (item === void 0) continue;
+		result[key] = canonicalJson(item);
+	}
+	return result;
+}
+/**
+* Stable short fingerprint of a session's `seq=0` event.
+* Fork children inherit the same prefix slice, so equal fingerprints identify
+* sessions in one fork tree even when `parentSession` is absent (ordinary forks).
+* @param events - session events; only the `seq=0` event participates.
+* @returns the first 16 hex characters of the SHA-256 digest, or `undefined`
+*   when the session has no `seq=0` event or that event is not serializable.
+*/
+function seedFingerprintFromEvents(events) {
+	const first = events.find((event) => event.seq === 0);
+	if (first === void 0) return void 0;
+	let content;
+	try {
+		content = JSON.stringify(canonicalJson(first.data)) ?? "null";
+	} catch {
+		return;
+	}
+	const payload = `${first.time}\n${first.type}\n${content}`;
+	return createHash("sha256").update(payload).digest("hex").slice(0, 16);
+}
+/**
+* Event-identity fingerprint for one usage-bearing session event, matching the
+* identity `UsageLedger.recordEvent` computes from the same fields.
+* @param event - session event to identify.
+* @returns the fingerprint, or `undefined` for non-usage events.
+*/
+function eventUsageFingerprint(event) {
+	if (!Number.isFinite(event.seq)) return void 0;
+	const extracted = extractUsageFromSessionEvent(event);
+	if (extracted === void 0 || extracted.kind === "retry" || extracted.usage === void 0) return void 0;
+	return usageEventFingerprint({
+		seq: event.seq,
+		time: event.time,
+		type: event.type,
+		...extracted.turn === void 0 ? {} : { turn: extracted.turn },
+		...extracted.step === void 0 ? {} : { step: extracted.step },
+		usage: extracted.usage,
+		finish: extracted.closesReplacement === true,
+		...extracted.provider === void 0 ? {} : { provider: extracted.provider },
+		...extracted.model === void 0 ? {} : { model: extracted.model }
+	});
 }
 function readFiniteNonNegative(value) {
 	return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : void 0;
@@ -6643,9 +6974,11 @@ function fullUsage(usage) {
 * @param events - session history sorted by `seq`.
 * @param lastSeq - highest accounted seq on the legacy cursor.
 * @param workdir - normalized session workdir recorded on the slot.
+* @param skippedInheritedSeqs - inherited events already accounted by another
+*   session; they provide route context but never enter this session's slot.
 * @returns the active slot at `lastSeq`, or `undefined` when closed/absent.
 */
-function deriveLegacyReplacementSlot(events, lastSeq, workdir) {
+function deriveLegacyReplacementSlot(events, lastSeq, workdir, skippedInheritedSeqs) {
 	let provider;
 	let model;
 	let replacement;
@@ -6653,12 +6986,14 @@ function deriveLegacyReplacementSlot(events, lastSeq, workdir) {
 		if (!Number.isFinite(event.seq) || event.seq > lastSeq) continue;
 		const extracted = extractUsageFromSessionEvent(event);
 		if (extracted === void 0) continue;
+		const skipSlot = skippedInheritedSeqs?.has(event.seq) === true;
 		if (extracted.kind === "retry") {
-			if (replacement !== void 0 && extracted.turn === replacement.turn && extracted.step === replacement.step) replacement = void 0;
+			if (!skipSlot && replacement !== void 0 && extracted.turn === replacement.turn && extracted.step === replacement.step) replacement = void 0;
 			continue;
 		}
 		if (extracted.provider !== void 0) provider = extracted.provider;
 		if (extracted.model !== void 0) model = extracted.model;
+		if (skipSlot) continue;
 		if (extracted.usage === void 0) continue;
 		if (extracted.turn === void 0 || extracted.step === void 0) continue;
 		if (extracted.closesReplacement === true) {
@@ -6712,6 +7047,10 @@ var UsageIndexer = class {
 	watermarkTimers = /* @__PURE__ */ new Map();
 	latestWatermarkRequest = /* @__PURE__ */ new Map();
 	sessionWorkdirs = /* @__PURE__ */ new Map();
+	/** `seq=0` tree fingerprint per session, learned from scans or live seq 0. */
+	sessionSeedFingerprints = /* @__PURE__ */ new Map();
+	/** Session header's fork-lineage flag, learned from scans or live events. */
+	sessionSeededFlags = /* @__PURE__ */ new Map();
 	resolveWorkdir;
 	persistence;
 	watermarkEpoch = 0;
@@ -6766,6 +7105,11 @@ var UsageIndexer = class {
 	onSessionEvent(session, event) {
 		if (this.stopped) return;
 		this.rememberSessionWorkdir(session);
+		if (event.seq === 0) {
+			const seedFingerprint = seedFingerprintFromEvents([event]);
+			if (seedFingerprint !== void 0) this.sessionSeedFingerprints.set(session.id, seedFingerprint);
+		}
+		if (typeof session.header?.isSeeded === "boolean") this.sessionSeededFlags.set(session.id, session.header.isSeeded);
 		if (this.scanning || this.listFailed || this.failedSessionIds.has(session.id) || this.overflowedSessions.has(session.id) || this.ledger.needsWorkdirBackfill) {
 			this.bufferEvent(session.id, event);
 			return;
@@ -6827,7 +7171,7 @@ var UsageIndexer = class {
 			}
 			if (!this.listFailed && !this.abortController.signal.aborted) {
 				if (workdirBackfill) try {
-					await this.ledger.startWorkdirBackfill();
+					await this.ledger.startWorkdirBackfill(new Set(records.map((record) => record.header.id)));
 					backfillStarted = true;
 				} catch (error) {
 					backfillFailed = true;
@@ -6836,7 +7180,9 @@ var UsageIndexer = class {
 				if (!backfillFailed) {
 					const persistedMeta = await this.listPersistedMeta(activePersistence);
 					const listedSessionIds = /* @__PURE__ */ new Set();
-					for (const record of records) {
+					const hasSeededRecords = records.some((record) => readSessionHeaderView(record.header).isSeeded === true);
+					const orderedRecords = [...records].sort((left, right) => Number(readSessionHeaderView(left.header).isSeeded === true) - Number(readSessionHeaderView(right.header).isSeeded === true));
+					for (const record of orderedRecords) {
 						if (this.abortController.signal.aborted) break;
 						const sessionId = record.header.id;
 						listedSessionIds.add(sessionId);
@@ -6845,9 +7191,9 @@ var UsageIndexer = class {
 						const cursor = this.ledger.getCursor(sessionId);
 						const headerCwd = this.cwdFromHeader(record.header);
 						this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(headerCwd));
-						if (!workdirBackfill && !this.failedSessionIds.has(sessionId) && !record.live && record.persisted !== false && cursorMatchesMeta(cursor, meta) && !needsLegacyReplacementRebuild(cursor)) continue;
+						if (!workdirBackfill && !this.failedSessionIds.has(sessionId) && !record.live && record.persisted !== false && cursorMatchesMeta(cursor, meta) && !needsLegacyReplacementRebuild(cursor) && (!hasSeededRecords || cursor?.accountedEventFingerprints !== void 0) && (readSessionHeaderView(record.header).isSeeded !== true || cursor?.inheritedChecked === true)) continue;
 						try {
-							await this.readAndRecordHistory(source, sessionId, headerCwd);
+							await this.readAndRecordHistory(source, sessionId, headerCwd, record.header);
 							if (this.abortController.signal.aborted) break;
 							this.failedSessionIds.delete(sessionId);
 							if (meta !== void 0 && !this.overflowedSessions.has(sessionId)) pendingWatermarks.push(this.ledger.markSessionScanned(sessionId, meta).catch((error) => {
@@ -6885,28 +7231,97 @@ var UsageIndexer = class {
 			this.scanCompleted = !this.abortController.signal.aborted && !this.listFailed && !backfillFailed && this.failedSessionIds.size === 0 && this.overflowedSessions.size === 0 && !this.ledger.needsWorkdirBackfill;
 		}
 	}
-	async readAndRecordHistory(source, sessionId, headerCwd) {
+	async readAndRecordHistory(source, sessionId, headerCwd, listedHeader) {
 		const snapshot = await source.readSession(sessionId);
 		if (this.abortController.signal.aborted) return void 0;
+		const snapshotHeader = readSessionHeaderView(snapshot.session);
 		if (headerCwd === void 0) {
-			const snapshotCwd = this.cwdFromHeader(snapshot.session);
-			if (snapshotCwd !== void 0) this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotCwd));
+			if (snapshotHeader.cwd !== void 0) this.sessionWorkdirs.set(sessionId, this.resolveWorkdir(snapshotHeader.cwd));
 		}
+		const listedView = readSessionHeaderView(listedHeader);
+		const parentSession = snapshotHeader.parentSession ?? listedView.parentSession;
 		const events = [...snapshot.events].sort((left, right) => left.seq - right.seq);
+		const seedFingerprint = seedFingerprintFromEvents(events);
+		if (seedFingerprint !== void 0) this.sessionSeedFingerprints.set(sessionId, seedFingerprint);
+		const inheritedEventCount = readScanNumber(snapshot.inheritedEventCount) ?? 0;
+		const isSeeded = snapshotHeader.isSeeded ?? listedView.isSeeded ?? inheritedEventCount > 0;
+		this.sessionSeededFlags.set(sessionId, isSeeded);
 		const recordedCursor = this.ledger.getCursor(sessionId);
+		const inheritedCheckNeeded = inheritedEventCount > 0 && recordedCursor?.inheritedChecked !== true;
+		const isolatedPrefixLimit = inheritedCheckNeeded && recordedCursor !== void 0 ? Math.min(inheritedEventCount, Math.max(0, recordedCursor.lastSeq)) : 0;
+		let legacyCoveredThrough = 0;
+		if (inheritedEventCount > 0 && parentSession !== void 0 && parentSession !== sessionId) {
+			const parentCursor = this.ledger.isBackfilling ? this.ledger.backfillRetainedCursor(parentSession) : this.ledger.getCursor(parentSession);
+			if (parentCursor !== void 0 && parentCursor.accountedEventFingerprints === void 0) legacyCoveredThrough = Math.min(inheritedEventCount, parentCursor.lastSeq + 1);
+		}
+		const coveredInheritedSeqs = /* @__PURE__ */ new Set();
+		if (inheritedEventCount > 0) for (const event of events) {
+			if (!Number.isFinite(event.seq) || event.seq >= inheritedEventCount) continue;
+			if (event.seq < legacyCoveredThrough) {
+				coveredInheritedSeqs.add(event.seq);
+				continue;
+			}
+			if (seedFingerprint === void 0) continue;
+			const eventFingerprint = eventUsageFingerprint(event);
+			if (eventFingerprint !== void 0 && this.ledger.isUsageEventAccountedElsewhere(seedFingerprint, eventFingerprint, sessionId, isSeeded)) coveredInheritedSeqs.add(event.seq);
+		}
+		let legacyEventFingerprints;
+		if (recordedCursor !== void 0 && recordedCursor.accountedEventFingerprints === void 0 && recordedCursor.lastSeq >= 0 && !this.ledger.isBackfilling && !this.ledger.needsWorkdirBackfill) {
+			legacyEventFingerprints = [];
+			for (const event of events) {
+				if (!Number.isFinite(event.seq) || event.seq > recordedCursor.lastSeq) continue;
+				const eventFingerprint = eventUsageFingerprint(event);
+				if (eventFingerprint !== void 0 && !legacyEventFingerprints.includes(eventFingerprint)) legacyEventFingerprints.push(eventFingerprint);
+			}
+		}
+		if (legacyEventFingerprints !== void 0) this.ledger.noteSessionIdentity(sessionId, {
+			...seedFingerprint === void 0 ? {} : { seedFingerprint },
+			accountedEventFingerprints: legacyEventFingerprints
+		}).catch((error) => {
+			if (!this.abortController.signal.aborted) this.onError?.(error);
+		});
 		if (recordedCursor !== void 0 && needsLegacyReplacementRebuild(recordedCursor) && !this.ledger.isBackfilling && !this.ledger.needsWorkdirBackfill) {
 			const workdir = this.sessionWorkdirs.get(sessionId) ?? "";
-			const replacement = deriveLegacyReplacementSlot(events, recordedCursor.lastSeq, workdir);
+			const replacement = deriveLegacyReplacementSlot(events, recordedCursor.lastSeq, workdir, coveredInheritedSeqs);
 			this.ledger.adoptLegacyReplacementSlot(sessionId, recordedCursor.lastSeq, replacement).catch((error) => {
 				if (!this.abortController.signal.aborted) this.onError?.(error);
 			});
 		}
 		let maxReadSeq;
-		for (const event of events) {
-			if (this.abortController.signal.aborted) break;
-			if (Number.isFinite(event.seq)) maxReadSeq = maxReadSeq === void 0 ? event.seq : Math.max(maxReadSeq, event.seq);
-			this.dispatch(sessionId, event);
+		const hasIsolatedPrefix = isolatedPrefixLimit > 0;
+		if (hasIsolatedPrefix) this.ledger.beginIsolatedPrefixReplay(sessionId);
+		try {
+			for (const event of events) {
+				if (this.abortController.signal.aborted) break;
+				if (Number.isFinite(event.seq)) maxReadSeq = maxReadSeq === void 0 ? event.seq : Math.max(maxReadSeq, event.seq);
+				const isolatedPrefix = Number.isFinite(event.seq) && event.seq < isolatedPrefixLimit;
+				if (Number.isFinite(event.seq) && event.seq < legacyCoveredThrough) {
+					this.dispatch(sessionId, event, {
+						skipAccounting: true,
+						...isolatedPrefix ? { isolatedPrefix: true } : {}
+					});
+					continue;
+				}
+				if (inheritedCheckNeeded && Number.isFinite(event.seq) && event.seq < inheritedEventCount) {
+					this.dispatch(sessionId, event, {
+						allowBelowLastSeq: true,
+						...isolatedPrefix ? { isolatedPrefix: true } : {}
+					});
+					continue;
+				}
+				this.dispatch(sessionId, event);
+			}
+		} finally {
+			if (hasIsolatedPrefix) this.ledger.endIsolatedPrefixReplay(sessionId);
 		}
+		if (!this.abortController.signal.aborted) this.ledger.noteSessionIdentity(sessionId, {
+			...seedFingerprint === void 0 ? {} : { seedFingerprint },
+			accountedEventFingerprints: legacyEventFingerprints ?? [],
+			inheritedChecked: true,
+			isSeeded
+		}).catch((error) => {
+			if (!this.abortController.signal.aborted) this.onError?.(error);
+		});
 		return maxReadSeq;
 	}
 	/**
@@ -7051,17 +7466,20 @@ var UsageIndexer = class {
 			if (!this.stopped && !this.abortController.signal.aborted) this.onError?.(error);
 		}
 	}
-	dispatch(sessionId, event) {
+	dispatch(sessionId, event, options = {}) {
 		if (this.stopped) return;
 		const extracted = extractUsageFromSessionEvent(event);
 		if (extracted === void 0) return;
 		if (extracted.kind === "retry") {
-			if (extracted.turn !== void 0 && extracted.step !== void 0) this.ledger.clearReplacementSlot(sessionId, extracted.turn, extracted.step, event.seq).catch((error) => this.onError?.(error));
+			if (options.skipAccounting === true) return;
+			if (extracted.turn !== void 0 && extracted.step !== void 0) this.ledger.clearReplacementSlot(sessionId, extracted.turn, extracted.step, event.seq, options.isolatedPrefix === true ? { isolatedPrefix: true } : {}).catch((error) => this.onError?.(error));
 			return;
 		}
 		if (extracted.usage !== void 0) {
 			if (Number.isFinite(event.time) && (this.lastEventAtValue === null || event.time > this.lastEventAtValue)) this.lastEventAtValue = event.time;
 			const workdir = this.sessionWorkdirs.get(sessionId) ?? "";
+			const seedFingerprint = this.sessionSeedFingerprints.get(sessionId);
+			const isSeeded = this.sessionSeededFlags.get(sessionId);
 			this.ledger.recordEvent({
 				sessionId,
 				seq: event.seq,
@@ -7072,11 +7490,17 @@ var UsageIndexer = class {
 				...extracted.step === void 0 ? {} : { step: extracted.step },
 				...extracted.closesReplacement === true ? { closesReplacement: true } : {},
 				...workdir === "" ? {} : { workdir },
+				eventType: event.type,
+				...seedFingerprint === void 0 ? {} : { seedFingerprint },
+				...isSeeded === void 0 ? {} : { isSeeded },
+				...options.allowBelowLastSeq === true ? { allowBelowLastSeq: true } : {},
+				...options.skipAccounting === true ? { skipAccounting: true } : {},
+				...options.isolatedPrefix === true ? { isolatedPrefix: true } : {},
 				usage: extracted.usage
 			}).catch((error) => this.onError?.(error));
 			return;
 		}
-		if (extracted.provider !== void 0 || extracted.model !== void 0) this.ledger.observeRoute(sessionId, extracted.provider, extracted.model, event.seq).catch((error) => this.onError?.(error));
+		if (extracted.provider !== void 0 || extracted.model !== void 0) this.ledger.observeRoute(sessionId, extracted.provider, extracted.model, event.seq, options.isolatedPrefix === true ? { isolatedPrefix: true } : {}).catch((error) => this.onError?.(error));
 	}
 };
 

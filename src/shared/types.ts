@@ -78,6 +78,32 @@ export interface SessionCursor {
   scannedEventCount?: number
   /** Persisted artifact size in bytes observed by the last complete history scan. */
   scannedSizeBytes?: number
+  /**
+   * Stable short fingerprint of the session's `seq=0` event. Sessions in one
+   * fork tree inherit the same prefix (and therefore the same `seq=0` event),
+   * so equal fingerprints identify a shared fork lineage across sessions.
+   */
+  seedFingerprint?: string
+  /**
+   * Stable fingerprints of the usage events this session has actually
+   * accounted. Together with `seedFingerprint`, they identify events within
+   * one fork tree so sibling/ancestor sessions never account the same event
+   * twice, even when branches diverge after the fork point.
+   */
+  accountedEventFingerprints?: string[]
+  /**
+   * True once a history scan has checked this session's fork-inherited prefix
+   * for events not yet accounted locally (including events below `lastSeq`
+   * that were accounted from live events only). Absent on cursors created by
+   * live events before their first history scan.
+   */
+  inheritedChecked?: boolean
+  /**
+   * Session header's fork-lineage flag. Used only to keep event-level
+   * deduplication inside real fork trees: two unrelated root sessions whose
+   * `seq=0` events happen to be identical must not affect each other.
+   */
+  isSeeded?: boolean
   updatedAt: number
 }
 

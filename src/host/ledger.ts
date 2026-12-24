@@ -6,6 +6,7 @@
  * idempotency lives in the persisted cursor (`lastSeq`).
  */
 
+import { createHash } from 'node:crypto'
 import type { HourBucket, RawTokenUsage, ReplacementSlot, SessionCursor } from '../shared/types.ts'
 import { normalizeWorkdir } from '../shared/workdir.ts'
 import type {
@@ -76,6 +77,9 @@ function cloneCursor(cursor: SessionCursor): SessionCursor {
     ...(cursor.replacement === undefined
       ? {}
       : { replacement: { ...cursor.replacement, usage: { ...cursor.replacement.usage } } }),
+    ...(cursor.accountedEventFingerprints === undefined
+      ? {}
+      : { accountedEventFingerprints: [...cursor.accountedEventFingerprints] }),
   }
 }
 
@@ -280,6 +284,29 @@ export interface UsageLedgerEvent {
    * (`''`), which is stored as a bucket without a `workdir` field.
    */
   workdir?: string
+  /** Raw session event type (`assistant/message` / `assistant/attempt`). */
+  eventType?: string
+  /** `seq=0` tree fingerprint of the owning session, when known. */
+  seedFingerprint?: string
+  /** Session header's fork-lineage flag, when known. */
+  isSeeded?: boolean
+  /**
+   * Allow this event to be accounted even when its seq is at or below the
+   * cursor's `lastSeq`. Used only while checking a fork's inherited prefix for
+   * events whose accounting happened live but whose prefix was never checked.
+   */
+  allowBelowLastSeq?: boolean
+  /**
+   * Advance the cursor and route without accounting usage. Used when an
+   * inherited event is known to be covered by a legacy ancestor cursor whose
+   * per-event fingerprint is unavailable.
+   */
+  skipAccounting?: boolean
+  /**
+   * Replay this event in a temporary route/replacement context isolated from
+   * the cursor's newer live context. Used only for an older inherited prefix.
+   */
+  isolatedPrefix?: boolean
   usage: RawTokenUsage
 }
 
@@ -289,9 +316,30 @@ export interface SessionScanWatermark {
   sizeBytes?: number
 }
 
+/** Fork-identity metadata observed by a complete session scan. */
+export interface SessionIdentityMetadata {
+  /** Stable fingerprint of the `seq=0` event, when present. */
+  seedFingerprint?: string
+  /** Event fingerprints already accounted by this session (union). */
+  accountedEventFingerprints?: readonly string[]
+  /** Whether the first scan has checked this session's inherited prefix. */
+  inheritedChecked?: boolean
+  /** Session header's fork-lineage flag. */
+  isSeeded?: boolean
+}
+
+/** Transient route/replacement context for replaying an older inherited prefix. */
+interface PrefixReplayState {
+  provider?: string
+  model?: string
+  replacement?: ReplacementSlot
+}
+
 export interface RecordEventResult {
   /** False when the event was already accounted (or invalid) and nothing changed. */
   recorded: boolean
+  /** True when another session in the same fork tree already accounted this event. */
+  duplicate?: boolean
   bucketKey?: string
   bucket?: HourBucket
   cursor?: SessionCursor
@@ -330,6 +378,49 @@ function sanitizedUsage(usage: RawTokenUsage): Required<RawTokenUsage> {
     cacheWriteTokens: nonNegative(usage.cacheWriteTokens),
     reasoningTokens: nonNegative(usage.reasoningTokens),
   }
+}
+
+/** Raw fields that identify one usage settlement inside a fork tree. */
+export interface UsageEventFingerprintInput {
+  seq: number
+  time: number
+  type: string
+  turn?: number
+  step?: number
+  usage: RawTokenUsage
+  /** Whether the event closes its replacement slot (an attempt that reached `finish`). */
+  finish?: boolean
+  /** Explicit event route (assistant/message source), when present. */
+  provider?: string
+  model?: string
+}
+
+/**
+ * Stable short fingerprint of one usage event. Fork-inherited events are
+ * copied verbatim, so equal fingerprints identify the same event across
+ * sessions in one tree; branch-local events with different content (even at
+ * the same seq) stay distinct. Combine with the session's `seedFingerprint`.
+ * @param input - event identity fields.
+ * @returns the first 16 hex characters of the SHA-256 digest.
+ */
+export function usageEventFingerprint(input: UsageEventFingerprintInput): string {
+  const usage = sanitizedUsage(input.usage)
+  const payload = JSON.stringify([
+    Number.isFinite(input.seq) ? input.seq : null,
+    Number.isFinite(input.time) ? input.time : null,
+    input.type,
+    cleanLabel(input.provider) ?? null,
+    cleanLabel(input.model) ?? null,
+    input.turn ?? null,
+    input.step ?? null,
+    usage.inputTokens,
+    usage.outputTokens,
+    usage.cacheReadTokens,
+    usage.cacheWriteTokens,
+    usage.reasoningTokens,
+    input.finish === true,
+  ])
+  return createHash('sha256').update(payload).digest('hex').slice(0, 16)
 }
 
 /** `undefined` unless both coordinates are valid non-negative integers. */
@@ -415,6 +506,31 @@ function scanWatermarkValue(value: unknown): number | undefined {
   return Math.floor(value)
 }
 
+function sameStringArray(
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
+): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined) return false
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+function mergeFingerprints(
+  existing: readonly string[] | undefined,
+  added: readonly string[] | undefined,
+): string[] | undefined {
+  if (existing === undefined && added === undefined) return undefined
+  const result = [...(existing ?? [])]
+  for (const fingerprint of added ?? []) {
+    if (!result.includes(fingerprint)) result.push(fingerprint)
+  }
+  return result
+}
+
 function tokenTotal(bucket: Pick<HourBucket, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>): number {
   return bucket.inputTokens + bucket.outputTokens + bucket.cacheReadTokens + bucket.cacheWriteTokens
 }
@@ -450,6 +566,10 @@ export class UsageLedger {
   private backfillBaseline: Map<string, HourBucket> | undefined
   private backfillCursorSnapshot: Map<string, number> | undefined
   private backfillDeducted: Map<string, HourBucket> | undefined
+  /** Sessions present in the workdir backfill scan; old cursors for others remain authoritative. */
+  private backfillListedSessions: Set<string> | undefined
+  /** Isolated route/replacement state for older inherited prefix replay per session. */
+  private readonly prefixReplays = new Map<string, PrefixReplayState>()
   private previousBucketKeys = new Set<string>()
   private activeBatch: {
     batch: PendingLedgerBatch
@@ -509,6 +629,8 @@ export class UsageLedger {
     this.backfillBaseline = undefined
     this.backfillCursorSnapshot = undefined
     this.backfillDeducted = undefined
+    this.backfillListedSessions = undefined
+    this.prefixReplays.clear()
     this.previousBucketKeys.clear()
     this.dirtyBuckets.clear()
     this.dirtyCursors.clear()
@@ -567,6 +689,31 @@ export class UsageLedger {
     return bucket === undefined ? undefined : cloneBucket(bucket)
   }
 
+  /**
+   * Start an isolated replay of an older inherited prefix. Its route and
+   * replacement slot are transient and never read from or written to the
+   * session cursor's newer live context.
+   */
+  beginIsolatedPrefixReplay(sessionId: string): void {
+    const id = cleanLabel(sessionId)
+    if (id !== undefined) this.prefixReplays.set(id, {})
+  }
+
+  /** Discard the temporary isolated prefix context after a scan pass. */
+  endIsolatedPrefixReplay(sessionId: string): void {
+    const id = cleanLabel(sessionId)
+    if (id !== undefined) this.prefixReplays.delete(id)
+  }
+
+  private ensurePrefixReplayState(sessionId: string): PrefixReplayState {
+    let state = this.prefixReplays.get(sessionId)
+    if (state === undefined) {
+      state = {}
+      this.prefixReplays.set(sessionId, state)
+    }
+    return state
+  }
+
   /** Number of dirty bucket/cursor keys waiting for persistence. */
   get pendingWrites(): number {
     const active = this.activeBatch
@@ -601,25 +748,109 @@ export class UsageLedger {
     const buckets = this.backfillBuckets ?? this.buckets
     const cursors = this.backfillCursors ?? this.cursors
     const cursor = cursors.get(sessionId)
+    const eventProvider = cleanLabel(event.provider)
+    const eventModel = cleanLabel(event.model)
+    const olderCursor = cursor !== undefined && event.seq < cursor.lastSeq ? cursor : undefined
+    const isolatedPrefix = event.isolatedPrefix === true && olderCursor !== undefined
+    const prefixState = isolatedPrefix ? this.ensurePrefixReplayState(sessionId) : undefined
+    const provider = eventProvider
+      ?? (prefixState === undefined ? cursor?.lastProvider : prefixState.provider)
+      ?? UNKNOWN_PROVIDER
+    const model = eventModel
+      ?? (prefixState === undefined ? cursor?.lastModel : prefixState.model)
+      ?? UNKNOWN_MODEL
+    // Record explicit route fields into the isolated prefix context before any
+    // early return so later prefix events inherit the correct historical route.
+    if (prefixState !== undefined) {
+      if (eventProvider !== undefined) prefixState.provider = eventProvider
+      if (eventModel !== undefined) prefixState.model = eventModel
+    }
+    const nextProvider = olderCursor === undefined ? provider : olderCursor.lastProvider
+    const nextModel = olderCursor === undefined ? model : olderCursor.lastModel
+    const now = this.clock()
+    const usage = sanitizedUsage(event.usage ?? {})
+    const eventFingerprint = typeof event.eventType === 'string' && event.eventType !== ''
+      ? usageEventFingerprint({
+          seq: event.seq,
+          time: event.time,
+          type: event.eventType,
+          ...(event.turn === undefined ? {} : { turn: event.turn }),
+          ...(event.step === undefined ? {} : { step: event.step }),
+          usage,
+          finish: event.closesReplacement === true,
+          ...(eventProvider === undefined ? {} : { provider: eventProvider }),
+          ...(eventModel === undefined ? {} : { model: eventModel }),
+        })
+      : undefined
+    const seedFingerprint = cleanLabel(event.seedFingerprint) ?? cursor?.seedFingerprint
+    const isSeeded = event.isSeeded ?? cursor?.isSeeded
+    const alreadyAccounted = eventFingerprint !== undefined
+      && cursor?.accountedEventFingerprints?.includes(eventFingerprint) === true
     if (cursor !== undefined && event.seq <= cursor.lastSeq) {
-      return Promise.resolve({ recorded: false })
+      const allowedBelowLastSeq = event.skipAccounting === true
+        || (event.allowBelowLastSeq === true && eventFingerprint !== undefined && !alreadyAccounted)
+      if (!allowedBelowLastSeq) return Promise.resolve({ recorded: false })
+    }
+    if (alreadyAccounted) return Promise.resolve({ recorded: false })
+
+    const duplicate = event.skipAccounting === true
+      || (seedFingerprint !== undefined && eventFingerprint !== undefined
+        && this.isUsageEventAccountedElsewhere(seedFingerprint, eventFingerprint, sessionId, isSeeded))
+    if (duplicate) {
+      // Another session in the same fork tree already accounted this event (or
+      // a legacy ancestor cursor vouches for it). Advance this session past the
+      // event and keep its route context, but leave buckets and replacement
+      // slots untouched.
+      const replacementTracked = cursor === undefined
+        || cursor.lastSeq < 0
+        || cursor.replacementTracked === true
+      const skippedCursor: SessionCursor = {
+        sessionId,
+        lastSeq: Math.max(cursor?.lastSeq ?? -1, event.seq),
+        ...(nextProvider === undefined ? {} : { lastProvider: nextProvider }),
+        ...(nextModel === undefined ? {} : { lastModel: nextModel }),
+        ...(cursor?.replacement === undefined ? {} : { replacement: cursor.replacement }),
+        ...(replacementTracked ? { replacementTracked: true } : {}),
+        ...(cursor?.scannedEventCount === undefined ? {} : { scannedEventCount: cursor.scannedEventCount }),
+        ...(cursor?.scannedSizeBytes === undefined ? {} : { scannedSizeBytes: cursor.scannedSizeBytes }),
+        ...(seedFingerprint === undefined ? {} : { seedFingerprint }),
+        accountedEventFingerprints: cursor?.accountedEventFingerprints ?? [],
+        ...(cursor?.inheritedChecked === undefined ? {} : { inheritedChecked: cursor.inheritedChecked }),
+        ...(isSeeded === undefined ? {} : { isSeeded }),
+        updatedAt: now,
+      }
+      cursors.set(sessionId, skippedCursor)
+      const result: RecordEventResult = {
+        recorded: false,
+        duplicate: true,
+        cursor: cloneCursor(skippedCursor),
+      }
+      if (this.backfilling) {
+        // If this session's old cursor had accounted the skipped event, its
+        // old contribution is being represented by the other session's staging
+        // record; deduct it from the baseline so the rebuild never keeps both.
+        const previousLastSeq = this.backfillCursorSnapshot?.get(sessionId)
+        if (previousLastSeq !== undefined && event.seq <= previousLastSeq) {
+          const time = Number.isFinite(event.time) ? event.time : now
+          this.addBackfillDeduction(Math.floor(time / HOUR_MS) * HOUR_MS, provider, model, usage, now)
+        }
+      }
+      return Promise.resolve(result)
     }
 
-    const provider = cleanLabel(event.provider) ?? cursor?.lastProvider ?? UNKNOWN_PROVIDER
-    const model = cleanLabel(event.model) ?? cursor?.lastModel ?? UNKNOWN_MODEL
     const workdir = normalizeWorkdir(event.workdir)
-    const now = this.clock()
     const time = Number.isFinite(event.time) ? event.time : now
     const hourEpochMs = Math.floor(time / HOUR_MS) * HOUR_MS
     const key = hourBucketKey(hourEpochMs, provider, model, workdir)
-    const usage = sanitizedUsage(event.usage ?? {})
     const coords = replacementCoords(event.turn, event.step)
-    const previous = coords === undefined
+    const suppressCursorSlot = olderCursor !== undefined && !isolatedPrefix
+    const contextReplacement = isolatedPrefix ? prefixState?.replacement : cursor?.replacement
+    const previous = suppressCursorSlot || coords === undefined
       ? undefined
-      : cursor?.replacement !== undefined
-        && cursor.replacement.turn === coords.turn
-        && cursor.replacement.step === coords.step
-        ? cursor.replacement
+      : contextReplacement !== undefined
+        && contextReplacement.turn === coords.turn
+        && contextReplacement.step === coords.step
+        ? contextReplacement
         : undefined
     let correctedKey: string | undefined
     if (previous !== undefined) {
@@ -645,26 +876,44 @@ export class UsageLedger {
       requests: (existing?.requests ?? 0) + 1,
       updatedAt: now,
     }
-    const replacement: ReplacementSlot | undefined = coords === undefined
-      ? cursor?.replacement
+    const computedReplacement: ReplacementSlot | undefined = coords === undefined
+      ? contextReplacement
       : event.closesReplacement === true
         ? undefined
         : { turn: coords.turn, step: coords.step, usage, hourEpochMs, provider, model, ...(workdir === '' ? {} : { workdir }) }
+    if (isolatedPrefix && prefixState !== undefined) {
+      prefixState.replacement = computedReplacement
+    }
+    const cursorReplacement = olderCursor !== undefined ? cursor?.replacement : computedReplacement
     // Only a cursor created before any accounted usage, or one already
     // tracking slots, gains slot semantics from this event. An old cursor
     // with accounted events must be upgraded from its history first.
-    const replacementTracked = cursor === undefined
-      || cursor.lastSeq < 0
-      || cursor.replacementTracked === true
+    const replacementTracked = olderCursor !== undefined
+      ? olderCursor.replacementTracked === true
+      : cursor === undefined
+        || cursor.lastSeq < 0
+        || cursor.replacementTracked === true
+    let accountedEventFingerprints = cursor?.accountedEventFingerprints
+    if (eventFingerprint !== undefined) {
+      if (accountedEventFingerprints === undefined) {
+        accountedEventFingerprints = [eventFingerprint]
+      } else if (!accountedEventFingerprints.includes(eventFingerprint)) {
+        accountedEventFingerprints = [...accountedEventFingerprints, eventFingerprint]
+      }
+    }
     const nextCursor: SessionCursor = {
       sessionId,
-      lastSeq: event.seq,
-      lastProvider: provider,
-      lastModel: model,
-      ...(replacement === undefined ? {} : { replacement }),
+      lastSeq: Math.max(cursor?.lastSeq ?? -1, event.seq),
+      ...(nextProvider === undefined ? {} : { lastProvider: nextProvider }),
+      ...(nextModel === undefined ? {} : { lastModel: nextModel }),
+      ...(cursorReplacement === undefined ? {} : { replacement: cursorReplacement }),
       ...(replacementTracked ? { replacementTracked: true } : {}),
       ...(cursor?.scannedEventCount === undefined ? {} : { scannedEventCount: cursor.scannedEventCount }),
       ...(cursor?.scannedSizeBytes === undefined ? {} : { scannedSizeBytes: cursor.scannedSizeBytes }),
+      ...(seedFingerprint === undefined ? {} : { seedFingerprint }),
+      ...(accountedEventFingerprints === undefined ? {} : { accountedEventFingerprints }),
+      ...(cursor?.inheritedChecked === undefined ? {} : { inheritedChecked: cursor.inheritedChecked }),
+      ...(isSeeded === undefined ? {} : { isSeeded }),
       updatedAt: now,
     }
 
@@ -714,13 +963,30 @@ export class UsageLedger {
    * @param turn - retry turn coordinate.
    * @param step - retry step coordinate.
    * @param seq - retry event seq.
+   * @param options - pass `isolatedPrefix` to close only the temporary prefix slot.
    */
-  clearReplacementSlot(sessionId: string, turn: number, step: number, seq: number): Promise<void> {
+  clearReplacementSlot(
+    sessionId: string,
+    turn: number,
+    step: number,
+    seq: number,
+    options: { isolatedPrefix?: boolean } = {},
+  ): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('usage ledger is disposed'))
     const id = cleanLabel(sessionId)
     const coords = replacementCoords(turn, step)
     if (id === undefined || coords === undefined) return Promise.resolve()
     if (!Number.isFinite(seq) || seq < 0) return Promise.resolve()
+    if (options.isolatedPrefix === true) {
+      const state = this.ensurePrefixReplayState(id)
+      const replacement = state.replacement
+      if (replacement !== undefined
+        && replacement.turn === coords.turn
+        && replacement.step === coords.step) {
+        state.replacement = undefined
+      }
+      return Promise.resolve()
+    }
     const cursors = this.backfillCursors ?? this.cursors
     const existing = cursors.get(id)
     if (existing === undefined || seq <= existing.lastSeq) return Promise.resolve()
@@ -794,13 +1060,26 @@ export class UsageLedger {
    * @param model - observed model id.
    * @param seq - event sequence, when replaying history. A stale event
    *   (`seq <= cursor.lastSeq`) never overwrites an already observed route.
+   * @param options - pass `isolatedPrefix` to update only the temporary prefix route.
    */
-  observeRoute(sessionId: string, provider?: string, model?: string, seq?: number): Promise<void> {
+  observeRoute(
+    sessionId: string,
+    provider?: string,
+    model?: string,
+    seq?: number,
+    options: { isolatedPrefix?: boolean } = {},
+  ): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('usage ledger is disposed'))
     const id = cleanLabel(sessionId)
     const nextProvider = cleanLabel(provider)
     const nextModel = cleanLabel(model)
     if (id === undefined || (nextProvider === undefined && nextModel === undefined)) {
+      return Promise.resolve()
+    }
+    if (options.isolatedPrefix === true) {
+      const state = this.ensurePrefixReplayState(id)
+      if (nextProvider !== undefined) state.provider = nextProvider
+      if (nextModel !== undefined) state.model = nextModel
       return Promise.resolve()
     }
     const cursors = this.backfillCursors ?? this.cursors
@@ -828,6 +1107,12 @@ export class UsageLedger {
       ...(existing?.replacementTracked === undefined ? {} : { replacementTracked: existing.replacementTracked }),
       ...(existing?.scannedEventCount === undefined ? {} : { scannedEventCount: existing.scannedEventCount }),
       ...(existing?.scannedSizeBytes === undefined ? {} : { scannedSizeBytes: existing.scannedSizeBytes }),
+      ...(existing?.seedFingerprint === undefined ? {} : { seedFingerprint: existing.seedFingerprint }),
+      ...(existing?.accountedEventFingerprints === undefined
+        ? {}
+        : { accountedEventFingerprints: [...existing.accountedEventFingerprints] }),
+      ...(existing?.inheritedChecked === undefined ? {} : { inheritedChecked: existing.inheritedChecked }),
+      ...(existing?.isSeeded === undefined ? {} : { isSeeded: existing.isSeeded }),
       updatedAt: this.clock(),
     }
     cursors.set(id, cursor)
@@ -864,6 +1149,12 @@ export class UsageLedger {
       ...(existing?.replacementTracked === undefined ? {} : { replacementTracked: existing.replacementTracked }),
       ...(eventCount === undefined ? {} : { scannedEventCount: eventCount }),
       ...(sizeBytes === undefined ? {} : { scannedSizeBytes: sizeBytes }),
+      ...(existing?.seedFingerprint === undefined ? {} : { seedFingerprint: existing.seedFingerprint }),
+      ...(existing?.accountedEventFingerprints === undefined
+        ? {}
+        : { accountedEventFingerprints: [...existing.accountedEventFingerprints] }),
+      ...(existing?.inheritedChecked === undefined ? {} : { inheritedChecked: existing.inheritedChecked }),
+      ...(existing?.isSeeded === undefined ? {} : { isSeeded: existing.isSeeded }),
       updatedAt: this.clock(),
     }
     if (
@@ -873,8 +1164,109 @@ export class UsageLedger {
       && existing.lastModel === cursor.lastModel
       && existing.scannedEventCount === cursor.scannedEventCount
       && existing.scannedSizeBytes === cursor.scannedSizeBytes
+      && existing.seedFingerprint === cursor.seedFingerprint
+      && sameStringArray(existing.accountedEventFingerprints, cursor.accountedEventFingerprints)
+      && existing.inheritedChecked === cursor.inheritedChecked
+      && existing.isSeeded === cursor.isSeeded
     ) {
       return Promise.resolve()
+    }
+    cursors.set(id, cursor)
+    if (this.backfilling) return Promise.resolve()
+    this.dirtyCursors.set(id, cursor)
+    const drained = this.waitForDrain()
+    this.requestPump()
+    return drained
+  }
+
+  /**
+   * Whether another session in the same fork tree has already accounted one
+   * usage event. During a workdir backfill, old cursors for sessions absent
+   * from the rebuild list (deleted sessions) remain authoritative; cursors of
+   * sessions being rebuilt are ignored in favor of the staging state.
+   * @param seedFingerprint - `seq=0` fingerprint of the shared fork tree.
+   * @param eventFingerprint - event fingerprint to look up.
+   * @param excludeSessionId - session whose own cursor must not count.
+   * @param currentIsSeeded - whether the asking session is a fork child.
+   */
+  isUsageEventAccountedElsewhere(
+    seedFingerprint: string,
+    eventFingerprint: string,
+    excludeSessionId: string,
+    currentIsSeeded?: boolean,
+  ): boolean {
+    const active = this.backfillCursors ?? this.cursors
+    for (const cursor of active.values()) {
+      if (cursor.sessionId === excludeSessionId) continue
+      if (cursor.seedFingerprint !== seedFingerprint) continue
+      if (currentIsSeeded !== true && cursor.isSeeded !== true) continue
+      if (cursor.accountedEventFingerprints?.includes(eventFingerprint) === true) return true
+    }
+    if (this.backfilling) {
+      for (const cursor of this.cursors.values()) {
+        if (cursor.sessionId === excludeSessionId) continue
+        if (this.backfillListedSessions?.has(cursor.sessionId) === true) continue
+        if (cursor.seedFingerprint !== seedFingerprint) continue
+        if (currentIsSeeded !== true && cursor.isSeeded !== true) continue
+        if (cursor.accountedEventFingerprints?.includes(eventFingerprint) === true) return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * Cursor of a session excluded from the current workdir rebuild (for example
+   * a deleted parent). Used for legacy implicit coverage when that old cursor
+   * predates per-event fingerprints.
+   * @param sessionId - old session id to look up.
+   * @returns the retained old cursor, or `undefined` during a rebuild of that session.
+   */
+  backfillRetainedCursor(sessionId: string): SessionCursor | undefined {
+    if (!this.backfilling) return undefined
+    const id = cleanLabel(sessionId)
+    if (id === undefined) return undefined
+    if (this.backfillListedSessions?.has(id) === true) return undefined
+    const cursor = this.cursors.get(id)
+    return cursor === undefined ? undefined : cloneCursor(cursor)
+  }
+
+  /**
+   * Record fork-identity metadata after a complete history scan: the `seq=0`
+   * tree fingerprint, fingerprints accounted by this session, and the
+   * inherited-prefix check marker. Only an existing active cursor is updated,
+   * preserving the pre-fork behavior of not materializing empty sessions.
+   * @param sessionId - scanned session whose cursor is updated.
+   * @param metadata - identity fields observed by the scan.
+   */
+  noteSessionIdentity(sessionId: string, metadata: SessionIdentityMetadata): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('usage ledger is disposed'))
+    const id = cleanLabel(sessionId)
+    if (id === undefined) return Promise.resolve()
+    const cursors = this.backfillCursors ?? this.cursors
+    const existing = cursors.get(id)
+    if (existing === undefined) return Promise.resolve()
+    const seedFingerprint = metadata.seedFingerprint ?? existing.seedFingerprint
+    const accountedEventFingerprints = mergeFingerprints(
+      existing.accountedEventFingerprints,
+      metadata.accountedEventFingerprints,
+    )
+    const inheritedChecked = metadata.inheritedChecked ?? existing.inheritedChecked
+    const isSeeded = metadata.isSeeded ?? existing.isSeeded
+    if (
+      existing.seedFingerprint === seedFingerprint
+      && sameStringArray(existing.accountedEventFingerprints, accountedEventFingerprints)
+      && existing.inheritedChecked === inheritedChecked
+      && existing.isSeeded === isSeeded
+    ) {
+      return Promise.resolve()
+    }
+    const cursor: SessionCursor = {
+      ...existing,
+      ...(seedFingerprint === undefined ? {} : { seedFingerprint }),
+      ...(accountedEventFingerprints === undefined ? {} : { accountedEventFingerprints }),
+      ...(inheritedChecked === undefined ? {} : { inheritedChecked }),
+      ...(isSeeded === undefined ? {} : { isSeeded }),
+      updatedAt: this.clock(),
     }
     cursors.set(id, cursor)
     if (this.backfilling) return Promise.resolve()
@@ -919,8 +1311,11 @@ export class UsageLedger {
    * in-memory buckets and cursors stay readable while the scan runs, and no
    * durable write happens until {@link commitWorkdirBackfill} succeeds, so an
    * aborted or crashed backfill leaves the old ledger untouched.
+   * @param listedSessionIds - ids present in the rebuild scan. Old cursors of
+   *   sessions outside this set (e.g. deleted parents) remain authoritative for
+   *   event deduplication; cursors of listed sessions are replaced by staging.
    */
-  async startWorkdirBackfill(): Promise<void> {
+  async startWorkdirBackfill(listedSessionIds?: ReadonlySet<string>): Promise<void> {
     if (this.backfilling) return
     await this.drainToEmpty()
     // A previous interrupted commit leaves a complete final-state batch log;
@@ -965,6 +1360,9 @@ export class UsageLedger {
     for (const cursor of this.cursors.values()) cursorSnapshot.set(cursor.sessionId, cursor.lastSeq)
     this.backfillCursorSnapshot = cursorSnapshot
     this.backfillDeducted = new Map()
+    this.backfillListedSessions = listedSessionIds === undefined
+      ? undefined
+      : new Set(listedSessionIds)
     this.backfillBuckets = new Map()
     this.backfillCursors = new Map()
     this.dirtyBuckets.clear()
@@ -986,6 +1384,7 @@ export class UsageLedger {
     this.backfillBaseline = undefined
     this.backfillCursorSnapshot = undefined
     this.backfillDeducted = undefined
+    this.backfillListedSessions = undefined
     this.previousBucketKeys.clear()
   }
 
@@ -1083,6 +1482,7 @@ export class UsageLedger {
     this.backfillBaseline = undefined
     this.backfillCursorSnapshot = undefined
     this.backfillDeducted = undefined
+    this.backfillListedSessions = undefined
     this.previousBucketKeys.clear()
     this.workdirBackfillPending = false
     this.lastErrorMessage = undefined
@@ -1103,6 +1503,7 @@ export class UsageLedger {
    */
   async dispose(): Promise<void> {
     this.disposed = true
+    this.prefixReplays.clear()
     this.scheduled = false
     if (this.retryTimer !== undefined) {
       clearTimeout(this.retryTimer)

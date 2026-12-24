@@ -81,6 +81,10 @@ const sessionCursorSchema: z.ZodType<SessionCursor> = z.object({
   replacementTracked: z.boolean().optional(),
   scannedEventCount: z.number().int().nonnegative().optional(),
   scannedSizeBytes: z.number().int().nonnegative().optional(),
+  seedFingerprint: z.string().optional(),
+  accountedEventFingerprints: z.array(z.string()).optional(),
+  inheritedChecked: z.boolean().optional(),
+  isSeeded: z.boolean().optional(),
   updatedAt: z.number(),
 }).strict()
 
