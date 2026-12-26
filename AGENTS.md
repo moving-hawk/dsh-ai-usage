@@ -8,7 +8,7 @@
 - **仓库**：`https://github.com/moving-hawk/dsh-ai-usage`
 - **作者**：`moving-hawk` (`https://github.com/moving-hawk`)
 - **插件 ID / Slot Key**：`ai-usage`
-- **目标 DSH 版本**：`engines.dsh: "^0.3.0-rc.4 || ^0.4.0-alpha.1"`（同时兼容 `0.3.0-rc.4` 与 `0.4.0-alpha.1`）
+- **目标 DSH 版本**：`engines.dsh: "^0.3.0-rc.4 || ^0.4.0-alpha.1 || ^0.4.0-rc.1"`（目标兼容 `0.3.0-rc.4` 与 `0.4.0-rc.1`；范围同时覆盖 `0.4.0` 的 alpha 版本）
 
 ## 2. 目录结构与模块边界
 
@@ -65,7 +65,7 @@
 
 ## 4. DSH 插件开发红线
 
-- **版本声明**：`package.json` 必须声明 `"engines": { "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1" }`。
+- **版本声明**：`package.json` 必须声明 `"engines": { "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1 || ^0.4.0-rc.1" }`，并保持对 `0.3.0-rc.4` 与 `0.4.0-rc.1` 的兼容目标。
 - **生命周期清理**：Host 侧所有事件监听、定时器和 `storageDomain` 句柄必须通过 `ctx.effect` / `ctx.on` 注册并正确释放。
 - **持久化规范**：业务数据使用 `ctx.storageDomain`；插件配置使用 `Config` + `ctx.configEditor`；**严禁**向 Session log 写入自定义 `type` 事件，**严禁**手动读写 `cordis.patch.yml`。
 - **Client UI 红线**：

@@ -22,7 +22,7 @@ Token usage and estimated API cost dashboard plugin for [DeepSeek Harness (DSH)]
 
 ## Install
 
-Requires DeepSeek Harness `^0.3.0-rc.4 || ^0.4.0-alpha.1`.
+Requires DeepSeek Harness `^0.3.0-rc.4 || ^0.4.0-alpha.1 || ^0.4.0-rc.1` (compatibility target: `0.3.0-rc.4` and `0.4.0-rc.1`).
 
 ### Option 1: CLI
 

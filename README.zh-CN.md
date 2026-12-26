@@ -22,7 +22,7 @@
 
 ## 安装
 
-需要 DeepSeek Harness `^0.3.0-rc.4 || ^0.4.0-alpha.1`。
+需要 DeepSeek Harness `^0.3.0-rc.4 || ^0.4.0-alpha.1 || ^0.4.0-rc.1`（兼容目标：`0.3.0-rc.4` 与 `0.4.0-rc.1`）。
 
 ### 方式一：CLI 安装
 

@@ -532,6 +532,48 @@ test('branch continuation distinguishes events at the same seq across branches',
   await ledger.dispose()
 })
 
+test('same-turn step-level subagent_fork counts parent step 1 once and both step 2 branches', async () => {
+  const ledger = await createLedger()
+  // The fork happens mid-turn after step 1: the child inherits the step-1
+  // attempt and its replacement message, but not the parent's step-2 usage.
+  const parentEvents = [
+    attemptEvent(0, 10, 1, 1),
+    usageEventWithCoords(1, 15, 1, 1),
+    usageEventWithCoords(2, 20, 1, 2),
+  ]
+  const childEvents = [
+    attemptEvent(0, 10, 1, 1),
+    usageEventWithCoords(1, 15, 1, 1),
+    usageEventWithCoords(2, 30, 1, 2),
+    usageEventWithCoords(3, 40, 1, 3),
+  ]
+  const source = new FakeForkSource([
+    {
+      id: 'child',
+      isSeeded: true,
+      parentSession: 'parent',
+      inheritedEventCount: 2,
+      events: childEvents,
+    },
+    { id: 'parent', isSeeded: false, events: parentEvents },
+  ])
+
+  await new UsageIndexer({ ledger }).scanHistory(source.asSource())
+  await ledger.flush()
+
+  // Parent step 1: attempt 10 replaced by message 15 -> 15.
+  // Parent step 2: 20. Child own step 2: 30. Child own step 3: 40.
+  assert.deepEqual(ledgerTotals(ledger), { input: 15 + 20 + 30 + 40, requests: 4 })
+  const bucket = ledger.getBucket(HOUR_10, 'openai', 'gpt-4o')
+  assert.equal(bucket?.inputTokens, 105)
+  assert.equal(bucket?.outputTokens, 4)
+  assert.equal(bucket?.requests, 4)
+  const unknown = ledger.getBucket(HOUR_10, 'unknown', 'unknown')
+  assert.equal(unknown?.inputTokens ?? 0, 0, 'the route-less attempt bucket is fully replaced')
+  assert.equal(unknown?.requests ?? 0, 0)
+  await ledger.dispose()
+})
+
 test('live seq 0 records seedFingerprint and live usage records its event fingerprint', async () => {
   const store = new MemoryLedgerStore()
   const firstLedger = await createLedger(store)
